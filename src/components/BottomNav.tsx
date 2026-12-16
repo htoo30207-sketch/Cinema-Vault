@@ -1,0 +1,1 @@
+import {NavLink} from 'react-router-dom';import {House,Search,UserRound} from 'lucide-react';export default function BottomNav(){return <nav className="bottom-nav"><NavLink to="/"><House/>Home</NavLink><NavLink to="/search"><Search/>Search</NavLink><NavLink to="/profile"><UserRound/>Me</NavLink></nav>}
