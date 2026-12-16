@@ -1,0 +1,1 @@
+Place optional licensed local font files in this directory. The app currently uses DM Sans and Space Grotesk from Google Fonts with system fallbacks.
