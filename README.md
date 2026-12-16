@@ -1,42 +1,42 @@
 # Cinema Vault
 
-A mobile-first movie recap browsing app built with React, TypeScript, Vite, Tailwind CSS, React Router and Lucide icons.
+A mobile-first Movie Recap App built with React, TypeScript, Vite, and Tailwind CSS.
 
-## Run locally
+## Features
+- Mobile-first movie recap library
+- Movie detail pages with recap episode lists
+- HTML5 recap video player
+- Search and genre filters
+- Favorites stored locally in the browser
+- GitHub Raw JSON data source with local JSON fallback
+- Docker and Docker Compose deployment
 
+## Data source
+Development data lives in `data/movies.json` and `data/recaps.json`.
+To use a separate public GitHub JSON repository, copy `.env.example` to `.env` and set:
+
+```env
+VITE_GITHUB_DATA_BASE_URL=https://raw.githubusercontent.com/OWNER/REPOSITORY/BRANCH/data
+```
+
+The repository must expose `movies.json` and `recaps.json` at that path. This variable is public client-side configuration; never put private tokens or secrets in it.
+
+Movie entries require `id`, `slug`, `title`, `synopsis`, `posterUrl`, `releaseYear`, `genres`, and `recapIds`. Recap entries are grouped by `movieId` and contain an `episodes` array. Each episode can provide a public `videoUrl`.
+
+## Local development
 ```bash
 npm install
 npm run dev
 ```
 
 ## Production build
-
 ```bash
 npm run build
 ```
 
 ## Docker
-
 ```bash
 docker compose up --build
 ```
 
-Open http://localhost:3000. Stop with `docker compose down`.
-
-## Included
-
-- Home page with featured, trending and latest recap sections
-- Movie detail pages
-- Search by title and genre
-- Watch page placeholder
-- Guest profile page
-- Responsive mobile-first layout and fixed bottom navigation
-- Docker multi-stage build with Nginx SPA fallback
-
-## Demo catalogue
-
-Sample metadata is currently stored in `src/data/movies.ts` for Inception, Interstellar, The Dark Knight and Avatar. Replace or extend this file with your movie catalogue. Watch pages require direct video URLs before playback can be enabled.
-
-## Status
-
-Initial application source has been committed to the `main` branch. A production build has not yet been run in a build environment. The separate JSON data repository and hosting deployment are not configured yet.
+For video playback, add a direct, publicly accessible MP4/HLS-compatible URL to each episode's `videoUrl`. The sample records intentionally use empty video URLs until real recap links are supplied.
