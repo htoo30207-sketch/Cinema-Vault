@@ -1,7 +1,7 @@
 services:
   cinema-vault:
-    container_name: movie-recap-app
+    container_name: cinema-vault
     build: .
     ports:
-      - "3000:80"
+      - "3000:10000"
     restart: unless-stopped
