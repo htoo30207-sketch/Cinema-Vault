@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: cinema-vault
+    runtime: docker
+    plan: free
+    region: ohio
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /
+    autoDeployTrigger: commit
