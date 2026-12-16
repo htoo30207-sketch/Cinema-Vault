@@ -1,0 +1,30 @@
+[
+  {
+    "id": "movie-001",
+    "slug": "the-last-kingdom",
+    "title": "The Last Kingdom",
+    "originalTitle": "The Last Kingdom",
+    "synopsis": "A young warrior fights to reclaim his birthright in a divided kingdom.",
+    "posterUrl": "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=600",
+    "backdropUrl": "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=1600",
+    "releaseYear": 2024,
+    "genres": ["Action", "Drama", "Adventure"],
+    "rating": 8.4,
+    "status": "completed",
+    "featured": true,
+    "recapIds": ["recap-001"]
+  },
+  {
+    "id": "movie-002",
+    "slug": "shadow-awakening",
+    "title": "Shadow Awakening",
+    "synopsis": "An ordinary man discovers a hidden power that changes his fate.",
+    "posterUrl": "https://images.unsplash.com/photo-1500530855697-b586d89ba3ee?w=600",
+    "releaseYear": 2025,
+    "genres": ["Fantasy", "Action"],
+    "rating": 8.1,
+    "status": "ongoing",
+    "featured": false,
+    "recapIds": ["recap-002"]
+  }
+]
