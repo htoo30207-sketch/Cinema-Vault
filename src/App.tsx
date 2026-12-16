@@ -1,1 +1,5 @@
-import {Routes,Route} from 'react-router-dom';import BottomNav from './components/BottomNav';import Home from './pages/Home';import Detail from './pages/Detail';import Search from './pages/Search';import Watch from './pages/Watch';import Profile from './pages/Profile';export default function App(){return <><Routes><Route path="/" element={<Home/>}/><Route path="/movie/:slug" element={<Detail/>}/><Route path="/search" element={<Search/>}/><Route path="/watch/:slug" element={<Watch/>}/><Route path="/profile" element={<Profile/>}/></Routes><BottomNav/></>}
+import { AppProvider } from "./context/AppContext";
+import AppRouter from "./router/AppRouter";
+export default function App() {
+  return <AppProvider><AppRouter/></AppProvider>;
+}
