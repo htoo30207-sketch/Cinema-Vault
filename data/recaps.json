@@ -1,0 +1,32 @@
+[
+  {
+    "movieId": "movie-001",
+    "episodes": [
+      {
+        "id": "recap-001",
+        "movieId": "movie-001",
+        "title": "The Last Kingdom — Full Recap",
+        "episodeNumber": 1,
+        "duration": "12 min",
+        "language": "မြန်မာ",
+        "videoUrl": "",
+        "publishedAt": "2026-01-01"
+      }
+    ]
+  },
+  {
+    "movieId": "movie-002",
+    "episodes": [
+      {
+        "id": "recap-002",
+        "movieId": "movie-002",
+        "title": "Shadow Awakening — Episode 1",
+        "episodeNumber": 1,
+        "duration": "8 min",
+        "language": "မြန်မာ",
+        "videoUrl": "",
+        "publishedAt": "2026-01-02"
+      }
+    ]
+  }
+]
