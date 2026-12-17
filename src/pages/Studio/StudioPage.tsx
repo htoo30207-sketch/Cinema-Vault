@@ -193,7 +193,7 @@ export default function StudioPage() {
     try {
       const response = await fetch(`/api/videos/${uploadedVideo.id}/ocr`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ intervalSeconds: 2 })
+        body: JSON.stringify({ intervalSeconds: 5 })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Subtitle OCR failed.");
@@ -366,7 +366,7 @@ export default function StudioPage() {
       {subtitleMessage && <p className="cv-import-message" role="status">{subtitleMessage}</p>}
 
       <div className="cv-tool-actions">
-        <button className="cv-button cv-button--secondary" onClick={extractVideoOcr} disabled={!uploadedVideo || ocrBusy}><FileText size={15}/>{ocrBusy ? "Reading video subtitles..." : "Extract clear subtitles from video"}</button>
+        <button className="cv-button cv-button--secondary" onClick={extractVideoOcr} disabled={!uploadedVideo || ocrBusy || asrBusy}><FileText size={15}/>{ocrBusy ? "Reading video subtitles..." : "Extract clear subtitles from video"}</button>
         {ocrResults.length > 0 && <button className="cv-button cv-button--primary" onClick={addOcrTextToScript}>Add OCR text to script</button>}
       </div>
       {ocrMessage && <p className="cv-import-message" role="status">{ocrMessage}</p>}
@@ -374,7 +374,7 @@ export default function StudioPage() {
 
 
       <div className="cv-tool-actions">
-        <button className="cv-button cv-button--secondary" onClick={transcribeVideoAudio} disabled={!uploadedVideo || asrBusy}><Video size={15}/>{asrBusy ? "Listening and transcribing..." : "Transcribe clear speech (ASR)"}</button>
+        <button className="cv-button cv-button--secondary" onClick={transcribeVideoAudio} disabled={!uploadedVideo || asrBusy || ocrBusy}><Video size={15}/>{asrBusy ? "Listening and transcribing..." : "Transcribe clear speech (ASR)"}</button>
         {asrResults.length > 0 && <button className="cv-button cv-button--primary" onClick={addAsrTextToScript}>Add reviewed ASR text to script</button>}
       </div>
       {asrMessage && <p className="cv-import-message" role="status">{asrMessage}</p>}
