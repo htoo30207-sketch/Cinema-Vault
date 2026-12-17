@@ -38,7 +38,11 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Build Docker image (cached)
+      # Render performs the production Docker build on every deployment.
+      # Keep the expensive full image rebuild manual so ordinary pushes do not
+      # compile Whisper twice and wait for a second large image/cache upload.
+      - name: Build Docker image (manual verification)
+        if: github.event_name == 'workflow_dispatch'
         uses: docker/build-push-action@v6
         with:
           context: .
