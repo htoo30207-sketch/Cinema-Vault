@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 
 const MODEL = process.env.OPENAI_OCR_MODEL || "gpt-6.1-terra";
 const API_URL = "https://api.openai.com/v1/responses";
-const MAX_FRAMES = 300;
+const MAX_FRAMES = 600;
 const FRAMES_PER_REQUEST = 4;
 
 function run(command, args, timeoutMs = 180000) {
