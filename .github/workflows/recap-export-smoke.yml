@@ -44,6 +44,19 @@ jobs:
             exit 1
           fi
 
+      - name: Allow Render instance replacement to settle before starting the long export
+        env:
+          BASE_URL: https://cinema-vault-dja1.onrender.com
+          EXPECTED_COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          echo "Waiting 60 seconds after deployment Live so Render can finish replacing the previous instance."
+          sleep 60
+          body="$(curl -fsS --max-time 30 "$BASE_URL/api/version")"
+          actual="$(printf '%s' "$body" | jq -r '.commit // empty')"
+          test "$actual" = "$EXPECTED_COMMIT"
+          echo "Stable Live instance confirmed on $actual"
+
       - name: Export the stored 59.988-second test video with Thiha and Burmese subtitles
         env:
           BASE_URL: https://cinema-vault-dja1.onrender.com
