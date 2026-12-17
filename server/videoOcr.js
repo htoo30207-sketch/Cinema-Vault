@@ -14,6 +14,7 @@ const FRAMES_PER_REQUEST = PROVIDER === "Groq" ? 1 : 4;
 // the common 7k TPM limit instead of exhausting all retries in a burst.
 const GROQ_REQUEST_INTERVAL_MS = Math.max(10000, Number(process.env.GROQ_OCR_MIN_INTERVAL_MS) || 22000);
 let lastGroqRequestAt = 0;
+let groqRateLimitedUntil = 0;
 async function waitForGroqRequestSlot() {
   if (PROVIDER !== "Groq") return;
   const waitMs = Math.max(0, GROQ_REQUEST_INTERVAL_MS - (Date.now() - lastGroqRequestAt));
@@ -53,6 +54,47 @@ function normalizeCue(value) {
     .replace(/[\u200B-\u200D\uFEFF]/g, "")
     .replace(/\s+/gu, " ").trim();
 }
+
+function runCapture(command, args, timeoutMs = 15000) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+    let timedOut = false;
+    let killTimer;
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGTERM");
+      killTimer = setTimeout(() => child.kill("SIGKILL"), 2000);
+    }, timeoutMs);
+    const finish = (error, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      clearTimeout(killTimer);
+      if (error) reject(error);
+      else resolve(value);
+    };
+    child.stdout.on("data", chunk => { stdout = (stdout + chunk.toString()).slice(-10000); });
+    child.stderr.on("data", chunk => { stderr = (stderr + chunk.toString()).slice(-3000); });
+    child.on("error", error => finish(error));
+    child.on("close", code => {
+      if (timedOut) finish(new Error(command + " timed out."));
+      else if (code === 0) finish(null, stdout);
+      else finish(new Error(stderr || command + " exited with code " + code));
+    });
+  });
+}
+
+async function recognizeFramesLocally(frames) {
+  const texts = [];
+  for (const frame of frames) {
+    const raw = await runCapture("tesseract", [frame.path, "stdout", "-l", "chi_sim+eng", "--psm", "6"], 15000);
+    texts.push(normalizeCue(raw));
+  }
+  return texts;
+}
 function comparableCue(value) {
   return normalizeCue(value).toLowerCase().replace(/[\s\p{P}\p{S}]/gu, "");
 }
@@ -80,6 +122,10 @@ function responseText(payload) {
 }
 
 async function recognizeFrames(frames, apiKey) {
+  if (PROVIDER === "Groq" && Date.now() < groqRateLimitedUntil) {
+    return { texts: await recognizeFramesLocally(frames), engine: "Tesseract OCR" };
+  }
+
   const content = [{ type: PROVIDER === "Groq" ? "text" : "input_text", text: 'Read only clearly visible subtitle text from each numbered video frame. Copy original characters exactly. Do not translate, infer, repair, paraphrase, or describe images. If absent, blurred, cut off, or uncertain, return empty text. Return JSON only as {"frames":[{"id":1,"text":"..."}]}.' }];
   for (const frame of frames) {
     const bytes = await readFile(frame.path);
@@ -94,35 +140,54 @@ async function recognizeFrames(frames, apiKey) {
       await waitForGroqRequestSlot();
       const response = await fetch(API_URL, { method: "POST", headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(120000) });
       const payload = await response.json().catch(() => ({}));
-      if (!response.ok) { const error = new Error(PROVIDER + " OCR (" + response.status + "): " + (payload?.error?.message || "Vision request failed.").slice(0, 500)); error.status = response.status; if ((response.status === 429 || response.status >= 500) && attempt < 5) {
-        lastError = error;
-        const waitMs = getProviderRetryDelayMs(response.status, payload?.error?.message || "", response.headers.get("retry-after"), attempt);
-        console.warn("[OCR] Provider rate limit; retrying after", Math.ceil(waitMs / 1000), "seconds.");
-        await new Promise(resolve => setTimeout(resolve, waitMs));
-        continue;
+      if (!response.ok) {
+        const detail = payload?.error?.message || "Vision request failed.";
+        const error = new Error(PROVIDER + " OCR (" + response.status + "): " + String(detail).slice(0, 500));
+        error.status = response.status;
+        if (response.status === 429 && PROVIDER === "Groq") {
+          const waitMs = getProviderRetryDelayMs(response.status, detail, response.headers.get("retry-after"), attempt);
+          groqRateLimitedUntil = Math.max(groqRateLimitedUntil, Date.now() + Math.max(waitMs, 60 * 60 * 1000));
+          try {
+            console.warn("[OCR] Groq quota limited; switching this process to local Tesseract OCR.");
+            return { texts: await recognizeFramesLocally(frames), engine: "Tesseract OCR" };
+          } catch (localError) {
+            console.warn("[OCR] Local Tesseract fallback unavailable:", localError.message || localError);
+          }
+        }
+        if ((response.status === 429 || response.status >= 500) && attempt < 5) {
+          lastError = error;
+          const waitMs = getProviderRetryDelayMs(response.status, detail, response.headers.get("retry-after"), attempt);
+          console.warn("[OCR] Provider rate limit; retrying after", Math.ceil(waitMs / 1000), "seconds.");
+          await new Promise(resolve => setTimeout(resolve, waitMs));
+          continue;
+        }
+        throw error;
       }
-      throw error; }
       const raw = PROVIDER === "Groq" ? payload?.choices?.[0]?.message?.content : responseText(payload);
       if (typeof raw !== "string" || !raw.trim()) throw new Error(PROVIDER + " OCR returned an empty response.");
       const parsed = JSON.parse(raw.replace(/^\\uFEFF/u, "").replace(/^\x60\x60\x60(?:json)?\s*/iu, "").replace(/\s*\x60\x60\x60$/u, ""));
       if (!Array.isArray(parsed.frames)) throw new Error(PROVIDER + " OCR did not return a frames array.");
-      // Groq can return an empty or over-complete frames array for one image.
-      // Treat absent or ambiguous output as unreadable, never as extracted text.
       if (PROVIDER === "Groq" && frames.length === 1 && parsed.frames.length !== 1) {
         const match = parsed.frames.find(item => item && item.id === frames[0].id);
         const candidate = match || (parsed.frames.length === 1 ? parsed.frames[0] : null);
-        return [candidate && typeof candidate.text === "string" ? normalizeCue(candidate.text) : ""];
+        return { texts: [candidate && typeof candidate.text === "string" ? normalizeCue(candidate.text) : ""], engine: "Vision OCR" };
       }
       if (parsed.frames.length !== frames.length) throw new Error(PROVIDER + " OCR frame count did not match the request.");
       const byId = new Map();
-      for (const item of parsed.frames) { if (!Number.isSafeInteger(item.id) || typeof item.text !== "string" || byId.has(item.id)) throw new Error(PROVIDER + " OCR returned invalid frame data."); byId.set(item.id, normalizeCue(item.text)); }
-      return frames.map(frame => byId.get(frame.id) || "");
-    } catch (error) { lastError = error; if (attempt < 5 && (!error.status || error.status >= 500 || error.status === 429)) {
+      for (const item of parsed.frames) {
+        if (!Number.isSafeInteger(item.id) || typeof item.text !== "string" || byId.has(item.id)) throw new Error(PROVIDER + " OCR returned invalid frame data.");
+        byId.set(item.id, normalizeCue(item.text));
+      }
+      return { texts: frames.map(frame => byId.get(frame.id) || ""), engine: "Vision OCR" };
+    } catch (error) {
+      lastError = error;
+      if (attempt < 5 && (!error.status || error.status >= 500 || error.status === 429)) {
         const waitMs = getProviderRetryDelayMs(error.status, error.message || "", "", attempt);
         await new Promise(resolve => setTimeout(resolve, waitMs));
         continue;
       }
-      throw error; }
+      throw error;
+    }
   }
   throw lastError || new Error(PROVIDER + " OCR failed.");
 }
