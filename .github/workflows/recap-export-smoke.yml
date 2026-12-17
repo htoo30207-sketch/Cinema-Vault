@@ -113,14 +113,23 @@ jobs:
           size="$(stat -c%s final-recap-smoke-test.mp4)"
           video_codec="$(jq -r '[.streams[] | select(.codec_type=="video")][0].codec_name // empty' ffprobe.json)"
           audio_codec="$(jq -r '[.streams[] | select(.codec_type=="audio")][0].codec_name // empty' ffprobe.json)"
+          audio_duration="$(jq -r '[.streams[] | select(.codec_type=="audio")][0].duration // empty' ffprobe.json)"
+          aligned="$(jq -r '.job.audioSubtitleTiming // empty' completed-job.json)"
+          voice_duration="$(jq -r '.job.audioDuration // 0' completed-job.json)"
+          cue_count="$(jq -r '.job.subtitleCueCount // 0' completed-job.json)"
 
           awk -v actual="$duration" -v expected="$expected_duration" \
             'BEGIN { delta=actual-expected; if (delta<0) delta=-delta; exit !(delta<1.0) }'
+          awk -v actual="$audio_duration" -v expected="$voice_duration" \
+            'BEGIN { delta=actual-expected; if (delta<0) delta=-delta; exit !(delta<0.20) }'
           test "$video_codec" = "h264"
           test "$audio_codec" = "aac"
+          test "$aligned" = "speech-aligned"
+          test "$cue_count" -eq 2
+          test "$voice_duration" != "0"
           test "$size" -gt 100000
-          echo "PASS: MP4 has H.264 video, AAC Thiha audio, duration ${duration}s, size ${size} bytes."
-          echo "The FFmpeg subtitles filter completed successfully and burned the supplied Burmese SRT cues into the video."
+          echo "PASS: H.264/AAC MP4 duration ${duration}s; Thiha voice ${audio_duration}s; ${cue_count} Burmese cues speech-aligned; ${size} bytes."
+          echo "PASS: encoded audio duration matches the generated subtitle timing within 200ms."
 
       - name: Save smoke-test output
         if: always()
