@@ -1,0 +1,210 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import { ArrowDown, ArrowUp, Clapperboard, Download, Film, Plus, Scissors, Trash2, Upload } from "lucide-react";
+
+type VideoRecord = { id: string; filename: string; duration: number; size: number; format: string };
+type Segment = { id: string; start: number; end: number };
+type JobClip = { filename: string; url: string; duration: number; size: number };
+const MAX_UPLOAD = 500 * 1024 * 1024;
+const formatTime = (value: number) => {
+  const safe = Math.max(0, Number.isFinite(value) ? value : 0);
+  const hours = Math.floor(safe / 3600);
+  const minutes = Math.floor((safe % 3600) / 60);
+  const seconds = Math.floor(safe % 60);
+  const tenths = Math.floor((safe % 1) * 10);
+  return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}` : `${minutes}:${String(seconds).padStart(2, "0")}.${tenths}`;
+};
+const makeSegment = (start: number, end: number): Segment => ({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, start, end });
+
+export default function TimelineEditorPage() {
+  const [file, setFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState("");
+  const [duration, setDuration] = useState(0);
+  const [video, setVideo] = useState<VideoRecord | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadMessage, setUploadMessage] = useState("");
+  const [trimStart, setTrimStart] = useState("0");
+  const [trimEnd, setTrimEnd] = useState("");
+  const [segments, setSegments] = useState<Segment[]>([]);
+  const [jobId, setJobId] = useState("");
+  const [jobStatus, setJobStatus] = useState("");
+  const [jobProgress, setJobProgress] = useState(0);
+  const [jobMessage, setJobMessage] = useState("");
+  const [exported, setExported] = useState<JobClip | null>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+
+  useEffect(() => {
+    if (!file) { setPreviewUrl(""); setDuration(0); return; }
+    const url = URL.createObjectURL(file);
+    setPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+
+  useEffect(() => {
+    if (!jobId || jobStatus === "completed" || jobStatus === "failed") return;
+    let active = true;
+    const poll = async () => {
+      try {
+        const response = await fetch(`/api/jobs/${jobId}`);
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Could not check export status.");
+        if (!active) return;
+        const job = data.job;
+        setJobStatus(job.status);
+        setJobProgress(Number(job.progress || 0));
+        if (job.status === "failed") setJobMessage(job.error || "Timeline export failed.");
+        if (job.status === "completed") {
+          const output = job.clips?.[0];
+          if (output) setExported(output);
+          setJobMessage("Timeline export completed. Your MP4 is ready.");
+        }
+      } catch (error) {
+        if (active) setJobMessage(error instanceof Error ? error.message : "Could not check export status.");
+      }
+    };
+    const timer = window.setInterval(poll, 2000);
+    poll();
+    return () => { active = false; window.clearInterval(timer); };
+  }, [jobId, jobStatus]);
+
+  const totalDuration = useMemo(() => segments.reduce((sum, segment) => sum + segment.end - segment.start, 0), [segments]);
+
+  async function uploadSource() {
+    if (!file) return;
+    if (file.size > MAX_UPLOAD) { setUploadMessage("ဗီဒီယိုဖိုင် 500 MB ထက် မကျော်ရပါ။"); return; }
+    setUploading(true); setUploadProgress(0); setUploadMessage(""); setVideo(null); setSegments([]);
+    try {
+      const form = new FormData(); form.append("video", file);
+      const result = await new Promise<any>((resolve, reject) => {
+        const request = new XMLHttpRequest();
+        request.open("POST", "/api/upload");
+        request.upload.onprogress = event => { if (event.lengthComputable) setUploadProgress(Math.round(event.loaded / event.total * 100)); };
+        request.onload = () => {
+          let body: any = {};
+          try { body = JSON.parse(request.responseText || "{}"); } catch { /* handled below */ }
+          if (request.status >= 200 && request.status < 300) resolve(body);
+          else reject(new Error(body.error || "Video upload failed."));
+        };
+        request.onerror = () => reject(new Error("Network error during upload."));
+        request.send(form);
+      });
+      setVideo(result.video);
+      setDuration(result.video.duration);
+      setTrimStart("0"); setTrimEnd(String(result.video.duration));
+      setSegments([makeSegment(0, result.video.duration)]);
+      setUploadMessage("Upload အောင်မြင်ပါပြီ။ Timeline ထဲမှာ ဖြတ်တောက်မယ့်အပိုင်းတွေ သတ်မှတ်နိုင်ပါပြီ။");
+    } catch (error) {
+      setUploadMessage(error instanceof Error ? error.message : "Video upload failed.");
+    } finally { setUploading(false); }
+  }
+
+  function addSegment() {
+    if (!video) return;
+    const start = Number(trimStart);
+    const end = Number(trimEnd);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end > duration || end <= start) {
+      setUploadMessage("Start / End အချိန်ကို မှန်ကန်စွာ ထည့်ပါ။ End သည် Start ထက် ကြီးရပါမည်။");
+      return;
+    }
+    setSegments(current => [...current, makeSegment(start, end)]);
+    setUploadMessage("");
+  }
+
+  function updateSegment(id: string, field: "start" | "end", value: string) {
+    const number = Number(value);
+    setSegments(current => current.map(segment => segment.id === id ? { ...segment, [field]: Number.isFinite(number) ? number : 0 } : segment));
+  }
+
+  function moveSegment(index: number, direction: -1 | 1) {
+    setSegments(current => {
+      const target = index + direction;
+      if (target < 0 || target >= current.length) return current;
+      const next = [...current];
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
+    });
+  }
+
+  async function exportTimeline() {
+    if (!video || !segments.length) return;
+    const invalid = segments.some(segment => !Number.isFinite(segment.start) || !Number.isFinite(segment.end) || segment.start < 0 || segment.end > duration || segment.end <= segment.start);
+    if (invalid) { setJobMessage("Timeline ထဲက Start / End အချိန်တွေကို ပြန်စစ်ပါ။"); return; }
+    setExported(null); setJobMessage(""); setJobStatus("starting");
+    try {
+      const response = await fetch(`/api/videos/${video.id}/timeline-export`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ segments: segments.map(({ start, end }) => ({ start, end })) })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not start timeline export.");
+      setJobId(data.job.id); setJobStatus("processing"); setJobProgress(0);
+      setJobMessage("FFmpeg က Timeline အတိုင်း MP4 တည်ဆောက်နေပါတယ်။");
+    } catch (error) {
+      setJobStatus("failed");
+      setJobMessage(error instanceof Error ? error.message : "Timeline export failed.");
+    }
+  }
+
+  return <div className="cv-page cv-studio cv-timeline-page">
+    <div className="cv-page-heading">
+      <span className="cv-kicker"><Film size={14}/> VIDEO PRODUCTION</span>
+      <h1>Timeline Editor</h1>
+      <p className="cv-muted">Upload a source video, select the exact moments you need, arrange the clips, then export one MP4.</p>
+    </div>
+
+    <section className="cv-studio-panel">
+      <div className="cv-studio-step"><span>01</span><div><h2>Import source video</h2><p>Choose a video and upload it to the FFmpeg server</p></div></div>
+      <label className="cv-upload-zone">
+        <Upload size={22}/><strong>{file?.name || "Choose a video file"}</strong><span>MP4, MOV, M4V, WebM, MKV · maximum 500 MB</span>
+        <input type="file" accept="video/mp4,video/quicktime,video/webm,video/x-matroska,video/*" onChange={event => { setFile(event.target.files?.[0] || null); setVideo(null); setSegments([]); setExported(null); setUploadMessage(""); }}/>
+      </label>
+      {previewUrl && <div className="cv-timeline-preview"><video ref={videoRef} src={previewUrl} controls playsInline preload="metadata" onLoadedMetadata={event => setDuration(event.currentTarget.duration)}/></div>}
+      <div className="cv-tool-actions">
+        <button className="cv-button cv-button--primary" onClick={uploadSource} disabled={!file || uploading}><Upload size={15}/>{uploading ? "Uploading..." : "Upload source video"}</button>
+        {video && <span className="cv-timeline-source">{video.filename} · {formatTime(video.duration)}</span>}
+      </div>
+      {uploading && <div className="cv-transfer-progress"><div><span>Uploading source video</span><strong>{uploadProgress}%</strong></div><progress max="100" value={uploadProgress}/></div>}
+      {uploadMessage && <p className="cv-import-message" role="status">{uploadMessage}</p>}
+      <p className="cv-tool-note">Uploaded files are stored temporarily on the free Render instance and can be lost after a restart or redeploy.</p>
+    </section>
+
+    <section className="cv-studio-panel">
+      <div className="cv-studio-step"><span>02</span><div><h2>Cut and add timeline clips</h2><p>Enter start and end times in seconds, then add each selected range</p></div></div>
+      <div className="cv-timeline-range">
+        <label><span>Start (seconds)</span><input className="cv-field" type="number" min="0" max={duration || undefined} step="0.1" value={trimStart} onChange={event => setTrimStart(event.target.value)} disabled={!video}/></label>
+        <label><span>End (seconds)</span><input className="cv-field" type="number" min="0" max={duration || undefined} step="0.1" value={trimEnd} onChange={event => setTrimEnd(event.target.value)} disabled={!video}/></label>
+        <button className="cv-button cv-button--primary" onClick={addSegment} disabled={!video}><Plus size={15}/> Add clip</button>
+      </div>
+      {video && <div className="cv-timeline-ruler"><span>00:00</span><div><i style={{ left: "0%", width: "100%" }}/></div><span>{formatTime(duration)}</span></div>}
+      <div className="cv-timeline-list">
+        {!segments.length && <div className="cv-empty">Add one or more clip ranges to build your timeline.</div>}
+        {segments.map((segment, index) => <div className="cv-timeline-item" key={segment.id}>
+          <div className="cv-timeline-item-head"><strong>CLIP {String(index + 1).padStart(2, "0")}</strong><span>{formatTime(Math.max(0, segment.end - segment.start))}</span></div>
+          <div className="cv-timeline-item-fields">
+            <label>In <input type="number" min="0" max={duration || undefined} step="0.1" value={segment.start} onChange={event => updateSegment(segment.id, "start", event.target.value)}/></label>
+            <label>Out <input type="number" min="0" max={duration || undefined} step="0.1" value={segment.end} onChange={event => updateSegment(segment.id, "end", event.target.value)}/></label>
+            <div className="cv-timeline-controls">
+              <button aria-label="Move clip up" onClick={() => moveSegment(index, -1)} disabled={index === 0}><ArrowUp size={15}/></button>
+              <button aria-label="Move clip down" onClick={() => moveSegment(index, 1)} disabled={index === segments.length - 1}><ArrowDown size={15}/></button>
+              <button aria-label="Remove clip" onClick={() => setSegments(current => current.filter(item => item.id !== segment.id))}><Trash2 size={15}/></button>
+            </div>
+          </div>
+          <div className="cv-timeline-track"><i style={{ left: `${duration ? segment.start / duration * 100 : 0}%`, width: `${duration ? Math.max(0, (segment.end - segment.start) / duration * 100) : 0}%` }}/></div>
+        </div>)}
+      </div>
+      <div className="cv-timeline-summary"><span>{segments.length} clips in sequence</span><strong>{formatTime(totalDuration)} total</strong></div>
+      <p className="cv-tool-note">Clip order in this list is the final playback order. Use the arrows to rearrange clips. Source audio is retained in the exported video.</p>
+    </section>
+
+    <section className="cv-studio-panel">
+      <div className="cv-studio-step"><span>03</span><div><h2>Export final timeline</h2><p>Render the arranged clips into a single MP4 file</p></div></div>
+      <button className="cv-button cv-button--primary" onClick={exportTimeline} disabled={!video || !segments.length || jobStatus === "processing" || jobStatus === "starting"}><Scissors size={15}/>{jobStatus === "processing" || jobStatus === "starting" ? "Rendering..." : "Export timeline as MP4"}</button>
+      {jobStatus === "processing" && <div className="cv-transfer-progress"><div><span><span className="cv-spinner"/> FFmpeg timeline render</span><strong>{jobProgress}%</strong></div><progress max="100" value={jobProgress}/></div>}
+      {jobMessage && <p className="cv-import-message" role="status">{jobMessage}</p>}
+      {exported && <a className="cv-button cv-button--secondary cv-timeline-download" href={exported.url} download={exported.filename}><Download size={16}/> Download final MP4 · {(exported.size / (1024 * 1024)).toFixed(1)} MB</a>}
+    </section>
+    <div className="cv-studio-next"><Clapperboard size={22}/><div><strong>Next production tools</strong><p>Myanmar translation and final subtitle / voice synchronization are still separate production steps.</p></div></div>
+    <Link className="cv-back" to="/studio">← Back to Recap Studio</Link>
+  </div>;
+}
