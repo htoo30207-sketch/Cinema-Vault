@@ -975,10 +975,15 @@ app.post("/api/tts", async (req, res) => {
 
 app.get("/api/extraction/status", (_req, res) => {
   const translation = translationProviders();
+  const ocrProviders = [
+    process.env.GROQ_API_KEY ? "Groq Vision OCR (" + (process.env.GROQ_OCR_MODEL || "qwen/qwen3.8-27b") + ")" : "",
+    process.env.GEMINI_API_KEY ? "Google Gemini Vision OCR (" + (process.env.GEMINI_OCR_MODEL || process.env.GEMINI_TRANSLATION_MODEL || "gemini-2.5-flash") + ")" : "",
+    process.env.OPENAI_API_KEY ? "OpenAI Vision OCR (" + (process.env.OPENAI_OCR_MODEL || "gpt-4o") + ")" : ""
+  ].filter(Boolean);
   res.set("Cache-Control", "no-store").json({
-    configured: Boolean(process.env.GROQ_API_KEY || process.env.GEMINI_API_KEY),
-    provider: [process.env.GROQ_API_KEY ? "Groq" : "", process.env.GEMINI_API_KEY ? "Gemini" : ""].filter(Boolean).join(" / "),
-    ocr: { model: process.env.GROQ_OCR_MODEL || "qwen/qwen3.8-27b", engine: process.env.GROQ_API_KEY ? "Groq Vision OCR" : "Not configured" },
+    configured: Boolean(process.env.GROQ_API_KEY || process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY),
+    provider: [process.env.GROQ_API_KEY ? "Groq" : "", process.env.GEMINI_API_KEY ? "Gemini" : "", process.env.OPENAI_API_KEY ? "OpenAI" : ""].filter(Boolean).join(" / "),
+    ocr: { model: ocrProviders.map(item => item.match(/\\((.*)\\)$/)?.[1]).filter(Boolean).join(" -> ") || null, engine: ocrProviders.join(" -> ") || "Not configured" },
     asr: { model: process.env.GROQ_ASR_MODEL || "whisper-large-v3", engine: process.env.GROQ_API_KEY ? "Groq Whisper ASR" : "Not configured" },
     translation: { model: translation.map(item => item.model).join(" / ") || null, engine: translation.map(item => item.name).join(" -> ") || "Not configured" }
   });
