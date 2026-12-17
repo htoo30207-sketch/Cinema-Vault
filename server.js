@@ -893,26 +893,24 @@ app.post("/api/videos/:videoId/ocr", async (req, res) => {
   const video = videos.get(req.params.videoId);
   if (!video) return res.status(404).json({ error: "Uploaded video not found." });
   const interval = Number(req.body?.intervalSeconds ?? 2);
-  if (!Number.isInteger(interval) || interval < 1 || interval > 10) {
-    return res.status(400).json({ error: "OCR sampling interval must be between 1 and 10 seconds." });
-  }
+  if (!Number.isInteger(interval) || interval < 1 || interval > 10) return res.status(400).json({ error: "OCR sampling interval must be between 1 and 10 seconds." });
   try {
     await ensureVideoAvailable(video);
-    const result = await enqueueProcessing(() => extractClearSubtitleText(video.path, interval), "Tesseract OCR subtitle extraction");
-    console.info("[OCR] Extraction completed", req.params.videoId, "frames", result.sampledFrames, "cues", result.cues.length, "confidence", result.confidenceThreshold, "confirmations", result.minimumConfirmations);
-    return res.json({
-      extraction: {
-        engine: "Tesseract OCR",
-        languages: (process.env.TESSERACT_LANGUAGES || "mya+chi_sim+eng").split("+"),
-        confidenceThreshold: 80,
-        ...result
+    const job = { id: randomUUID(), videoId: video.id, task: "ocr", status: "processing", progress: 0, stage: "queued", processedFrames: 0, totalFrames: 0, createdAt: Date.now() };
+    await saveJob(job);
+    res.status(202).json({ job: { id: job.id, status: job.status, progress: 0, task: "ocr" } });
+    void enqueueProcessing(async () => {
+      try {
+        job.stage = "extracting-frames"; job.progress = 2; await updateJob(job);
+        const result = await extractClearSubtitleText(video.path, interval, async update => { Object.assign(job, update); await updateJob(job); });
+        job.extraction = { engine: "Tesseract OCR", languages: (process.env.TESSERACT_LANGUAGES || "mya+chi_sim+eng").split("+"), confidenceThreshold: 80, ...result };
+        job.status = "completed"; job.stage = "completed"; job.progress = 100; job.completedAt = Date.now(); await updateJob(job);
+      } catch (error) {
+        job.status = "failed"; job.error = /spawn tesseract ENOENT/i.test(error.message || "") ? "OCR engine is not installed on this server yet." : (error.message || "Subtitle OCR failed.");
+        job.failedAt = Date.now(); await updateJob(job).catch(e => console.error("[OCR] Failed to persist job error:", e.message || e));
       }
-    });
-  } catch (error) {
-    const message = error.message || "Subtitle OCR failed.";
-    const missingEngine = /spawn tesseract ENOENT/i.test(message);
-    return res.status(502).json({ error: missingEngine ? "OCR engine is not installed on this server yet." : message });
-  }
+    }, "Tesseract OCR subtitle extraction");
+  } catch (error) { return res.status(503).json({ error: error.message || "Could not start OCR." }); }
 });
 
 
@@ -922,13 +920,14 @@ app.post("/api/videos/:videoId/asr", async (req, res) => {
   try {
     await ensureVideoAvailable(video);
     const jobId = randomUUID();
-    const job = { id: jobId, videoId: video.id, status: "processing", progress: 0, completedClips: 0, totalClips: 1, clips: [], task: "asr", createdAt: Date.now() };
+    const job = { id: jobId, videoId: video.id, status: "processing", progress: 0, stage: "queued", completedClips: 0, totalClips: 1, clips: [], task: "asr", createdAt: Date.now() };
     await saveJob(job);
     res.status(202).json({ job: { id: jobId, status: job.status, progress: 0, task: "asr" } });
     void enqueueProcessing(async () => {
       try {
         console.info("[ASR] Background job started:", jobId);
-        const transcription = await transcribeClearSpeech(video.path);
+        job.stage = "extracting-audio"; job.progress = 2; await updateJob(job);
+        const transcription = await transcribeClearSpeech(video.path, async update => { Object.assign(job, update); await updateJob(job); });
         job.transcription = transcription;
         job.progress = 100;
         job.status = "completed";
