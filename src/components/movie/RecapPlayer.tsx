@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { PlayCircle, ExternalLink } from "lucide-react";
 import type { RecapEpisode } from "../../types/recap";
+import { resolveVideoSource } from "../../utils/videoSource";
 
 interface Props {
   episode?: RecapEpisode;
@@ -10,17 +11,45 @@ interface Props {
 
 export default function RecapPlayer({ episode, progressSeconds = 0, onProgress }: Props) {
   const lastSavedBucket = useRef(-1);
+  const source = episode?.videoUrl ? resolveVideoSource(episode.videoUrl) : null;
 
   useEffect(() => {
     lastSavedBucket.current = -1;
   }, [episode?.id]);
 
   if (!episode) return <div className="cv-player cv-player-empty">Choose an episode to watch.</div>;
-  if (!episode.videoUrl) {
+  if (!episode.videoUrl || !source) {
     return <div className="cv-player cv-player-empty">
       <PlayCircle size={42}/>
       <strong>Recap video link not added yet</strong>
-      <span>Add a public videoUrl in data/recaps.json or your GitHub data repository.</span>
+      <span>Add a direct MP4/WebM/MOV link, a YouTube video link, or a Bilibili video link.</span>
+    </div>;
+  }
+
+  if (source.kind === "embed") {
+    return <div className="cv-player">
+      <div className="cv-embed-player">
+        <iframe
+          key={episode.id}
+          src={source.url}
+          title={episode.title + " — " + source.provider}
+          loading="lazy"
+          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+          allowFullScreen
+          referrerPolicy="strict-origin-when-cross-origin"
+        />
+      </div>
+      <p className="cv-resume-note">{source.provider} player · playback position saving is available for direct video files.</p>
+      <a href={episode.videoUrl} target="_blank" rel="noreferrer"><ExternalLink size={15}/> Open video source</a>
+    </div>;
+  }
+
+  if (source.kind === "unsupported") {
+    return <div className="cv-player cv-player-empty">
+      <PlayCircle size={42}/>
+      <strong>This video link is not directly playable</strong>
+      <span>Use a direct MP4/WebM/MOV link or a supported YouTube/Bilibili video page link.</span>
+      <a href={source.url} target="_blank" rel="noreferrer"><ExternalLink size={15}/> Open video source</a>
     </div>;
   }
 
@@ -50,9 +79,10 @@ export default function RecapPlayer({ episode, progressSeconds = 0, onProgress }
         onProgress?.(0);
       }}
     >
-      <source src={episode.videoUrl}/>
+      <source src={source.url}/>
+      Your browser cannot play this video format.
     </video>
     {progressSeconds > 5 && <p className="cv-resume-note">Resume position saved · {Math.floor(progressSeconds / 60)}:{String(Math.floor(progressSeconds % 60)).padStart(2, "0")}</p>}
-    <a href={episode.videoUrl} target="_blank" rel="noreferrer"><ExternalLink size={15}/> Open video source</a>
+    <a href={source.url} target="_blank" rel="noreferrer"><ExternalLink size={15}/> Open video source</a>
   </div>;
 }
