@@ -1274,7 +1274,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
 });
 
 app.get("/api/version", (_req, res) => {
-  res.set("Cache-Control", "no-store").json({ commit: process.env.RENDER_GIT_COMMIT || null, service: "cinema-vault" });
+  res.set("Cache-Control", "no-store").json({ commit: process.env.RAILWAY_GIT_COMMIT_SHA || process.env.RENDER_GIT_COMMIT || null, service: "cinema-vault" });
 });
 
 app.get("/api/jobs/:jobId", async (req, res) => {
