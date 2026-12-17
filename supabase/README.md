@@ -1,22 +1,30 @@
-# Supabase catalog storage for Cinema Vault
+# Supabase storage for Cinema Vault
 
-The app can store its movie and recap catalog in Supabase instead of Render's temporary filesystem.
+Cinema Vault uses Supabase for durable catalog data and private object storage.
 
-## One-time setup
+## Provisioned resources
 
-1. Create a Supabase project on the free plan.
-2. Open **SQL Editor** and run the SQL in [supabase/schema.sql](./schema.sql).
-3. In Supabase **Project Settings → API**, copy the Project URL and the **service_role** secret key.
-4. In Render → Cinema Vault → Environment, add:
-   - `SUPABASE_URL` = your Supabase Project URL
-   - `SUPABASE_SERVICE_ROLE_KEY` = your service_role secret key
-5. Save the variables and deploy.
+- `public.app_state`: movie and episode catalog JSON, with Row Level Security enabled.
+- `source-videos`: private bucket for uploaded source videos.
+- `generated-clips`: private bucket for FFmpeg exports and timeline clips.
+- `tts-audio`: private bucket for generated Thiha narration audio.
 
-The service-role key must remain server-side. Never put it in frontend code or commit it to GitHub.
+All three buckets are private. The application server must access them using a server-side service-role secret. Never expose that secret to browser code or commit it to GitHub.
 
-## What this changes
+## Render environment
 
-- Movie and episode catalog reads/writes use the Supabase `app_state` row when both environment variables are configured.
-- If Supabase is not configured, the app keeps its existing local JSON behavior and the health endpoint reports `temporary-local`.
-- The health endpoint reports `catalogStorage: "supabase"` after configuration.
-- Uploaded video files, generated clips, and TTS audio are still stored on the Render filesystem. This change does **not** make video binaries durable; object storage is a separate next step.
+The Cinema Vault Render service needs:
+
+- `SUPABASE_URL` = `https://jzmtlzvwpfcgctiexaqp.supabase.co`
+- `SUPABASE_SERVICE_ROLE_KEY` = the project's service-role secret key from Supabase Dashboard → Project Settings → API Keys (or API settings).
+
+The service-role secret is intentionally not available through the connected Supabase management tools. For security, copy it directly from the Supabase dashboard into the Render service's Environment settings. Do not paste it into ChatGPT, GitHub, source code, or a public issue.
+
+After both variables are saved, deploy the service. The server can then use the database and private storage with privileged server-side access.
+
+## Current application behavior
+
+- When both Supabase variables are configured, movie and episode catalog reads/writes use the `app_state` row.
+- If they are not configured, catalog storage falls back to the local JSON file.
+- Until durable media-storage integration is enabled in the server, uploaded source videos, generated clips, and TTS files remain on Render's local filesystem and may be lost when the instance restarts or redeploys.
+- The health endpoint currently reports catalog and upload storage modes separately.
