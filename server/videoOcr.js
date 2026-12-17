@@ -6,15 +6,40 @@ import { spawn } from "node:child_process";
 const MIN_OCR_CONFIDENCE = 90;
 const MIN_CONFIRMATIONS = 2;
 
-function run(command, args) {
+function appendTail(current, chunk, maxBytes) {
+  return (current + chunk.toString()).slice(-maxBytes);
+}
+
+function run(command, args, timeoutMs = 120000) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
-    child.stdout.on("data", chunk => { stdout += chunk.toString(); });
-    child.stderr.on("data", chunk => { stderr += chunk.toString(); });
-    child.on("error", reject);
-    child.on("close", code => code === 0 ? resolve(stdout) : reject(new Error(stderr.slice(-2000) || command + " exited with code " + code)));
+    let timedOut = false;
+    let settled = false;
+    let killTimer;
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      console.error("[OCR] Process timed out; stopping", command, "after", timeoutMs, "ms");
+      child.kill("SIGTERM");
+      killTimer = setTimeout(() => child.kill("SIGKILL"), 5000);
+    }, timeoutMs);
+    const finish = (error, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      clearTimeout(killTimer);
+      if (error) reject(error);
+      else resolve(value);
+    };
+    child.stdout.on("data", chunk => { stdout = appendTail(stdout, chunk, 2 * 1024 * 1024); });
+    child.stderr.on("data", chunk => { stderr = appendTail(stderr, chunk, 16 * 1024); });
+    child.on("error", error => finish(error));
+    child.on("close", code => {
+      if (timedOut) finish(new Error(command + " timed out after " + Math.round(timeoutMs / 1000) + " seconds. " + stderr.slice(-2000)));
+      else if (code === 0) finish(null, stdout);
+      else finish(new Error(stderr.slice(-2000) || command + " exited with code " + code));
+    });
   });
 }
 
@@ -81,12 +106,13 @@ export async function extractClearSubtitleText(videoPath, intervalSeconds = 2) {
   try {
     const pattern = path.join(tempDir, "frame-%04d.jpg");
     await run("ffmpeg", [
-      "-hide_banner", "-loglevel", "error", "-i", videoPath,
+      "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+      "-filter_threads", "1", "-threads", "1", "-i", videoPath,
       // Burned-in subtitles are usually placed in the lower half of the frame.
-      // Crop and upscale that region before OCR so small Chinese glyphs remain legible.
-      "-vf", "crop=iw:ih*0.5:0:ih*0.5,scale=iw*2:ih*2:flags=lanczos,format=gray,eq=contrast=1.2:brightness=0.02,fps=1/" + intervalSeconds,
+      // Cap the OCR frame width to prevent 4K/8K sources from creating huge images.
+      "-vf", "crop=iw:ih*0.5:0:ih*0.5,scale=w='min(1920,iw*2)':h=-2:flags=lanczos,format=gray,eq=contrast=1.2:brightness=0.02,fps=1/" + intervalSeconds,
       "-frames:v", "300", "-q:v", "3", pattern
-    ]);
+    ], 180000);
     const files = (await readdir(tempDir)).filter(name => name.endsWith(".jpg")).sort();
     const candidates = new Map();
     const confirmed = new Map();
