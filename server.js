@@ -152,6 +152,16 @@ async function supabaseObjectRequest(method, bucket, objectPath, body, contentTy
 async function supabaseStorageRequest(method, objectPath, body, contentType = "application/octet-stream") {
   return supabaseObjectRequest(method, "source-videos", objectPath, body, contentType);
 }
+
+async function deleteSourceVideoAsset(objectPath, storedName) {
+  if (!objectPath) return;
+  const paths = [objectPath];
+  if (objectPath.endsWith(".manifest.json")) {
+    const manifest = JSON.parse((await supabaseStorageRequest("GET", objectPath)).toString("utf8"));
+    for (const part of manifest.parts || []) if (typeof part?.objectPath === "string" && path.basename(part.objectPath) === part.objectPath && part.objectPath.startsWith(storedName + ".part-")) paths.push(part.objectPath);
+  }
+  await Promise.all(paths.map(item => supabaseStorageRequest("DELETE", item).catch(error => { if (!/404|not found/i.test(error.message || "")) throw error; })));
+}
 async function persistSourceVideoAsset(filePath, storedName, contentType) {
   const info = await stat(filePath);
   const parts = [];
@@ -478,13 +488,26 @@ async function restoreVideoIndex() {
 
 async function ensureVideoAvailable(video) {
   if (existsSync(video.path)) return video.path;
-  if (!hasRemoteCatalog || !video.objectPath) {
-    throw new Error("Uploaded video file is not available. Upload it again.");
+  if (!hasRemoteCatalog || !video.objectPath) throw new Error("Uploaded video file is not available. Upload it again.");
+  if (video.objectPath.endsWith(".manifest.json")) {
+    const manifest = JSON.parse((await supabaseStorageRequest("GET", video.objectPath)).toString("utf8"));
+    if (manifest?.version !== 1 || !Array.isArray(manifest.parts) || !Number.isSafeInteger(manifest.size) || manifest.size !== video.size || manifest.parts.length < 1 || manifest.parts.length > 100) throw new Error("Source video storage manifest is invalid.");
+    await writeFile(video.path, Buffer.alloc(0), { flag: "wx" }).catch(error => { if (error.code !== "EEXIST") throw error; });
+    let restoredSize = 0;
+    try {
+      for (const part of manifest.parts) {
+        if (typeof part?.objectPath !== "string" || path.basename(part.objectPath) !== part.objectPath || !part.objectPath.startsWith(video.storedName + ".part-") || !Number.isSafeInteger(part.size) || part.size < 1 || part.size > MAX_STORAGE_OBJECT_BYTES) throw new Error("Source video manifest contains an invalid part.");
+        const bytes = await supabaseStorageRequest("GET", part.objectPath);
+        if (bytes.length !== part.size) throw new Error("Source video part size mismatch: " + part.objectPath);
+        await appendFile(video.path, bytes);
+        restoredSize += bytes.length;
+      }
+      if (restoredSize !== manifest.size) throw new Error("Restored source video size does not match its manifest.");
+    } catch (error) { await unlink(video.path).catch(() => {}); throw error; }
+    return video.path;
   }
   const bytes = await supabaseStorageRequest("GET", video.objectPath);
-  await writeFile(video.path, bytes, { flag: "wx" }).catch(async error => {
-    if (error.code !== "EEXIST") throw error;
-  });
+  await writeFile(video.path, bytes, { flag: "wx" }).catch(error => { if (error.code !== "EEXIST") throw error; });
   return video.path;
 }
 
@@ -843,16 +866,15 @@ app.post("/api/upload", (req, res) => {
       const record = { id, filename: req.file.originalname, storedName, objectPath, path: req.file.path, ...metadata, uploadedAt: Date.now() };
       try {
         if (hasRemoteCatalog) {
-          await supabaseStorageRequest("POST", objectPath, await readFile(req.file.path), req.file.mimetype || "application/octet-stream");
+          const stored = await persistSourceVideoAsset(req.file.path, storedName, req.file.mimetype || "application/octet-stream");
+          record.objectPath = stored.objectPath;
         }
         videos.set(id, record);
         await persistVideoIndex();
       } catch (indexError) {
         videos.delete(id);
         if (hasRemoteCatalog) {
-          await fetch(SUPABASE_STORAGE_OBJECT_URL + "/source-videos/" + objectPath, {
-            method: "DELETE", headers: { apikey: SUPABASE_SERVICE_ROLE_KEY }
-          }).catch(() => {});
+          await deleteSourceVideoAsset(record.objectPath, storedName).catch(cleanupError => console.error("Source video storage cleanup failed:", cleanupError.message || cleanupError));
         }
         await unlink(req.file.path).catch(() => {});
         return res.status(500).json({ error: "Video could not be saved to permanent storage: " + (indexError.message || "storage error") });
