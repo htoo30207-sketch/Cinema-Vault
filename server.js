@@ -605,7 +605,7 @@ app.post("/api/videos/:videoId/ocr", async (req, res) => {
     return res.json({
       extraction: {
         engine: "Tesseract OCR",
-        languages: ["chi_sim", "eng"],
+        languages: (process.env.TESSERACT_LANGUAGES || "mya+chi_sim+eng").split("+"),
         confidenceThreshold: 80,
         ...result
       }
