@@ -73,7 +73,64 @@ const SUPABASE_MEDIA_ASSETS_URL = hasRemoteCatalog ? SUPABASE_URL + "/rest/v1/me
 const SUPABASE_PROCESSING_JOBS_URL = hasRemoteCatalog ? SUPABASE_URL + "/rest/v1/processing_jobs" : "";
 const SUPABASE_STORAGE_OBJECT_URL = hasRemoteCatalog ? SUPABASE_URL + "/storage/v1/object" : "";
 
+async function supabaseResumableUpload(bucket, objectPath, body, contentType) {
+  const bytes = Buffer.isBuffer(body) ? body : Buffer.from(body);
+  const metadata = [
+    ["bucketName", bucket],
+    ["objectName", objectPath],
+    ["contentType", contentType],
+    ["cacheControl", "3600"]
+  ].map(([key, value]) => key + " " + Buffer.from(value, "utf8").toString("base64")).join(",");
+  const headers = {
+    apikey: SUPABASE_SERVICE_ROLE_KEY,
+    Authorization: "Bearer " + SUPABASE_SERVICE_ROLE_KEY,
+    "Tus-Resumable": "1.0.0",
+    "Upload-Length": String(bytes.length),
+    "Upload-Metadata": metadata,
+    "x-upsert": "false"
+  };
+  const created = await fetch(SUPABASE_URL + "/storage/v1/upload/resumable", {
+    method: "POST",
+    headers
+  });
+  if (created.status !== 201) {
+    throw new Error("Supabase resumable upload session failed (" + created.status + "): " + (await created.text()).slice(0, 1000));
+  }
+  const location = created.headers.get("location");
+  if (!location) throw new Error("Supabase resumable upload did not return an upload location.");
+  const uploadUrl = new URL(location, SUPABASE_URL).toString();
+  const chunkBytes = 6 * 1024 * 1024;
+  let offset = 0;
+  while (offset < bytes.length) {
+    const chunk = bytes.subarray(offset, Math.min(offset + chunkBytes, bytes.length));
+    const patched = await fetch(uploadUrl, {
+      method: "PATCH",
+      headers: {
+        apikey: SUPABASE_SERVICE_ROLE_KEY,
+        Authorization: "Bearer " + SUPABASE_SERVICE_ROLE_KEY,
+        "Tus-Resumable": "1.0.0",
+        "Upload-Offset": String(offset),
+        "Content-Type": "application/offset+octet-stream"
+      },
+      body: chunk
+    });
+    if (patched.status !== 204) {
+      throw new Error("Supabase resumable upload chunk failed at " + offset + " bytes (" + patched.status + "): " + (await patched.text()).slice(0, 1000));
+    }
+    const nextOffset = Number(patched.headers.get("upload-offset"));
+    if (!Number.isFinite(nextOffset) || nextOffset <= offset) {
+      throw new Error("Supabase resumable upload returned an invalid next offset.");
+    }
+    offset = nextOffset;
+    console.info("[storage] Resumable upload progress", bucket, objectPath, offset, "/", bytes.length);
+  }
+}
+
 async function supabaseObjectRequest(method, bucket, objectPath, body, contentType = "application/octet-stream") {
+  if (method === "POST" && body && Buffer.byteLength(body) > 8 * 1024 * 1024) {
+    await supabaseResumableUpload(bucket, objectPath, body, contentType);
+    return null;
+  }
   const response = await fetch(SUPABASE_STORAGE_OBJECT_URL + "/" + bucket + "/" + objectPath, {
     method,
     headers: {
