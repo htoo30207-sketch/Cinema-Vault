@@ -15,7 +15,7 @@ function run(command, args, options = {}) {
     let stdout = "";
     let stderr = "";
     let timedOut = false;
-    const timeoutMs = Math.max(30000, Number(process.env.ASR_COMMAND_TIMEOUT_MS) || 180000);
+    const timeoutMs = Math.max(30000, Number(process.env.ASR_COMMAND_TIMEOUT_MS) || 600000);
     const timeout = setTimeout(() => {
       timedOut = true;
       child.kill("SIGTERM");
