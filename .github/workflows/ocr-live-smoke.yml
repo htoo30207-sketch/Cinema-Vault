@@ -1,0 +1,107 @@
+name: Live OCR and Clear Subtitle Extraction Test
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cinema-vault-live-ocr-smoke
+  cancel-in-progress: true
+
+jobs:
+  live-ocr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Install video verification tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg jq
+
+      - name: Wait for this exact commit to become Render Live
+        env:
+          BASE_URL: https://cinema-vault-dja1.onrender.com
+          EXPECTED_COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          live=0
+          for attempt in $(seq 1 180); do
+            body="$(curl -fsS --max-time 20 "$BASE_URL/api/version" 2>/dev/null || true)"
+            actual="$(printf '%s' "$body" | jq -r '.commit // empty' 2>/dev/null || true)"
+            if [ "$actual" = "$EXPECTED_COMMIT" ]; then
+              echo "Render Live commit confirmed: $actual"
+              live=1
+              break
+            fi
+            echo "Waiting for exact Render commit ($attempt/180); current=${actual:-not-ready}"
+            sleep 10
+          done
+          test "$live" -eq 1
+
+      - name: Download the stored 59.988-second source video
+        env:
+          BASE_URL: https://cinema-vault-dja1.onrender.com
+          VIDEO_ID: e6dc720f-a329-4473-b96d-1be2fa75da69
+        run: |
+          set -euo pipefail
+          curl -fSL --max-time 180 "$BASE_URL/source/$VIDEO_ID.mp4" -o source-59s.mp4
+          ffprobe -v error -show_entries format=duration,size -of json source-59s.mp4 | tee source-info.json
+          duration="$(jq -r '.format.duration' source-info.json)"
+          awk -v d="$duration" 'BEGIN { delta=d-59.988; if (delta<0) delta=-delta; exit !(delta<0.2) }'
+
+      - name: Run live OCR and Clear Subtitle Extraction
+        env:
+          BASE_URL: https://cinema-vault-dja1.onrender.com
+          VIDEO_ID: e6dc720f-a329-4473-b96d-1be2fa75da69
+        run: |
+          set -euo pipefail
+          status="$(curl -sS --max-time 600 -o ocr-response.json -w '%{http_code}' \
+            -X POST "$BASE_URL/api/videos/$VIDEO_ID/ocr" \
+            -H 'Content-Type: application/json' \
+            --data '{"intervalSeconds":2}')"
+          echo "OCR HTTP status: $status"
+          cat ocr-response.json | jq .
+          test "$status" = "200"
+          jq -e '.extraction.engine == "Tesseract OCR"' ocr-response.json
+          jq -e '.extraction.sampledFrames >= 25' ocr-response.json
+          jq -e '.extraction.confidenceThreshold == 80' ocr-response.json
+          jq -e '.extraction.minimumConfirmations == 2' ocr-response.json
+          jq -e '(.extraction.cues | type) == "array"' ocr-response.json
+          echo "Extracted cues: $(jq '.extraction.cues | length' ocr-response.json)"
+
+      - name: Create visual evidence sheet from source frames
+        run: |
+          set -euo pipefail
+          ffmpeg -hide_banner -loglevel error -i source-59s.mp4 \
+            -vf "fps=1/2,crop=iw:ih*0.5:0:ih*0.5,scale=480:-1:flags=lanczos,drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf:text='%{pts\\:hms}':x=10:y=10:fontsize=16:fontcolor=white:box=1:boxcolor=black@0.7,tile=3x10" \
+            -frames:v 1 source-subtitle-contact-sheet.jpg
+          jq -r '.extraction.cues[] | [.timestampSeconds,.lastSeenSeconds,.confidence,.confirmations,.text] | @tsv' ocr-response.json > extracted-cues.tsv
+          {
+            echo "# Live OCR test report"
+            echo
+            echo "- Source duration: $(jq -r '.format.duration' source-info.json) seconds"
+            echo "- Sampled frames: $(jq -r '.extraction.sampledFrames' ocr-response.json)"
+            echo "- Confidence threshold: $(jq -r '.extraction.confidenceThreshold' ocr-response.json)%"
+            echo "- Consecutive confirmations: $(jq -r '.extraction.minimumConfirmations' ocr-response.json)"
+            echo "- Extracted subtitle cues: $(jq '.extraction.cues | length' ocr-response.json)"
+            echo
+            echo "## OCR result"
+            jq -r '.extraction.cues[] | "- [" + (.timestampSeconds|tostring) + "s] " + .text' ocr-response.json
+          } > ocr-report.md
+
+      - name: Save OCR results and visual evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cinema-vault-live-ocr-evidence
+          path: |
+            source-info.json
+            ocr-response.json
+            ocr-report.md
+            extracted-cues.tsv
+            source-subtitle-contact-sheet.jpg
+          if-no-files-found: ignore
+          retention-days: 7
