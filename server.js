@@ -6,6 +6,7 @@ import { createReadStream, existsSync, mkdirSync } from "node:fs";
 import { stat, unlink } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { extractClearSubtitleText } from "./server/videoOcr.js";
 
 const app = express();
 const PORT = Number(process.env.PORT || 10000);
@@ -107,6 +108,31 @@ app.post("/api/upload", (req, res) => {
       return res.status(422).json({ error: probeError.message || "Uploaded file is not a readable video." });
     }
   });
+});
+
+
+app.post("/api/videos/:videoId/ocr", async (req, res) => {
+  const video = videos.get(req.params.videoId);
+  if (!video || !existsSync(video.path)) return res.status(404).json({ error: "Uploaded video not found. Upload it again after a server restart." });
+  const interval = Number(req.body?.intervalSeconds ?? 2);
+  if (!Number.isInteger(interval) || interval < 1 || interval > 10) {
+    return res.status(400).json({ error: "OCR sampling interval must be between 1 and 10 seconds." });
+  }
+  try {
+    const result = await extractClearSubtitleText(video.path, interval);
+    return res.json({
+      extraction: {
+        engine: "Tesseract OCR",
+        languages: ["chi_sim", "eng"],
+        confidenceThreshold: 80,
+        ...result
+      }
+    });
+  } catch (error) {
+    const message = error.message || "Subtitle OCR failed.";
+    const missingEngine = /spawn tesseract ENOENT/i.test(message);
+    return res.status(502).json({ error: missingEngine ? "OCR engine is not installed on this server yet." : message });
+  }
 });
 
 app.post("/api/videos/:videoId/split", async (req, res) => {
