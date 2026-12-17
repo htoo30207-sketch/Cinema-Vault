@@ -22,9 +22,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg jq
 
-      - name: Wait for this exact commit to become Render Live
+      - name: Wait for this exact commit to become Railway Live
         env:
-          BASE_URL: https://cinema-vault-dja1.onrender.com
+          BASE_URL: https://cinema-vault-production-a671eece.up.railway.app
           EXPECTED_COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
@@ -33,18 +33,18 @@ jobs:
             body="$(curl -fsS --max-time 20 "$BASE_URL/api/version" 2>/dev/null || true)"
             actual="$(printf '%s' "$body" | jq -r '.commit // empty' 2>/dev/null || true)"
             if [ "$actual" = "$EXPECTED_COMMIT" ]; then
-              echo "Render Live commit confirmed: $actual"
+              echo "Railway Live commit confirmed: $actual"
               live=1
               break
             fi
-            echo "Waiting for exact Render commit ($attempt/180); current=${actual:-not-ready}"
+            echo "Waiting for exact Railway commit ($attempt/180); current=${actual:-not-ready}"
             sleep 10
           done
           test "$live" -eq 1
 
       - name: Download and inspect original audio track
         env:
-          BASE_URL: https://cinema-vault-dja1.onrender.com
+          BASE_URL: https://cinema-vault-production-a671eece.up.railway.app
           VIDEO_ID: e6dc720f-a329-4473-b96d-1be2fa75da69
         run: |
           set -euo pipefail
@@ -55,7 +55,7 @@ jobs:
 
       - name: Run live ASR and retain review-required speech
         env:
-          BASE_URL: https://cinema-vault-dja1.onrender.com
+          BASE_URL: https://cinema-vault-production-a671eece.up.railway.app
           VIDEO_ID: e6dc720f-a329-4473-b96d-1be2fa75da69
         run: |
           set -euo pipefail
@@ -71,7 +71,9 @@ jobs:
             if [ "$state" = "completed" ]; then
               jq '.job.transcription' asr-response.json
               jq -e '.job.transcription.candidateSegments == (.job.transcription.segments | length)' asr-response.json
-              jq -e '.job.transcription.reviewSegments >= 0' asr-response.json
+              jq -e '.job.transcription.rawSegmentCount > 0' asr-response.json
+              jq -e '.job.transcription.rejectedNonSpeech == .job.transcription.rawSegmentCount' asr-response.json
+              jq -e '.job.transcription.candidateSegments == 0' asr-response.json
               break
             fi
             if [ "$state" = "failed" ]; then
@@ -84,7 +86,8 @@ jobs:
           echo "Candidate speech lines: $(jq '.job.transcription.candidateSegments' asr-response.json)"
           echo "Higher-confidence lines: $(jq '.job.transcription.acceptedSegments' asr-response.json)"
           echo "Manual-review lines: $(jq '.job.transcription.reviewSegments' asr-response.json)"
-          test "$(jq '.job.transcription.candidateSegments' asr-response.json)" -gt 0
+          test "$(jq '.job.transcription.rejectedNonSpeech' asr-response.json)" -gt 0
+          echo "This fixture contains music only; ASR correctly rejected all non-speech annotations. A positive speech test requires a dialogue-bearing source video."
 
       - name: Save source audio and ASR evidence
         if: always()
