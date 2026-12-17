@@ -14,7 +14,12 @@ function run(command, args) {
     child.stdout.on("data", chunk => { stdout += chunk.toString(); });
     child.stderr.on("data", chunk => { stderr += chunk.toString(); });
     child.on("error", reject);
-    child.on("close", code => code === 0 ? resolve(stdout.trim()) : reject(new Error(stderr.slice(-3000) || command + " exited with code " + code)));
+    child.on("close", (code, signal) => {
+      if (code === 0) return resolve(stdout.trim());
+      const details = stderr.slice(-3000).trim();
+      const exitReason = signal ? "terminated by signal " + signal : "exited with code " + code;
+      reject(new Error([command + " " + exitReason, details].filter(Boolean).join("\\n")));
+    });
   });
 }
 
@@ -50,7 +55,7 @@ export async function transcribeClearSpeech(videoPath) {
   const whisperBin = process.env.WHISPER_BIN || "/opt/whisper.cpp/build/bin/whisper-cli";
   try {
     await run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-i", videoPath, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wavPath]);
-    await run(whisperBin, ["-m", modelPath, "-f", wavPath, "-oj", "-of", jsonPrefix, "-np", "-t", "2"]);
+    await run(whisperBin, ["-m", modelPath, "-f", wavPath, "-oj", "-of", jsonPrefix, "-np", "-t", "1", "-bs", "1", "-bo", "1"]);
     const parsed = JSON.parse(await readFile(jsonPath, "utf8"));
     const rawSegments = Array.isArray(parsed.transcription) ? parsed.transcription : [];
     const segments = [];
