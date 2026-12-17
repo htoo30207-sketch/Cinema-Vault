@@ -783,12 +783,41 @@ app.post("/api/videos/:videoId/timeline-export", async (req, res) => {
 });
 
 
+
+function splitNarrationIntoCues(source) {
+  const normalized = String(source || "").replace(/\r/g, "").trim();
+  if (!normalized) return [];
+  const sentences = normalized.split(/(?<=[။!?])\s*|\n+/u).map(value => value.trim()).filter(Boolean);
+  const lines = [];
+  for (const sentence of sentences) {
+    if (sentence.length <= 450) { lines.push(sentence); continue; }
+    const clauses = sentence.split(/(?<=၊)\s*/u).filter(Boolean);
+    let current = "";
+    for (const clause of clauses) {
+      if ((current + clause).length <= 450) current += clause;
+      else {
+        if (current.trim()) lines.push(current.trim());
+        current = "";
+        const chars = Array.from(clause);
+        while (chars.length > 450) lines.push(chars.splice(0, 450).join(""));
+        current = chars.join("");
+      }
+    }
+    if (current.trim()) lines.push(current.trim());
+  }
+  if (lines.length > 200) return [];
+  return lines.map((text, index) => ({ id: index + 1, text }));
+}
+
 app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   const video = videos.get(req.params.videoId);
   if (!video) return res.status(404).json({ error: "Uploaded video not found." });
   const narrationText = typeof req.body?.narrationText === "string" ? req.body.narrationText.trim() : "";
   const requested = req.body?.segments;
-  const cues = req.body?.subtitles;
+  const suppliedCues = req.body?.subtitles;
+  const cues = Array.isArray(suppliedCues) && suppliedCues.length
+    ? suppliedCues
+    : splitNarrationIntoCues(narrationText);
   if (!narrationText) return res.status(400).json({ error: "Add the Burmese narration script before exporting." });
   if (narrationText.length > 5000) return res.status(413).json({ error: "Thiha narration is limited to 5,000 characters per export." });
   if (!Array.isArray(requested) || requested.length < 1 || requested.length > 40) return res.status(400).json({ error: "Add between 1 and 40 timeline clips before exporting." });
@@ -796,7 +825,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   if (segments.some(item => !Number.isFinite(item.start) || !Number.isFinite(item.end) || item.start < 0 || item.end <= item.start || item.end > video.duration)) {
     return res.status(400).json({ error: "Each clip must have a valid start and end time within the source video." });
   }
-  if (!Array.isArray(cues) || cues.length < 1 || cues.length > 200) return res.status(400).json({ error: "Import 1 to 200 timed Burmese narration subtitle lines before final export." });
+  if (!Array.isArray(cues) || cues.length < 1 || cues.length > 200) return res.status(400).json({ error: "The full narration could not be split into 1–200 speech lines. Shorten the script or split it into complete sentences." });
   const subtitles = cues.map((cue, index) => ({
     id: index + 1,
     text: typeof cue?.text === "string" ? cue.text.replace(/\r?\n/g, " ").trim() : ""
@@ -819,7 +848,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
 
   const jobId = randomUUID();
   const job = { id: jobId, videoId: video.id, status: "processing", progress: 0, completedClips: 0, totalClips: segments.length + subtitles.length + 2, clips: [], createdAt: Date.now(), task: "recap-export" };
-  console.info("[recap-export] Accepted speech-aligned job", jobId, "video", video.id, "subtitle cues", subtitles.length);
+  console.info("[recap-export] Accepted speech-aligned job", jobId, "video", video.id, "script chars", Array.from(narrationText).length, "subtitle cues", subtitles.length, "cue chars", subtitles.reduce((sum, cue) => sum + Array.from(cue.text).length, 0), "cue source", Array.isArray(suppliedCues) && suppliedCues.length ? "provided subtitles" : "auto-split full narration");
   try { await saveJob(job); } catch (error) { return res.status(503).json({ error: error.message || "Could not save recap job." }); }
   res.status(202).json({ job: { id: jobId, status: job.status, totalClips: job.totalClips, progress: 0 } });
 
@@ -879,6 +908,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       ]));
       const cueDuration = Number(await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", cueWav]));
       if (!Number.isFinite(cueDuration) || cueDuration <= 0) throw new Error("Could not measure Thiha audio for subtitle " + (index + 1) + ".");
+      console.info("[recap-export] Thiha cue completed", jobId, index + 1, "chars", Array.from(cue.text).length, "audio seconds", cueDuration.toFixed(3), "mp3 bytes", mp3Info.size);
       const startMs = Math.round(narrationOffsetMs);
       narrationOffsetMs += cueDuration * 1000;
       const endMs = Math.round(narrationOffsetMs);
@@ -891,6 +921,12 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     const narrationDuration = narrationOffsetMs / 1000;
     if (narrationDuration > totalDuration + 0.25) {
       throw new Error("Thiha narration is " + narrationDuration.toFixed(1) + " seconds, but the selected video timeline is only " + totalDuration.toFixed(1) + " seconds. Add more video duration or shorten the narration so the voice is not cut off.");
+    }
+    const minimumVoiceCoverage = Number(process.env.RECAP_MIN_VOICE_COVERAGE) || 0.75;
+    const voiceCoverage = narrationDuration / totalDuration;
+    console.info("[recap-export] Thiha narration coverage", jobId, "voice seconds", narrationDuration.toFixed(3), "timeline seconds", totalDuration.toFixed(3), "coverage", (voiceCoverage * 100).toFixed(1) + "%", "minimum", (minimumVoiceCoverage * 100).toFixed(1) + "%");
+    if (voiceCoverage < minimumVoiceCoverage) {
+      throw new Error("Thiha အသံက ဗီဒီယိုအချိန်ရဲ့ " + (voiceCoverage * 100).toFixed(1) + "% ပဲရှိပါတယ်။ ဇာတ်ညွှန်းအပြည့်မပါသေးနိုင်လို့ Export ကို ရပ်ထားပါတယ်။ ၅၉ စက္ကန့်ဗီဒီယိုအတွက် စာကြောင်း ၂ ကြောင်းလို စာသားတိုနဲ့ မထုတ်ပါနဲ့။ ဇာတ်ကြောင်းအပြည့်အစုံကို ထည့်ပြီး ပြန် Export လုပ်ပါ။");
     }
 
     const stamp = value => {
