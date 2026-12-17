@@ -72,6 +72,7 @@ export default function StudioPage() {
   const [asrProgress, setAsrProgress] = useState(0);
   const [asrStage, setAsrStage] = useState("");
   const [asrResults, setAsrResults] = useState<{ text: string; startMs: number; endMs: number; confidence: number | null; verification?: string }[]>([]);
+  const [asrSelectedIndices, setAsrSelectedIndices] = useState<number[]>([]);
   const [asrMessage, setAsrMessage] = useState("");
 
   useEffect(() => {
@@ -151,6 +152,7 @@ export default function StudioPage() {
         setAsrProgress(Number(data.job.progress || 0)); setAsrStage(data.job.stage || "processing");
         if (data.job.status === "completed") {
           setAsrResults(data.job.transcription?.segments || []);
+          setAsrSelectedIndices([]);
           const count = Number(data.job.transcription?.candidateSegments ?? data.job.transcription?.segments?.length ?? 0);
           const accepted = Number(data.job.transcription?.acceptedSegments || 0);
           const review = Number(data.job.transcription?.reviewSegments || 0);
@@ -296,11 +298,12 @@ export default function StudioPage() {
   }
 
   function addAsrTextToScript() {
-    const extracted = asrResults.map(item => item.text).join("\n");
-    if (!extracted) return;
+    const extracted = asrResults.filter((_, index) => asrSelectedIndices.includes(index)).map(item => item.text).join("\n");
+    if (!extracted) { setAsrMessage("မူရင်းအသံနဲ့ တိုက်စစ်ပြီး မှန်ကန်ကြောင်း အတည်ပြုထားတဲ့ စာကြောင်းတွေကို အရင်ရွေးပါ။"); return; }
     setScript(current => [current.trim(), extracted].filter(Boolean).join("\n"));
     setSubtitleCues([]);
-    setAsrMessage("Reviewed ASR text was added to the script. Please verify it against the original audio.");
+    setAsrSelectedIndices([]);
+    setAsrMessage("အသုံးပြုသူကိုယ်တိုင် အတည်ပြုရွေးချယ်ထားတဲ့ ASR စာကြောင်းများကိုသာ Script ထဲ ထည့်ပြီးပါပြီ။");
   }
 
   async function translateSourceText() {
@@ -462,11 +465,11 @@ export default function StudioPage() {
 
       <div className="cv-tool-actions">
         <button className="cv-button cv-button--secondary" onClick={transcribeVideoAudio} disabled={!uploadedVideo || asrBusy || ocrBusy}><Video size={15}/>{asrBusy ? "Listening and transcribing..." : "Transcribe clear speech (ASR)"}</button>
-        {asrResults.length > 0 && <button className="cv-button cv-button--primary" onClick={addAsrTextToScript}>Add reviewed ASR text to script</button>}
+        {asrResults.length > 0 && <button className="cv-button cv-button--primary" onClick={addAsrTextToScript} disabled={asrSelectedIndices.length === 0}>Add manually verified lines to script ({asrSelectedIndices.length})</button>}
       </div>
       {asrBusy && <div className="cv-transfer-progress" role="status"><div><span>ASR · {asrStage === "transcribing" ? "Whisper speech recognition" : asrStage === "validating" ? "Checking speech and timestamps" : asrStage === "extracting-audio" ? "Preparing audio" : "Starting ASR"}</span><strong>{asrProgress}%</strong></div><progress max="100" value={asrProgress}/></div>}
       {asrMessage && <p className="cv-import-message" role="status">{asrMessage}</p>}
-      {asrResults.length > 0 && <div className="cv-chunk-list"><strong>ASR review · {asrResults.length} speech candidates</strong>{asrResults.map((item, index) => <div className="cv-chunk-row" key={index}><span>{formatDuration(item.startMs / 1000)} – {formatDuration(item.endMs / 1000)}</span><strong>{item.confidence === null ? "Unscored · review required" : item.verification === "needs-review" ? `${item.confidence}% · review required` : `${item.confidence}% token confidence`}</strong><small>{item.text}</small></div>)}</div>}
+      {asrResults.length > 0 && <div className="cv-chunk-list"><strong>ASR review · {asrResults.length} candidates · tick only after checking the original audio</strong>{asrResults.map((item, index) => <div className="cv-chunk-row" key={index}><label className="cv-asr-review-choice"><input type="checkbox" checked={asrSelectedIndices.includes(index)} onChange={event => setAsrSelectedIndices(current => event.target.checked ? [...current, index] : current.filter(value => value !== index))}/><span>မူရင်းအသံနဲ့ တိုက်စစ်ပြီး မှန်ကန်ကြောင်း အတည်ပြုပြီး</span></label><span>{formatDuration(item.startMs / 1000)} – {formatDuration(item.endMs / 1000)}</span><strong>{item.confidence === null ? "Unscored · review required" : item.verification === "needs-review" ? `${item.confidence}% · review required` : `${item.confidence}% token confidence · manual check required`}</strong><small>{item.text}</small></div>)}</div>}
       <p className="cv-tool-note">ASR uses the multilingual Whisper tiny model with beam search and audio level normalization. Low-confidence or unscored speech is shown as review-required instead of being silently deleted. Music-only labels, invalid timestamps, empty text, and suspicious repetition remain excluded. Verify each line against the original audio before adding it.</p>
 
       {subtitleCues.length > 0 && <div className="cv-cue-summary"><Clock3 size={15}/><strong>{subtitleCues.length} verified timed cues imported</strong><span>{formatDuration(subtitleCues[subtitleCues.length - 1].endMs / 1000)}</span><button aria-label="Clear imported subtitle timing" onClick={() => { setSubtitleCues([]); setSubtitleMessage("Subtitle timing cleared. The script text remains."); }}><Trash2 size={15}/></button></div>}
