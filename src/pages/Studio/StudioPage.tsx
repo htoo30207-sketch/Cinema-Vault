@@ -46,9 +46,13 @@ export default function StudioPage() {
   const [projectMessage, setProjectMessage] = useState("");
   const [uploadedVideo, setUploadedVideo] = useState<{ id: string; filename: string; duration: number; size: number; format: string } | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
   const [splitting, setSplitting] = useState(false);
   const [jobId, setJobId] = useState("");
   const [jobStatus, setJobStatus] = useState("");
+  const [jobProgress, setJobProgress] = useState(0);
+  const [jobCompletedClips, setJobCompletedClips] = useState(0);
+  const [jobTotalClips, setJobTotalClips] = useState(0);
   const [jobClips, setJobClips] = useState<{ index: number; filename: string; duration: number; size: number; url: string }[]>([]);
   const [backendMessage, setBackendMessage] = useState("");
   const [ttsGenerating, setTtsGenerating] = useState(false);
@@ -114,6 +118,9 @@ export default function StudioPage() {
         if (!active) return;
         setJobStatus(data.job.status);
         if (data.job.clips) setJobClips(data.job.clips);
+        setJobProgress(Number(data.job.progress || 0));
+        setJobCompletedClips(Number(data.job.completedClips || 0));
+        setJobTotalClips(Number(data.job.totalClips || 0));
         if (data.job.status === "failed") setBackendMessage(data.job.error || "FFmpeg processing failed.");
         if (data.job.status === "completed") setBackendMessage("Video splitting completed. Download your clips below.");
       } catch (error) {
@@ -134,15 +141,29 @@ export default function StudioPage() {
 
   async function uploadVideo() {
     if (!videoFile) { setBackendMessage("Choose a video file first."); return; }
-    setUploading(true); setBackendMessage(""); setUploadedVideo(null); setJobId(""); setJobStatus(""); setJobClips([]);
+    if (videoFile.size > 500 * 1024 * 1024) { setBackendMessage("Video file exceeds the 500 MB upload limit."); return; }
+    setUploading(true); setUploadProgress(0); setBackendMessage(""); setUploadedVideo(null); setJobId(""); setJobStatus(""); setJobClips([]);
     try {
       const form = new FormData();
       form.append("video", videoFile);
-      const response = await fetch("/api/upload", { method: "POST", body: form });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Video upload failed.");
+      const data = await new Promise<any>((resolve, reject) => {
+        const request = new XMLHttpRequest();
+        request.open("POST", "/api/upload");
+        request.upload.onprogress = event => {
+          if (event.lengthComputable) setUploadProgress(Math.round((event.loaded / event.total) * 100));
+        };
+        request.onload = () => {
+          let payload: any = {};
+          try { payload = JSON.parse(request.responseText || "{}"); } catch { /* handled below */ }
+          if (request.status >= 200 && request.status < 300) resolve(payload);
+          else reject(new Error(payload.error || "Video upload failed."));
+        };
+        request.onerror = () => reject(new Error("Network error while uploading. Check your connection and try again."));
+        request.onabort = () => reject(new Error("Video upload was cancelled."));
+        request.send(form);
+      });
       setUploadedVideo(data.video);
-      setBackendMessage(`Uploaded to processing server. Duration: ${formatDuration(data.video.duration)}.`);
+      setBackendMessage(`Upload complete · ${formatDuration(data.video.duration)} · ready for FFmpeg.`);
     } catch (error) {
       setBackendMessage(error instanceof Error ? error.message : "Video upload failed. Check the server connection.");
     } finally { setUploading(false); }
@@ -157,8 +178,9 @@ export default function StudioPage() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not start FFmpeg processing.");
-      setJobId(data.job.id); setJobStatus("processing");
-      setBackendMessage("FFmpeg is splitting the uploaded video. Keep this page open while processing runs.");
+      setJobId(data.job.id); setJobStatus("processing"); setJobProgress(0);
+      setJobCompletedClips(0); setJobTotalClips(Number(data.job.totalClips || 0));
+      setBackendMessage("FFmpeg started. You can track completed clips below.");
     } catch (error) {
       setBackendMessage(error instanceof Error ? error.message : "Could not start video processing.");
     } finally { setSplitting(false); }
@@ -318,7 +340,7 @@ export default function StudioPage() {
       <div className="cv-field-with-icon"><Link2 size={17}/><input id="cv-source-url" value={sourceUrl} onChange={e => setSourceUrl(e.target.value)} placeholder="Paste a direct MP4/WebM URL or video page link"/></div>
       {sourceUrl && <p className="cv-tool-note">{isDirectVideoUrl(sourceUrl) ? "Direct video URL detected. It can be previewed below." : "This looks like a video page link. YouTube/Bilibili page downloading is not enabled yet; use a permitted local video file instead."}</p>}
       <label className="cv-upload-zone">
-        <Upload size={22}/><strong>{videoFile?.name || "Choose a video file"}</strong><span>Upload to server · MP4, MOV, M4V, WebM, MKV · maximum 500 MB</span>
+        <Upload size={22}/><strong>{videoFile?.name || "Choose a video file"}</strong><span>MP4, MOV, M4V, WebM, MKV · maximum 500 MB</span>
         <input type="file" accept="video/mp4,video/quicktime,video/webm,video/*" onChange={e => { setVideoFile(e.target.files?.[0] || null); setVideoDuration(0); }}/>
       </label>
       {videoPreview && <div className="cv-video-import"><video src={videoPreview} controls playsInline preload="metadata" onLoadedMetadata={e => setVideoDuration(e.currentTarget.duration)}/><div><Video size={15}/><span>{videoFile?.name}</span><strong>{formatDuration(videoDuration)}</strong></div></div>}
@@ -327,10 +349,11 @@ export default function StudioPage() {
         <button className="cv-button cv-button--primary" onClick={uploadVideo} disabled={!videoFile || uploading}><Upload size={15}/>{uploading ? "Uploading..." : "Upload video to server"}</button>
         <button className="cv-button cv-button--secondary" onClick={splitUploadedVideo} disabled={!uploadedVideo || splitting || jobStatus === "processing"}><Scissors size={15}/>{splitting ? "Starting..." : "Split with FFmpeg"}</button>
       </div>
+      {uploading && <div className="cv-transfer-progress" role="status"><div><span>Uploading video</span><strong>{uploadProgress}%</strong></div><progress max="100" value={uploadProgress}/></div>}
       {uploadedVideo && <p className="cv-tool-note">Server copy ready: {uploadedVideo.filename} · {formatDuration(uploadedVideo.duration)} · {(uploadedVideo.size / (1024 * 1024)).toFixed(1)} MB</p>}
       {backendMessage && <p className="cv-import-message" role="status">{backendMessage}</p>}
-      {jobStatus === "processing" && <div className="cv-processing-state"><span className="cv-spinner"/><strong>FFmpeg processing…</strong></div>}
-      {jobClips.length > 0 && <div className="cv-server-clips"><strong>Processed video clips ({jobClips.length})</strong>{jobClips.map(clip => <div className="cv-server-clip" key={clip.filename}><span>Part {clip.index}</span><small>{formatDuration(clip.duration)} · {(clip.size / (1024 * 1024)).toFixed(1)} MB</small><a href={clip.url} download={clip.filename}><Download size={14}/> Download</a></div>)}</div>}
+      {jobStatus === "processing" && <div className="cv-transfer-progress" role="status"><div><span><span className="cv-spinner"/> FFmpeg processing · {jobCompletedClips}/{jobTotalClips} clips</span><strong>{jobProgress}%</strong></div><progress max="100" value={jobProgress}/></div>}
+      {jobClips.length > 0 && <div className="cv-server-clips"><strong>Processed video clips ({jobClips.length})</strong>{jobClips.map(clip => <div className="cv-server-clip" key={clip.filename}><span>Part {clip.index}</span><small>{formatDuration(clip.duration)} · {(clip.size / (1024 * 1024)).toFixed(1)} MB</small><a href={clip.url} download={clip.filename}><Download size={14}/> Download MP4</a></div>)}</div>}
       <p className="cv-tool-note">Server uploads and generated clips use temporary container storage. They may be removed when the free server restarts or redeploys.</p>
     </section>
 
