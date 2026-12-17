@@ -7,7 +7,7 @@ const PROVIDER = process.env.GROQ_API_KEY ? "Groq" : "OpenAI";
 const MODEL = PROVIDER === "Groq" ? (process.env.GROQ_OCR_MODEL || "qwen/qwen3.8-27b") : (process.env.OPENAI_OCR_MODEL || "gpt-4o");
 const API_URL = PROVIDER === "Groq" ? "https://api.groq.com/openai/v1/chat/completions" : "https://api.openai.com/v1/responses";
 const MAX_FRAMES = 600;
-const FRAMES_PER_REQUEST = PROVIDER === "Groq" ? 3 : 4;
+const FRAMES_PER_REQUEST = PROVIDER === "Groq" ? 1 : 4;
 
 function run(command, args, timeoutMs = 180000) {
   return new Promise((resolve, reject) => {
@@ -76,12 +76,23 @@ async function recognizeFrames(frames, apiKey) {
     content.push(PROVIDER === "Groq" ? { type: "image_url", image_url: { url: dataUrl } } : { type: "input_image", image_url: dataUrl, detail: "original" });
   }
   let lastError;
-  for (let attempt = 1; attempt <= 3; attempt += 1) {
+  for (let attempt = 1; attempt <= 5; attempt += 1) {
     try {
       const body = PROVIDER === "Groq" ? { model: MODEL, messages: [{ role: "user", content }], temperature: 0, max_completion_tokens: 3000, response_format: { type: "json_object" } } : { model: MODEL, input: [{ role: "user", content }], text: { format: { type: "json_schema", name: "frame_subtitle_ocr", strict: true, schema: { type: "object", additionalProperties: false, properties: { frames: { type: "array", items: { type: "object", additionalProperties: false, properties: { id: { type: "integer" }, text: { type: "string" } }, required: ["id", "text"] } } }, required: ["frames"] } } }, max_output_tokens: 3000 };
       const response = await fetch(API_URL, { method: "POST", headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(120000) });
       const payload = await response.json().catch(() => ({}));
-      if (!response.ok) { const error = new Error(PROVIDER + " OCR (" + response.status + "): " + (payload?.error?.message || "Vision request failed.").slice(0, 500)); error.status = response.status; if ((response.status === 429 || response.status >= 500) && attempt < 3) { lastError = error; await new Promise(resolve => setTimeout(resolve, attempt * 1500)); continue; } throw error; }
+      if (!response.ok) { const error = new Error(PROVIDER + " OCR (" + response.status + "): " + (payload?.error?.message || "Vision request failed.").slice(0, 500)); error.status = response.status; if ((response.status === 429 || response.status >= 500) && attempt < 5) {
+        lastError = error;
+        const retryText = String(payload?.error?.message || "").match(/try again in ([0-9.]+)s/i);
+        const retryHeader = Number(response.headers.get("retry-after"));
+        const waitMs = response.status === 429
+          ? Math.min(120000, Math.max(5000, retryHeader > 0 ? retryHeader * 1000 : retryText ? Number(retryText[1]) * 1000 + 1000 : attempt * 15000))
+          : attempt * 2000;
+        console.warn("[OCR] Provider rate limit; retrying after", Math.ceil(waitMs / 1000), "seconds.");
+        await new Promise(resolve => setTimeout(resolve, waitMs));
+        continue;
+      }
+      throw error; }
       const raw = PROVIDER === "Groq" ? payload?.choices?.[0]?.message?.content : responseText(payload);
       if (typeof raw !== "string" || !raw.trim()) throw new Error(PROVIDER + " OCR returned an empty response.");
       const parsed = JSON.parse(raw.replace(/^\\uFEFF/u, "").replace(/^\x60\x60\x60(?:json)?\s*/iu, "").replace(/\s*\x60\x60\x60$/u, ""));
@@ -89,7 +100,15 @@ async function recognizeFrames(frames, apiKey) {
       const byId = new Map();
       for (const item of parsed.frames) { if (!Number.isSafeInteger(item.id) || typeof item.text !== "string" || byId.has(item.id)) throw new Error(PROVIDER + " OCR returned invalid frame data."); byId.set(item.id, normalizeCue(item.text)); }
       return frames.map(frame => byId.get(frame.id) || "");
-    } catch (error) { lastError = error; if (attempt < 3 && (!error.status || error.status >= 500 || error.status === 429)) { await new Promise(resolve => setTimeout(resolve, attempt * 1000)); continue; } throw error; }
+    } catch (error) { lastError = error; if (attempt < 5 && (!error.status || error.status >= 500 || error.status === 429)) {
+        const retryText = String(error.message || "").match(/try again in ([0-9.]+)s/i);
+        const waitMs = error.status === 429
+          ? Math.min(120000, Math.max(5000, retryText ? Number(retryText[1]) * 1000 + 1000 : attempt * 15000))
+          : attempt * 2000;
+        await new Promise(resolve => setTimeout(resolve, waitMs));
+        continue;
+      }
+      throw error; }
   }
   throw lastError || new Error(PROVIDER + " OCR failed.");
 }
@@ -178,7 +197,7 @@ export async function extractClearSubtitleText(videoPath, intervalSeconds = 1, o
       note: "Only clearly read subtitle text repeated in at least two adjacent sampled frames is returned. One-frame, uncertain, blurred, or unreadable text is excluded. OCR confidence is not supplied by the model."
     };
   } catch (error) {
-    console.error("[OCR] OpenAI Vision failed:", error.message || error);
+    console.error("[" + PROVIDER + " OCR] Subtitle extraction failed:", error.message || error);
     throw error;
   } finally {
     await rm(tempDir, { recursive: true, force: true });
