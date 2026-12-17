@@ -41,3 +41,9 @@ test("marks high-confidence speech as screened", () => {
   assert.equal(result.candidate.verification, "token-confidence-screened");
   assert.equal(result.candidate.confidence, 89);
 });
+
+test("excludes common Whisper music annotations", () => {
+  for (const label of ["[MUSIC PLAYING]", "[music playing]", "[background music]", "[instrumental music]", "[music continues]"]) {
+    assert.equal(evaluateWhisperSegment(timed(label)).reason, "non-speech", label);
+  }
+});
