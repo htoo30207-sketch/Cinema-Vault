@@ -131,7 +131,33 @@ export async function transcribeClearSpeech(videoPath, onProgress = () => {}) {
     console.info("[ASR] Whisper finished in", Math.round((Date.now() - whisperStartedAt) / 1000), "seconds; validating confidence and timestamps.");
     onProgress({ stage: "validating", progress: 99 });
     const parsed = JSON.parse(await readFile(jsonPath, "utf8"));
-    const rawSegments = Array.isArray(parsed.transcription) ? parsed.transcription : [];
+    let rawSegments = Array.isArray(parsed.transcription) ? parsed.transcription : [];
+    let fallbackUsed = false;
+    // If the default silence detector suppresses every segment, retry once
+    // with a relaxed gate. These fallback results are review-only, never
+    // auto-verified, so possible music hallucinations cannot silently pass.
+    if (rawSegments.length === 0) {
+      fallbackUsed = true;
+      const fallbackPrefix = jsonPrefix + "-review";
+      const fallbackJsonPath = fallbackPrefix + ".json";
+      console.warn("[ASR] Zero segments from default pass; retrying with relaxed no-speech threshold (review-only).");
+      await run(whisperBin, [
+        "-m", modelPath, "-f", wavPath, "-ojf", "-of", fallbackPrefix,
+        "-pp", "-t", "1", "-bs", "3", "-bo", "3", "--no-speech-thold", "0.35"
+      ], {
+        env: { WHISPER_COMMON_MINIAUDIO_SKIP: "1" },
+        onProgress: value => onProgress({ stage: "retrying-quiet-speech", progress: Math.max(5, Math.min(99, 5 + Math.round(value * 0.94))) })
+      });
+      const fallbackParsed = JSON.parse(await readFile(fallbackJsonPath, "utf8"));
+      const fallbackSegments = Array.isArray(fallbackParsed.transcription) ? fallbackParsed.transcription : [];
+      if (fallbackSegments.length) {
+        rawSegments = fallbackSegments.map(segment => ({
+          ...segment,
+          tokens: Array.isArray(segment.tokens) ? segment.tokens.map(token => ({ ...token, p: 0 })) : []
+        }));
+      }
+      console.info("[ASR] Relaxed silence-gate retry raw segments:", fallbackSegments.length);
+    }
     const segments = [];
     let rejectedLowConfidence = 0;
     let rejectedInvalidTiming = 0;
@@ -171,6 +197,7 @@ export async function transcribeClearSpeech(videoPath, onProgress = () => {}) {
     return {
       engine: "whisper.cpp tiny multilingual",
       languageMode: "automatic multilingual detection",
+      fallbackUsed,
       confidenceThreshold: Math.round(MIN_AVERAGE_TOKEN_PROBABILITY * 100),
       minimumTokenProbability: MIN_SINGLE_TOKEN_PROBABILITY,
       reviewRequired: segments.some(segment => segment.verification === "needs-review"),
@@ -205,6 +232,6 @@ export async function transcribeClearSpeech(videoPath, onProgress = () => {}) {
     console.error("[ASR] Transcription failed:", error.message || error);
     throw error;
   } finally {
-    await Promise.all([wavPath, jsonPath].map(file => unlink(file).catch(() => {})));
+    await Promise.all([wavPath, jsonPath, jsonPrefix + "-review.json"].map(file => unlink(file).catch(() => {})));
   }
 }
