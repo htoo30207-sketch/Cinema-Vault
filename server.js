@@ -1,7 +1,7 @@
 import express from "express";
 import multer from "multer";
 import { spawn } from "node:child_process";
-import { randomUUID, timingSafeEqual } from "node:crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { createReadStream, existsSync, mkdirSync } from "node:fs";
 import { readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -535,17 +535,62 @@ async function writeCatalog(value) {
   await writeFile(tempPath, JSON.stringify(value, null, 2), "utf8");
   await rename(tempPath, CATALOG_PATH);
 }
-function adminAuthorized(req) {
-  const expected = process.env.ADMIN_API_KEY || "", supplied = String(req.get("x-admin-key") || "");
-  if (!expected || !supplied) return false;
-  const a = Buffer.from(expected), b = Buffer.from(supplied);
-  return a.length === b.length && timingSafeEqual(a, b);
+const ADMIN_SESSION_COOKIE = "cv_admin_session";
+const ADMIN_SESSION_TTL_SECONDS = 8 * 60 * 60;
+const adminLoginAttempts = new Map();
+function safeEqualText(left, right) {
+  const a = Buffer.from(String(left || ""));
+  const b = Buffer.from(String(right || ""));
+  return a.length === b.length && a.length > 0 && timingSafeEqual(a, b);
+}
+function adminSessionSignature(expiresAt) {
+  return createHmac("sha256", process.env.ADMIN_API_KEY || "").update("cinema-vault-admin:" + expiresAt).digest("hex");
+}
+function getAdminSession(req) {
+  const cookieHeader = String(req.headers.cookie || "");
+  const item = cookieHeader.split(";").map(v => v.trim()).find(v => v.startsWith(ADMIN_SESSION_COOKIE + "="));
+  if (!item) return false;
+  const token = decodeURIComponent(item.slice(ADMIN_SESSION_COOKIE.length + 1));
+  const [expiresAt, signature] = token.split(".");
+  if (!/^\d+$/.test(expiresAt || "") || Number(expiresAt) < Math.floor(Date.now() / 1000)) return false;
+  return safeEqualText(adminSessionSignature(expiresAt), signature);
 }
 function requireAdmin(req, res, next) {
-  if (!process.env.ADMIN_API_KEY) return res.status(503).json({ error: "Admin access is not configured. Set ADMIN_API_KEY in the Render service environment." });
-  if (!adminAuthorized(req)) return res.status(401).json({ error: "Admin key is missing or incorrect." });
+  if (!process.env.ADMIN_API_KEY) return res.status(503).json({ error: "Admin access is not configured. Set ADMIN_API_KEY in Railway → cinema-vault → Variables." });
+  if (!getAdminSession(req)) return res.status(401).json({ error: "Admin session expired. Enter the admin key again." });
   next();
 }
+function requireSameOrigin(req, res, next) {
+  const origin = req.get("origin");
+  if (!origin) return res.status(403).json({ error: "Admin changes require a same-origin browser request." });
+  try {
+    if (new URL(origin).origin !== req.protocol + "://" + req.get("host")) return res.status(403).json({ error: "Cross-origin admin request blocked." });
+  } catch { return res.status(403).json({ error: "Invalid request origin." }); }
+  next();
+}
+app.post("/api/admin/login", (req, res) => {
+  if (!process.env.ADMIN_API_KEY) return res.status(503).json({ error: "Admin access is not configured. Set ADMIN_API_KEY in Railway → cinema-vault → Variables." });
+  const ip = req.ip || req.socket.remoteAddress || "unknown";
+  const now = Date.now();
+  const attempt = adminLoginAttempts.get(ip) || { count: 0, blockedUntil: 0 };
+  if (attempt.blockedUntil > now) return res.status(429).json({ error: "Too many failed attempts. Wait 15 minutes and try again." });
+  if (!safeEqualText(process.env.ADMIN_API_KEY, req.body?.key)) {
+    attempt.count += 1;
+    if (attempt.count >= 5) { attempt.count = 0; attempt.blockedUntil = now + 15 * 60 * 1000; }
+    adminLoginAttempts.set(ip, attempt);
+    return res.status(401).json({ error: "Admin key is incorrect." });
+  }
+  adminLoginAttempts.delete(ip);
+  const expiresAt = String(Math.floor(now / 1000) + ADMIN_SESSION_TTL_SECONDS);
+  const token = expiresAt + "." + adminSessionSignature(expiresAt);
+  res.set("Cache-Control", "no-store");
+  res.set("Set-Cookie", ADMIN_SESSION_COOKIE + "=" + encodeURIComponent(token) + "; Path=/api/admin; HttpOnly; Secure; SameSite=Strict; Max-Age=" + ADMIN_SESSION_TTL_SECONDS);
+  res.json({ ok: true, expiresIn: ADMIN_SESSION_TTL_SECONDS });
+});
+app.post("/api/admin/logout", (req, res) => {
+  res.set("Set-Cookie", ADMIN_SESSION_COOKIE + "=; Path=/api/admin; HttpOnly; Secure; SameSite=Strict; Max-Age=0");
+  res.set("Cache-Control", "no-store").json({ ok: true });
+});
 app.get("/api/catalog/movies", async (_req, res) => {
   try { res.set("Cache-Control", "no-store"); res.json((await readCatalog()).movies); }
   catch (error) { res.status(500).json({ error: error.message || "Could not load movie catalog." }); }
