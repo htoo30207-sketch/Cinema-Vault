@@ -48,6 +48,42 @@ const SUPABASE_URL = (process.env.SUPABASE_URL || "").replace(/\/$/, "");
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
 const hasRemoteCatalog = Boolean(SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY);
 const SUPABASE_STATE_URL = hasRemoteCatalog ? SUPABASE_URL + "/rest/v1/app_state" : "";
+const SUPABASE_VIDEO_ASSETS_URL = hasRemoteCatalog ? SUPABASE_URL + "/rest/v1/video_assets" : "";
+const SUPABASE_STORAGE_OBJECT_URL = hasRemoteCatalog ? SUPABASE_URL + "/storage/v1/object" : "";
+
+async function supabaseStorageRequest(method, objectPath, body, contentType = "application/octet-stream") {
+  const response = await fetch(SUPABASE_STORAGE_OBJECT_URL + "/source-videos/" + objectPath, {
+    method,
+    headers: {
+      apikey: SUPABASE_SERVICE_ROLE_KEY,
+      "Content-Type": contentType,
+      ...(method === "POST" ? { "x-upsert": "false" } : {})
+    },
+    ...(body ? { body } : {})
+  });
+  if (!response.ok) {
+    const detail = (await response.text()).slice(0, 1000);
+    throw new Error("Supabase video storage failed (" + response.status + "): " + detail);
+  }
+  return method === "GET" ? Buffer.from(await response.arrayBuffer()) : null;
+}
+
+async function supabaseVideoAssetsRequest(method, body) {
+  const response = await fetch(SUPABASE_VIDEO_ASSETS_URL + (method === "GET" ? "?select=id,original_filename,stored_name,object_path,duration,size,format,uploaded_at&order=uploaded_at.desc" : "?on_conflict=id"), {
+    method,
+    headers: {
+      apikey: SUPABASE_SERVICE_ROLE_KEY,
+      "Content-Type": "application/json",
+      ...(method === "POST" ? { Prefer: "resolution=merge-duplicates,return=minimal" } : {})
+    },
+    ...(body ? { body: JSON.stringify(body) } : {})
+  });
+  if (!response.ok) {
+    const detail = (await response.text()).slice(0, 1000);
+    throw new Error("Supabase video library failed (" + response.status + "): " + detail);
+  }
+  return method === "GET" ? response.json() : null;
+}
 
 async function supabaseStateRequest(method, body) {
   const response = await fetch(SUPABASE_STATE_URL + (method === "GET" ? "?id=eq.1&select=payload" : "?on_conflict=id"), {
@@ -67,15 +103,50 @@ async function supabaseStateRequest(method, body) {
 }
 
 async function persistVideoIndex() {
-  const records = [...videos.values()].map(({ id, filename, storedName, duration, size, format, uploadedAt }) => ({
+  const records = [...videos.values()].map(video => ({
+    id: video.id,
+    original_filename: video.filename,
+    stored_name: video.storedName,
+    object_path: video.objectPath,
+    duration: video.duration,
+    size: video.size,
+    format: video.format,
+    uploaded_at: video.uploadedAt
+  }));
+  if (hasRemoteCatalog) {
+    if (records.length) await supabaseVideoAssetsRequest("POST", records);
+    return;
+  }
+  const localRecords = [...videos.values()].map(({ id, filename, storedName, duration, size, format, uploadedAt }) => ({
     id, filename, storedName, duration, size, format, uploadedAt
   }));
   const tempPath = VIDEO_INDEX_PATH + ".tmp";
-  await writeFile(tempPath, JSON.stringify(records, null, 2), "utf8");
+  await writeFile(tempPath, JSON.stringify(localRecords, null, 2), "utf8");
   await rename(tempPath, VIDEO_INDEX_PATH);
 }
 
 async function restoreVideoIndex() {
+  if (hasRemoteCatalog) {
+    const records = await supabaseVideoAssetsRequest("GET");
+    if (!Array.isArray(records)) throw new Error("Supabase video library returned an invalid response.");
+    for (const item of records) {
+      if (!item || typeof item.id !== "string" || typeof item.stored_name !== "string" ||
+        typeof item.object_path !== "string" || path.basename(item.stored_name) !== item.stored_name ||
+        !/^[0-9a-f-]{36}$/i.test(item.id) || item.object_path !== item.stored_name) continue;
+      videos.set(item.id, {
+        id: item.id,
+        filename: String(item.original_filename || item.stored_name),
+        storedName: item.stored_name,
+        objectPath: item.object_path,
+        path: path.join(UPLOAD_DIR, item.stored_name),
+        duration: Number(item.duration) || 0,
+        size: Number(item.size) || 0,
+        format: String(item.format || ""),
+        uploadedAt: Number(item.uploaded_at) || Date.now()
+      });
+    }
+    return;
+  }
   try {
     const records = JSON.parse(await readFile(VIDEO_INDEX_PATH, "utf8"));
     if (!Array.isArray(records)) return;
@@ -94,6 +165,18 @@ async function restoreVideoIndex() {
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
   }
+}
+
+async function ensureVideoAvailable(video) {
+  if (existsSync(video.path)) return video.path;
+  if (!hasRemoteCatalog || !video.objectPath) {
+    throw new Error("Uploaded video file is not available. Upload it again.");
+  }
+  const bytes = await supabaseStorageRequest("GET", video.objectPath);
+  await writeFile(video.path, bytes, { flag: "wx" }).catch(async error => {
+    if (error.code !== "EEXIST") throw error;
+  });
+  return video.path;
 }
 
 async function readCatalog() {
@@ -257,7 +340,7 @@ app.get("/api/health", (_req, res) => {
     edgeTtsVoice: "my-MM-ThihaNeural",
     maxUploadBytes: MAX_UPLOAD_BYTES,
     catalogStorage: hasRemoteCatalog ? "supabase" : "temporary-local",
-    uploadStorage: "local-filesystem"
+    uploadStorage: hasRemoteCatalog ? "supabase-storage" : "local-filesystem"
   });
 });
 
@@ -271,15 +354,26 @@ app.post("/api/upload", (req, res) => {
     try {
       const metadata = await probe(req.file.path);
       const id = randomUUID();
-      const record = { id, filename: req.file.originalname, storedName: req.file.filename, path: req.file.path, ...metadata, uploadedAt: Date.now() };
-      videos.set(id, record);
+      const storedName = id + path.extname(req.file.originalname).toLowerCase();
+      const objectPath = storedName;
+      const record = { id, filename: req.file.originalname, storedName, objectPath, path: req.file.path, ...metadata, uploadedAt: Date.now() };
       try {
+        if (hasRemoteCatalog) {
+          await supabaseStorageRequest("POST", objectPath, await readFile(req.file.path), req.file.mimetype || "application/octet-stream");
+        }
+        videos.set(id, record);
         await persistVideoIndex();
       } catch (indexError) {
         videos.delete(id);
+        if (hasRemoteCatalog) {
+          await fetch(SUPABASE_STORAGE_OBJECT_URL + "/source-videos/" + objectPath, {
+            method: "DELETE", headers: { apikey: SUPABASE_SERVICE_ROLE_KEY }
+          }).catch(() => {});
+        }
         await unlink(req.file.path).catch(() => {});
-        return res.status(500).json({ error: "Video uploaded but its library record could not be saved: " + (indexError.message || "storage error") });
+        return res.status(500).json({ error: "Video could not be saved to permanent storage: " + (indexError.message || "storage error") });
       }
+      record.storedName = storedName;
       return res.status(201).json({ video: { id, filename: record.filename, duration: record.duration, size: record.size, format: record.format } });
     } catch (probeError) {
       await unlink(req.file.path).catch(() => {});
@@ -291,12 +385,13 @@ app.post("/api/upload", (req, res) => {
 
 app.post("/api/videos/:videoId/ocr", async (req, res) => {
   const video = videos.get(req.params.videoId);
-  if (!video || !existsSync(video.path)) return res.status(404).json({ error: "Uploaded video not found. Upload it again after a server restart." });
+  if (!video) return res.status(404).json({ error: "Uploaded video not found." });
   const interval = Number(req.body?.intervalSeconds ?? 2);
   if (!Number.isInteger(interval) || interval < 1 || interval > 10) {
     return res.status(400).json({ error: "OCR sampling interval must be between 1 and 10 seconds." });
   }
   try {
+    await ensureVideoAvailable(video);
     const result = await extractClearSubtitleText(video.path, interval);
     return res.json({
       extraction: {
@@ -316,8 +411,9 @@ app.post("/api/videos/:videoId/ocr", async (req, res) => {
 
 app.post("/api/videos/:videoId/asr", async (req, res) => {
   const video = videos.get(req.params.videoId);
-  if (!video || !existsSync(video.path)) return res.status(404).json({ error: "Uploaded video not found. Upload it again after a server restart." });
+  if (!video) return res.status(404).json({ error: "Uploaded video not found." });
   try {
+    await ensureVideoAvailable(video);
     const result = await transcribeClearSpeech(video.path);
     return res.json({ transcription: result });
   } catch (error) {
@@ -329,7 +425,9 @@ app.post("/api/videos/:videoId/asr", async (req, res) => {
 
 app.post("/api/videos/:videoId/split", async (req, res) => {
   const video = videos.get(req.params.videoId);
-  if (!video || !existsSync(video.path)) return res.status(404).json({ error: "Uploaded video not found. Upload it again after a server restart." });
+  if (!video) return res.status(404).json({ error: "Uploaded video not found." });
+  try { await ensureVideoAvailable(video); }
+  catch (error) { return res.status(503).json({ error: error.message || "Source video could not be restored." }); }
   const minutes = Number(req.body?.splitMinutes);
   if (![1, 3, 5, 10].includes(minutes)) return res.status(400).json({ error: "Split length must be 1, 3, 5, or 10 minutes." });
   const jobId = randomUUID();
@@ -373,7 +471,9 @@ app.post("/api/videos/:videoId/split", async (req, res) => {
 
 app.post("/api/videos/:videoId/timeline-export", async (req, res) => {
   const video = videos.get(req.params.videoId);
-  if (!video || !existsSync(video.path)) return res.status(404).json({ error: "Uploaded video not found. Upload it again after a server restart." });
+  if (!video) return res.status(404).json({ error: "Uploaded video not found." });
+  try { await ensureVideoAvailable(video); }
+  catch (error) { return res.status(503).json({ error: error.message || "Source video could not be restored." }); }
   const requested = req.body?.segments;
   if (!Array.isArray(requested) || requested.length < 1 || requested.length > 40) {
     return res.status(400).json({ error: "Add between 1 and 40 timeline clips before exporting." });
@@ -443,7 +543,17 @@ app.get("/api/jobs/:jobId", (req, res) => {
 });
 
 app.use("/media", express.static(OUTPUT_DIR, { fallthrough: false, maxAge: "1h" }));
-app.use("/source", express.static(UPLOAD_DIR, { fallthrough: false, maxAge: "1h" }));
+app.get("/source/:storedName", async (req, res) => {
+  const storedName = path.basename(req.params.storedName);
+  const video = [...videos.values()].find(item => item.storedName === storedName);
+  if (!video) return res.status(404).json({ error: "Uploaded video not found." });
+  try {
+    await ensureVideoAvailable(video);
+    return res.sendFile(video.path);
+  } catch (error) {
+    return res.status(503).json({ error: error.message || "Source video could not be restored from storage." });
+  }
+});
 app.use(express.static(path.join(ROOT, "dist")));
 app.get("/{*splat}", (_req, res) => res.sendFile(path.join(ROOT, "dist", "index.html")));
 app.use((error, _req, res, _next) => {
