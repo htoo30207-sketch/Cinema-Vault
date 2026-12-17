@@ -63,7 +63,7 @@ export default function StudioPage() {
   const [ocrMessage, setOcrMessage] = useState("");
   const [asrBusy, setAsrBusy] = useState(false);
   const [asrJobId, setAsrJobId] = useState("");
-  const [asrResults, setAsrResults] = useState<{ text: string; startMs: number; endMs: number; confidence: number }[]>([]);
+  const [asrResults, setAsrResults] = useState<{ text: string; startMs: number; endMs: number; confidence: number | null; verification?: string }[]>([]);
   const [asrMessage, setAsrMessage] = useState("");
 
   useEffect(() => {
