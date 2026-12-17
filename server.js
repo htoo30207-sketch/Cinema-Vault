@@ -712,9 +712,30 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     id: index + 1, startMs: Number(cue?.startMs), endMs: Number(cue?.endMs),
     text: typeof cue?.text === "string" ? cue.text.replace(/\r?\n/g, " ").trim() : ""
   }));
-  if (subtitles.some(cue => !Number.isFinite(cue.startMs) || !Number.isFinite(cue.endMs) || cue.startMs < 0 || cue.endMs <= cue.startMs || cue.endMs > totalDuration * 1000 || !cue.text || cue.text.length > 500)) {
-    return res.status(400).json({ error: "Every subtitle needs readable text and valid timing within the final timeline duration." });
+  if (subtitles.some(cue => !Number.isFinite(cue.startMs) || !Number.isFinite(cue.endMs) || cue.startMs < 0 || cue.endMs <= cue.startMs || cue.endMs > video.duration * 1000 || !cue.text || cue.text.length > 500)) {
+    return res.status(400).json({ error: "Every subtitle needs readable text and valid timing within the original source video duration." });
   }
+  // Convert original-source subtitle timestamps into the assembled timeline.
+  // This also handles reordered clips, trimmed cue overlaps, and repeated source ranges.
+  const mappedSubtitles = [];
+  let timelineOffsetMs = 0;
+  for (const segment of segments) {
+    const segmentStartMs = segment.start * 1000;
+    const segmentEndMs = segment.end * 1000;
+    for (const cue of subtitles) {
+      const overlapStart = Math.max(cue.startMs, segmentStartMs);
+      const overlapEnd = Math.min(cue.endMs, segmentEndMs);
+      if (overlapEnd <= overlapStart) continue;
+      mappedSubtitles.push({
+        startMs: timelineOffsetMs + overlapStart - segmentStartMs,
+        endMs: timelineOffsetMs + overlapEnd - segmentStartMs,
+        text: cue.text
+      });
+    }
+    timelineOffsetMs += segmentEndMs - segmentStartMs;
+  }
+  mappedSubtitles.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
+  if (!mappedSubtitles.length) return res.status(400).json({ error: "No imported subtitle cues overlap the selected video clips. Check that the SRT/VTT timestamps match the original source video." });
   try { await ensureVideoAvailable(video); }
   catch (error) { return res.status(503).json({ error: error.message || "Source video could not be restored." }); }
   const jobId = randomUUID();
@@ -744,7 +765,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     if (!Number.isFinite(narrationDuration) || narrationDuration <= 0) throw new Error("Could not read the generated Thiha narration duration.");
     if (narrationDuration > totalDuration + 0.25) throw new Error("Thiha narration is " + narrationDuration.toFixed(1) + " seconds, but the selected video timeline is only " + totalDuration.toFixed(1) + " seconds. Add more video duration or shorten the narration so the voice is not cut off.");
     tempFiles.push(narrationPath);
-    const srt = subtitles.map((cue, index) => {
+    const srt = mappedSubtitles.map((cue, index) => {
       const stamp = value => {
         const safe = Math.max(0, Math.floor(value));
         const hours = Math.floor(safe / 3600000).toString().padStart(2, "0");
