@@ -1,237 +1,162 @@
 import { spawn } from "node:child_process";
-import { readFile, unlink } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
 
-const MIN_AVERAGE_TOKEN_PROBABILITY = 0.55;
-const MIN_SINGLE_TOKEN_PROBABILITY = 0.25;
+const CHUNK_SECONDS = Math.max(10, Math.min(20, Number(process.env.OPENAI_ASR_CHUNK_SECONDS) || 15));
+const MODEL = process.env.OPENAI_ASR_MODEL || "gpt-transcribe";
+const API_URL = "https://api.openai.com/v1/audio/transcriptions";
 
-function run(command, args, options = {}) {
+function run(command, args, timeoutMs = 180000) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
-      stdio: ["ignore", "pipe", "pipe"],
-      env: options.env ? { ...process.env, ...options.env } : process.env
-    });
-    let stdout = "";
+    const child = spawn(command, args, { stdio: ["ignore", "ignore", "pipe"] });
     let stderr = "";
-    const appendTail = (current, chunk, maxBytes = 64 * 1024) => (current + chunk.toString()).slice(-maxBytes);
     let timedOut = false;
-    const timeoutMs = Math.max(30000, Number(process.env.ASR_COMMAND_TIMEOUT_MS) || 600000);
+    let killTimer;
     const timeout = setTimeout(() => {
       timedOut = true;
       child.kill("SIGTERM");
       killTimer = setTimeout(() => child.kill("SIGKILL"), 5000);
     }, timeoutMs);
-    let killTimer;
-    const cleanup = () => { clearTimeout(timeout); clearTimeout(killTimer); };
-    const reportProgress = chunk => {
-      const matches = [...chunk.toString().matchAll(/progress\s*=\s*(\d{1,3})%/gi)];
-      if (matches.length && typeof options.onProgress === "function") options.onProgress(Math.max(0, Math.min(99, Number(matches[matches.length - 1][1]))));
+    const finish = (error) => {
+      clearTimeout(timeout);
+      clearTimeout(killTimer);
+      if (error) reject(error);
+      else resolve();
     };
-    child.stdout.on("data", chunk => { stdout = appendTail(stdout, chunk); reportProgress(chunk); });
-    child.stderr.on("data", chunk => { stderr = appendTail(stderr, chunk, 16 * 1024); reportProgress(chunk); });
-    child.on("error", error => { cleanup(); reject(error); });
-    child.on("close", (code, signal) => {
-      cleanup();
-      if (code === 0) return resolve(stdout.trim());
-      const details = stderr.slice(-3000).trim();
-      const exitReason = timedOut
-        ? "timed out after " + Math.round(timeoutMs / 1000) + " seconds"
-        : signal ? "terminated by signal " + signal : "exited with code " + code;
-      reject(new Error([command + " " + exitReason, details].filter(Boolean).join("\n")));
+    child.stderr.on("data", chunk => { stderr = (stderr + chunk.toString()).slice(-12000); });
+    child.on("error", finish);
+    child.on("close", code => {
+      if (timedOut) finish(new Error(command + " timed out."));
+      else if (code === 0) finish();
+      else finish(new Error(stderr.slice(-3000) || command + " exited with code " + code));
     });
   });
 }
 
-function timestampMs(value) {
-  const match = String(value || "").match(/(\d+):(\d+):(\d+)[,.](\d+)/);
-  if (!match) return null;
-  return ((Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3])) * 1000) + Number(match[4].padEnd(3, "0").slice(0, 3));
-}
-
 function normalizeSpeech(value) {
-  return String(value || "")
-    .normalize("NFKC")
+  return String(value || "").normalize("NFKC")
     .replace(/[\u200B-\u200D\uFEFF]/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
+    .replace(/\s+/gu, " ").trim();
 }
 
-function looksLikeRepeatedHallucination(value) {
-  const text = normalizeSpeech(value).toLowerCase();
-  if (!text) return true;
-  if (/(.)\1{5,}/u.test(text)) return true;
-  const words = text.split(/\s+/u).filter(Boolean);
-  if (words.length >= 6 && new Set(words).size <= 2) return true;
-  return false;
-}
-
-function isNonSpeechAnnotation(value) {
-  const text = normalizeSpeech(value)
-    .toLowerCase()
-    .replace(/^\[+|\]+$/gu, "")
-    .replace(/[.!?,:;]+$/gu, "")
-    .trim();
-  return /^(?:music(?: playing| continues| only| in background)?|background music|instrumental music|instrumental|soundtrack|music and singing|singing with music|applause|clapping|laughter|laughing|crowd noise|silence|inaudible|unintelligible|unintelligible speech|no speech|foreign language|speaking(?: in)?(?: a)? foreign language)$/u.test(text);
-}
-
-export function evaluateWhisperSegment(segment) {
-  const text = normalizeSpeech(segment?.text);
-  if (!text) return { candidate: null, reason: "empty" };
-  if (isNonSpeechAnnotation(text)) return { candidate: null, reason: "non-speech" };
-  if (looksLikeRepeatedHallucination(text)) return { candidate: null, reason: "suspicious-repetition" };
-
-  const startMs = timestampMs(segment?.timestamps?.from);
-  const endMs = timestampMs(segment?.timestamps?.to);
-  if (startMs === null || endMs === null || endMs <= startMs) {
+export function evaluateOpenAITranscript(text, startMs, endMs) {
+  const normalized = normalizeSpeech(text);
+  if (!normalized) return { candidate: null, reason: "empty" };
+  if (/^(?:music(?: playing| continues| only)?|background music|instrumental music|applause|laughter|silence|inaudible|unintelligible(?: speech)?|no speech)$/iu.test(normalized)) {
+    return { candidate: null, reason: "non-speech" };
+  }
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
     return { candidate: null, reason: "invalid-timing" };
   }
-
-  const tokens = Array.isArray(segment?.tokens) ? segment.tokens : [];
-  const probabilities = tokens.map(token => Number(token?.p));
-  const hasValidScores = probabilities.length > 0
-    && probabilities.every(value => Number.isFinite(value) && value >= 0 && value <= 1);
-  const confidence = hasValidScores
-    ? probabilities.reduce((sum, value) => sum + value, 0) / probabilities.length
-    : null;
-  const minimum = hasValidScores ? Math.min(...probabilities) : null;
-  const needsReview = confidence === null
-    || confidence < MIN_AVERAGE_TOKEN_PROBABILITY
-    || minimum < MIN_SINGLE_TOKEN_PROBABILITY;
-
   return {
     candidate: {
-      text,
-      startMs,
-      endMs,
-      confidence: confidence === null ? null : Math.round(confidence * 100),
-      verification: needsReview ? "needs-review" : "token-confidence-screened"
+      text: normalized,
+      startMs: Math.round(startMs),
+      endMs: Math.round(endMs),
+      confidence: null,
+      verification: "needs-review"
     },
-    reason: needsReview ? (confidence === null ? "unscored-review" : "low-confidence-review") : null
+    reason: "unscored-review"
   };
 }
 
-export async function transcribeClearSpeech(videoPath, onProgress = () => {}) {
-  const workId = randomUUID();
-  const wavPath = path.join("/tmp", workId + ".wav");
-  const jsonPrefix = path.join("/tmp", workId);
-  const jsonPath = jsonPrefix + ".json";
-  const modelPath = process.env.WHISPER_MODEL || "/opt/whisper.cpp/models/ggml-tiny-q4_0.bin";
-  const whisperBin = process.env.WHISPER_BIN || "/opt/whisper.cpp/build/bin/whisper-cli";
-  try {
-    console.info("[ASR] Starting audio extraction:", path.basename(videoPath));
-    await run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-i", videoPath, "-vn", "-af", "highpass=f=70,lowpass=f=7600,loudnorm=I=-18:TP=-2:LRA=11", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wavPath]);
-    onProgress({ stage: "transcribing", progress: 5 });
-    console.info("[ASR] Audio extracted; starting Whisper transcription.");
-    const whisperStartedAt = Date.now();
-    await run(whisperBin, ["-m", modelPath, "-f", wavPath, "-ojf", "-of", jsonPrefix, "-l", "auto", "-pp", "-t", "1", "-bs", "3", "-bo", "3"], {
-      env: { WHISPER_COMMON_MINIAUDIO_SKIP: "1" },
-      onProgress: value => onProgress({ stage: "transcribing", progress: Math.max(5, Math.min(99, 5 + Math.round(value * 0.94))) })
-    });
-    console.info("[ASR] Whisper finished in", Math.round((Date.now() - whisperStartedAt) / 1000), "seconds; validating confidence and timestamps.");
-    onProgress({ stage: "validating", progress: 99 });
-    const parsed = JSON.parse(await readFile(jsonPath, "utf8"));
-    let rawSegments = Array.isArray(parsed.transcription) ? parsed.transcription : [];
-    let fallbackUsed = false;
-    // If the default silence detector suppresses every segment, retry once
-    // with a relaxed gate. These fallback results are review-only, never
-    // auto-verified, so possible music hallucinations cannot silently pass.
-    if (rawSegments.length === 0) {
-      fallbackUsed = true;
-      const fallbackPrefix = jsonPrefix + "-review";
-      const fallbackJsonPath = fallbackPrefix + ".json";
-      console.warn("[ASR] Zero segments from default pass; retrying with relaxed no-speech threshold (review-only).");
-      await run(whisperBin, [
-        "-m", modelPath, "-f", wavPath, "-ojf", "-of", fallbackPrefix,
-        "-l", "auto", "-pp", "-t", "1", "-bs", "3", "-bo", "3", "--no-speech-thold", "0.35"
-      ], {
-        env: { WHISPER_COMMON_MINIAUDIO_SKIP: "1" },
-        onProgress: value => onProgress({ stage: "retrying-quiet-speech", progress: Math.max(5, Math.min(99, 5 + Math.round(value * 0.94))) })
+async function transcribeChunk(bytes, filename, apiKey) {
+  let lastError;
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    try {
+      const form = new FormData();
+      form.set("file", new Blob([bytes], { type: "audio/wav" }), filename);
+      form.set("model", MODEL);
+      form.set("response_format", "json");
+      form.set("prompt", "Transcribe the audible speech exactly in its original language and writing system. This is likely dialogue from a Chinese-language film. Preserve names, numbers, titles, and wording. Do not translate, summarize, explain, infer missing words, or add sound descriptions. If speech is not intelligible, omit it.");
+      const languages = (process.env.OPENAI_ASR_LANGUAGES || "zh-cn").split(",").map(value => value.trim()).filter(Boolean);
+      for (const language of languages) form.append("languages[]", language);
+      const response = await fetch(API_URL, {
+        method: "POST",
+        headers: { Authorization: "Bearer " + apiKey },
+        body: form,
+        signal: AbortSignal.timeout(120000)
       });
-      const fallbackParsed = JSON.parse(await readFile(fallbackJsonPath, "utf8"));
-      const fallbackSegments = Array.isArray(fallbackParsed.transcription) ? fallbackParsed.transcription : [];
-      if (fallbackSegments.length) {
-        rawSegments = fallbackSegments.map(segment => ({
-          ...segment,
-          tokens: Array.isArray(segment.tokens) ? segment.tokens.map(token => ({ ...token, p: 0 })) : []
-        }));
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const detail = payload?.error?.message || "OpenAI transcription request failed.";
+        const error = new Error("OpenAI ASR (" + response.status + "): " + detail.slice(0, 500));
+        error.status = response.status;
+        if ((response.status === 429 || response.status >= 500) && attempt < 3) {
+          lastError = error;
+          await new Promise(resolve => setTimeout(resolve, attempt * 1500));
+          continue;
+        }
+        throw error;
       }
-      console.info("[ASR] Relaxed silence-gate retry raw segments:", fallbackSegments.length);
+      if (typeof payload.text !== "string") throw new Error("OpenAI transcription response did not contain text.");
+      return normalizeSpeech(payload.text);
+    } catch (error) {
+      lastError = error;
+      if (attempt < 3 && (!error.status || error.status >= 500 || error.status === 429)) {
+        await new Promise(resolve => setTimeout(resolve, attempt * 1000));
+        continue;
+      }
+      throw error;
     }
-    const segments = [];
-    let rejectedLowConfidence = 0;
-    let rejectedInvalidTiming = 0;
-    let rejectedSuspicious = 0;
-    let rejectedNonSpeech = 0;
-    let unscoredSegments = 0;
+  }
+  throw lastError || new Error("OpenAI ASR failed.");
+}
 
-    for (const rawSegment of rawSegments) {
-      const evaluated = evaluateWhisperSegment(rawSegment);
+export async function transcribeClearSpeech(videoPath, onProgress = () => {}) {
+  const apiKey = process.env.OPENAI_API_KEY || "";
+  if (!apiKey) throw new Error("OPENAI_API_KEY is required for OpenAI speech transcription.");
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "cinema-vault-openai-asr-"));
+  try {
+    const wavPattern = path.join(tempDir, "chunk-%04d.wav");
+    console.info("[ASR] Extracting mono 16 kHz audio for OpenAI transcription.");
+    await run("ffmpeg", [
+      "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", videoPath,
+      "-vn", "-af", "highpass=f=70,lowpass=f=7600,loudnorm=I=-18:TP=-2:LRA=11",
+      "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
+      "-f", "segment", "-segment_time", String(CHUNK_SECONDS), "-reset_timestamps", "1",
+      wavPattern
+    ], 240000);
+    const files = (await readdir(tempDir)).filter(name => /^chunk-\d{4}\.wav$/u.test(name)).sort();
+    if (!files.length) throw new Error("FFmpeg did not produce any audio chunks.");
+    const segments = [];
+    let rejectedNonSpeech = 0;
+    for (let index = 0; index < files.length; index += 1) {
+      const filename = files[index];
+      const bytes = await readFile(path.join(tempDir, filename));
+      const startMs = index * CHUNK_SECONDS * 1000;
+      const endMs = startMs + CHUNK_SECONDS * 1000;
+      onProgress({ stage: "transcribing", progress: Math.min(95, Math.round(index / files.length * 95)), completedClips: index, totalClips: files.length });
+      const text = await transcribeChunk(bytes, filename, apiKey);
+      const evaluated = evaluateOpenAITranscript(text, startMs, endMs);
       if (!evaluated.candidate) {
         if (evaluated.reason === "non-speech") rejectedNonSpeech += 1;
-        else if (evaluated.reason === "invalid-timing") rejectedInvalidTiming += 1;
-        else if (evaluated.reason === "suspicious-repetition") rejectedSuspicious += 1;
         continue;
       }
-      const candidate = evaluated.candidate;
-      if (evaluated.reason === "low-confidence-review" || evaluated.reason === "unscored-review") {
-        rejectedLowConfidence += 1;
-        if (candidate.confidence === null) unscoredSegments += 1;
-      }
-      const previous = segments[segments.length - 1];
-      if (previous && previous.text === candidate.text && candidate.startMs - previous.endMs <= 1500) {
-        previous.endMs = candidate.endMs;
-        if (previous.confidence !== null && candidate.confidence !== null) {
-          previous.confidence = Math.min(previous.confidence, candidate.confidence);
-        } else {
-          previous.confidence = null;
-        }
-        if (previous.verification === "needs-review" || candidate.verification === "needs-review") {
-          previous.verification = "needs-review";
-        }
-        continue;
-      }
-      segments.push(candidate);
+      segments.push(evaluated.candidate);
+      console.info("[ASR] OpenAI chunk", index + 1, "/", files.length, "transcribed; manual verification required.");
     }
-    onProgress({ stage: "completed", progress: 100 });
+    onProgress({ stage: "completed", progress: 100, completedClips: files.length, totalClips: files.length });
     return {
-      engine: "whisper.cpp tiny multilingual",
-      languageMode: "automatic multilingual detection",
-      fallbackUsed,
-      confidenceThreshold: Math.round(MIN_AVERAGE_TOKEN_PROBABILITY * 100),
-      minimumTokenProbability: MIN_SINGLE_TOKEN_PROBABILITY,
-      reviewRequired: segments.some(segment => segment.verification === "needs-review"),
+      engine: "OpenAI GPT-Transcribe",
+      model: MODEL,
+      languageMode: process.env.OPENAI_ASR_LANGUAGES || "automatic",
+      chunkSeconds: CHUNK_SECONDS,
+      reviewRequired: segments.length > 0,
       segments,
       candidateSegments: segments.length,
-      acceptedSegments: segments.filter(segment => segment.verification === "token-confidence-screened").length,
-      reviewSegments: segments.filter(segment => segment.verification === "needs-review").length,
-      rawSegmentCount: rawSegments.length,
-      rejectedOrUnscoredSegments: rawSegments.length - segments.length,
-      rejectedLowConfidence,
-      unscoredSegments,
-      rejectedInvalidTiming,
-      rejectedSuspicious,
+      acceptedSegments: 0,
+      reviewSegments: segments.length,
+      rawSegmentCount: files.length,
+      rejectedOrUnscoredSegments: rejectedNonSpeech,
       rejectedNonSpeech,
-      diagnostics: rawSegments.slice(0, 40).map(segment => {
-        const evaluated = evaluateWhisperSegment(segment);
-        const probabilities = Array.isArray(segment.tokens) ? segment.tokens.map(token => Number(token?.p)).filter(value => Number.isFinite(value) && value >= 0 && value <= 1) : [];
-        const averageTokenProbability = probabilities.length
-          ? Math.round(probabilities.reduce((sum, value) => sum + value, 0) / probabilities.length * 100)
-          : null;
-        return {
-          text: normalizeSpeech(segment.text).slice(0, 180),
-          from: segment.timestamps?.from ?? null,
-          to: segment.timestamps?.to ?? null,
-          averageTokenProbability,
-          decision: evaluated.reason || "candidate"
-        };
-      }),
-      note: "Low-confidence or unscored speech candidates are retained with needs-review status instead of being silently discarded. Only non-speech annotations, invalid timestamps, empty text, and suspicious repetition are excluded. Verify every candidate against the original audio before using it."
+      note: "OpenAI transcript chunks have approximate chunk-level timing and no token confidence scores. Every candidate is marked needs-review and must be checked against the original audio before it can be used as verified original script."
     };
   } catch (error) {
-    console.error("[ASR] Transcription failed:", error.message || error);
+    console.error("[ASR] OpenAI transcription failed:", error.message || error);
     throw error;
   } finally {
-    await Promise.all([wavPath, jsonPath, jsonPrefix + "-review.json"].map(file => unlink(file).catch(() => {})));
+    await rm(tempDir, { recursive: true, force: true });
   }
 }
