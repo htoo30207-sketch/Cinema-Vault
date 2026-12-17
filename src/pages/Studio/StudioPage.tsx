@@ -183,7 +183,7 @@ export default function StudioPage() {
 
   async function uploadVideo() {
     if (!videoFile) { setBackendMessage("Choose a video file first."); return; }
-    if (videoFile.size > 50 * 1024 * 1024) { setBackendMessage("Video file exceeds the 50 MB limit on the current free storage plan."); return; }
+    if (videoFile.size > 500 * 1024 * 1024) { setBackendMessage("Video file exceeds the 500 MB upload limit. Please choose a smaller file."); return; }
     setUploading(true); setUploadProgress(0); setBackendMessage(""); setUploadedVideo(null); setJobId(""); setJobStatus(""); setJobClips([]);
     try {
       const form = new FormData();
@@ -403,7 +403,7 @@ export default function StudioPage() {
       <div className="cv-field-with-icon"><Link2 size={17}/><input id="cv-source-url" value={sourceUrl} onChange={e => setSourceUrl(e.target.value)} placeholder="Paste a direct MP4/WebM URL or video page link"/></div>
       {sourceUrl && <p className="cv-tool-note">{isDirectVideoUrl(sourceUrl) ? "Direct video URL detected. It can be previewed below." : "This looks like a video page link. YouTube/Bilibili page downloading is not enabled yet; use a permitted local video file instead."}</p>}
       <label className="cv-upload-zone">
-        <Upload size={22}/><strong>{videoFile?.name || "Choose a video file"}</strong><span>MP4, MOV, M4V, WebM, MKV · maximum 50 MB</span>
+        <Upload size={22}/><strong>{videoFile?.name || "Choose a video file"}</strong><span>MP4, MOV, M4V, WebM, MKV · maximum 500 MB</span>
         <input type="file" accept="video/mp4,video/quicktime,video/webm,video/*" onChange={e => { setVideoFile(e.target.files?.[0] || null); setVideoDuration(0); }}/>
       </label>
       {videoPreview && <div className="cv-video-import"><video src={videoPreview} controls playsInline preload="metadata" onLoadedMetadata={e => setVideoDuration(e.currentTarget.duration)}/><div><Video size={15}/><span>{videoFile?.name}</span><strong>{formatDuration(videoDuration)}</strong></div></div>}
