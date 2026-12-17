@@ -314,7 +314,7 @@ export default function StudioPage() {
     setTranslationBusy(true);
     setTranslationProgress(3);
     setTranslationMessage("");
-    // Gemini does not expose token-level progress here, so show estimated progress while waiting.
+    // OpenAI does not expose token-level progress here, so show estimated progress while waiting.
     const progressTimer = window.setInterval(() => {
       setTranslationProgress(current => current >= 92 ? 92 : Math.min(92, current + Math.max(1, Math.ceil((92 - current) * 0.08))));
     }, 700);
@@ -325,7 +325,7 @@ export default function StudioPage() {
         body: JSON.stringify({ text: sourceText.trim() })
       });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Gemini ဘာသာပြန်မှု မအောင်မြင်ပါ။");
+      if (!response.ok) throw new Error(data.error || "OpenAI ဘာသာပြန်မှု မအောင်မြင်ပါ။");
       if (typeof data.translatedText !== "string" || !data.translatedText.trim()) throw new Error("ဘာသာပြန်စာသား မရရှိပါ။");
       const translatedLines = data.translatedText.trim().split(/\\r?\\n/).filter((line: string) => line.trim());
       const expectedCount = Number(data.sourceLineCount);
@@ -337,10 +337,10 @@ export default function StudioPage() {
       setScript(data.translatedText.trim());
       setSubtitleCues([]);
       setTranslationProgress(100);
-      setTranslationMessage(`Gemini ဘာသာပြန်ပြီးပါပြီ။ မူရင်း ${expectedCount} ကြောင်းလုံးကို တစ်ကြောင်းချင်း ပြန်ဆိုပြီးပါပြီ။ မူရင်းအသံနဲ့ ပြန်တိုက်စစ်ပြီးမှ Thiha အသံထုတ်ပါ။`);
+      setTranslationMessage(`OpenAI ဘာသာပြန်ပြီးပါပြီ။ မူရင်း ${expectedCount} ကြောင်းလုံးကို တစ်ကြောင်းချင်း ပြန်ဆိုပြီးပါပြီ။ မူရင်းအသံနဲ့ ပြန်တိုက်စစ်ပြီးမှ Thiha အသံထုတ်ပါ။`);
     } catch (error) {
       setTranslationProgress(0);
-      setTranslationMessage(error instanceof Error ? error.message : "Gemini ဘာသာပြန်မှု မအောင်မြင်ပါ။");
+      setTranslationMessage(error instanceof Error ? error.message : "OpenAI ဘာသာပြန်မှု မအောင်မြင်ပါ။");
     } finally {
       window.clearInterval(progressTimer);
       setTranslationBusy(false);
@@ -499,11 +499,11 @@ export default function StudioPage() {
       <textarea id="cv-source-text" className="cv-script-editor" value={sourceText} onChange={e => setSourceText(e.target.value)} placeholder="ဘာသာပြန်လိုတဲ့ မူရင်းဇာတ်လမ်းစာသားကို ဒီနေရာမှာ ထည့်ပါ..." />
       <div className="cv-tool-actions">
         <button className="cv-button cv-button--primary" onClick={translateSourceText} disabled={!sourceText.trim() || translationBusy}>
-          {translationBusy ? "Gemini ဘာသာပြန်နေသည်..." : "Gemini ဖြင့် မြန်မာဘာသာပြန်မည်"}
+          {translationBusy ? "OpenAI ဘာသာပြန်နေသည်..." : "OpenAI ဖြင့် မြန်မာဘာသာပြန်မည်"}
         </button>
       </div>
-      {translationBusy && <div className="cv-transfer-progress" role="status" aria-live="polite"><div><span>Gemini မြန်မာဘာသာပြန်နေသည် · ခန့်မှန်းတိုးတက်မှု</span><strong>{translationProgress}%</strong></div><progress max="100" value={translationProgress}/></div>}
-      {!translationBusy && translationProgress === 100 && <div className="cv-transfer-progress" role="status"><div><span>Gemini ဘာသာပြန်ပြီးပါပြီ</span><strong>100%</strong></div><progress max="100" value={100}/></div>}
+      {translationBusy && <div className="cv-transfer-progress" role="status" aria-live="polite"><div><span>OpenAI မြန်မာဘာသာပြန်နေသည် · ခန့်မှန်းတိုးတက်မှု</span><strong>{translationProgress}%</strong></div><progress max="100" value={translationProgress}/></div>}
+      {!translationBusy && translationProgress === 100 && <div className="cv-transfer-progress" role="status"><div><span>OpenAI ဘာသာပြန်ပြီးပါပြီ</span><strong>100%</strong></div><progress max="100" value={100}/></div>}
       {translationMessage && <p className="cv-import-message" role="status">{translationMessage}</p>}
       <label className="cv-field-label" htmlFor="cv-burmese-script">မြန်မာဇာတ်ကြောင်း / Thiha အသံထုတ်မည့်စာသား</label>
       <textarea id="cv-burmese-script" className="cv-script-editor" value={script} onChange={e => { setScript(e.target.value); setSubtitleCues([]); }} placeholder="မြန်မာဇာတ်ကြောင်းကို ဒီနေရာမှာ ရေးပါ သို့မဟုတ် ဘာသာပြန်ပြီး ထည့်သွင်းပါ..."/>
@@ -538,7 +538,7 @@ export default function StudioPage() {
       {ttsMessage && <p className="cv-import-message" role="status">{ttsMessage}</p>}
     </section>
 
-    <section className="cv-studio-next"><Film size={22}/><div><strong>Continue editing</strong><p>Use Gemini translation in the script editor, then review the Burmese narration before generating Thiha voice audio, speech-aligned Burmese subtitles, and a final MP4.</p><Link className="cv-button cv-button--secondary" to="/studio/timeline">Open Timeline Editor</Link></div></section>
+    <section className="cv-studio-next"><Film size={22}/><div><strong>Continue editing</strong><p>Use OpenAI translation in the script editor, then review the Burmese narration before generating Thiha voice audio, speech-aligned Burmese subtitles, and a final MP4.</p><Link className="cv-button cv-button--secondary" to="/studio/timeline">Open Timeline Editor</Link></div></section>
     <Link className="cv-back" to="/">← Back to Cinema Vault</Link>
   </div>;
 }
