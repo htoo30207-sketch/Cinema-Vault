@@ -19,15 +19,16 @@ export default function WatchPage() {
   const { addRecent, watchProgress, saveWatchProgress } = useAppContext();
 
   useEffect(() => {
+    setSelected(undefined);
     if (movie?.id) addRecent(movie.id);
-  }, [movie?.id]);
+  }, [movie?.id, addRecent]);
 
   if (loading) return <Loader label="Preparing recap..." />;
   if (error) return <ErrorMessage message={error} />;
   if (!movie) return <div className="cv-page">Movie not found. <Link to="/">Home</Link></div>;
   if (episodesLoading) return <Loader label="Loading recap episodes..." />;
 
-  const active = selected || episodes[0];
+  const active = selected && episodes.some(item => item.id === selected.id) ? selected : episodes[0];
   const activeIndex = active ? episodes.findIndex(item => item.id === active.id) : -1;
   const nextEpisode = activeIndex >= 0 ? episodes[activeIndex + 1] : undefined;
   return (
