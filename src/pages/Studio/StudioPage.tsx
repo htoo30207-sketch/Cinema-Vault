@@ -51,6 +51,9 @@ export default function StudioPage() {
   const [jobStatus, setJobStatus] = useState("");
   const [jobClips, setJobClips] = useState<{ index: number; filename: string; duration: number; size: number; url: string }[]>([]);
   const [backendMessage, setBackendMessage] = useState("");
+  const [ttsGenerating, setTtsGenerating] = useState(false);
+  const [ttsUrl, setTtsUrl] = useState("");
+  const [ttsMessage, setTtsMessage] = useState("");
 
   useEffect(() => {
     try {
@@ -153,6 +156,24 @@ export default function StudioPage() {
     } catch (error) {
       setBackendMessage(error instanceof Error ? error.message : "Could not start video processing.");
     } finally { setSplitting(false); }
+  }
+
+  async function generateThihaTts() {
+    if (!script.trim()) { setTtsMessage("Enter narration text before generating audio."); return; }
+    if (script.trim().length > 5000) { setTtsMessage("This script is over 5,000 characters. Split it into smaller chunks first."); return; }
+    setTtsGenerating(true); setTtsMessage(""); setTtsUrl("");
+    try {
+      const response = await fetch("/api/tts", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: script.trim() })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Thiha TTS generation failed.");
+      setTtsUrl(data.audio.url);
+      setTtsMessage("Thiha voice audio generated successfully.");
+    } catch (error) {
+      setTtsMessage(error instanceof Error ? error.message : "Could not generate Thiha audio. Check the server.");
+    } finally { setTtsGenerating(false); }
   }
 
   function saveProject() {
@@ -272,6 +293,18 @@ export default function StudioPage() {
         <button className="cv-button cv-button--primary" onClick={exportSrt} disabled={!script.trim()}><Download size={15}/> Export SRT</button>
       </div>
       <p className="cv-tool-note">{subtitleCues.length ? "SRT export keeps imported subtitle timestamps." : "No original subtitle timing is available. SRT export uses estimated 5-second intervals; adjust before publishing."}</p>
+    </section>
+
+    <section className="cv-studio-panel">
+      <div className="cv-studio-step"><span>05</span><div><h2>Burmese voice narration</h2><p>Generate speech with Microsoft Edge TTS · Thiha voice</p></div></div>
+      <div className="cv-tts-voice"><strong>my-MM-ThihaNeural</strong><span>Thiha · Myanmar Burmese</span></div>
+      <p className="cv-tool-note">Generate audio from the current script. For reliable processing, each request supports up to 5,000 characters. Split longer scripts into chunks first.</p>
+      <div className="cv-tool-actions">
+        <button className="cv-button cv-button--primary" onClick={generateThihaTts} disabled={!script.trim() || ttsGenerating}><Video size={15}/>{ttsGenerating ? "Generating Thiha audio..." : "Generate Thiha voice"}</button>
+        {ttsUrl && <a className="cv-button cv-button--secondary cv-tts-download" href={ttsUrl} download="thiha-narration.mp3"><Download size={15}/> Download MP3</a>}
+      </div>
+      {ttsUrl && <audio className="cv-tts-player" controls preload="none" src={ttsUrl}>Your browser does not support audio playback.</audio>}
+      {ttsMessage && <p className="cv-import-message" role="status">{ttsMessage}</p>}
     </section>
 
     <section className="cv-studio-panel">
