@@ -792,8 +792,11 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       segmentPaths.push(segmentPath); tempFiles.push(segmentPath);
       await enqueueProcessing(() => run("ffmpeg", [
         "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+        "-filter_threads", "1", "-threads", "1",
         "-ss", String(segment.start), "-i", video.path, "-t", String(segment.end - segment.start),
-        "-map", "0:v:0", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+        "-map", "0:v:0", "-an",
+        "-vf", "scale=w='min(1280,iw)':h='min(1280,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,fps=30",
+        "-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-crf", "23",
         "-pix_fmt", "yuv420p", segmentPath
       ]));
       job.completedClips = index + 1;
@@ -811,12 +814,14 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     job.progress = 82; job.completedClips = segments.length + 1; await updateJob(job);
     const escapedSubtitlePath = subtitlePath.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
     const subtitleFilter = "subtitles=filename='" + escapedSubtitlePath + "':charenc=UTF-8:force_style='FontName=Noto Sans Myanmar,FontSize=22,Outline=2,Shadow=1,Alignment=2,MarginV=40'";
-    console.info("[recap-export] Starting final FFmpeg mux and Burmese subtitle burn", jobId);
+    const finalVideoFilter = "scale=w='min(1280,iw)':h='min(1280,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,fps=30," + subtitleFilter;
+    console.info("[recap-export] Starting memory-limited 720p/30fps FFmpeg mux and Burmese subtitle burn", jobId);
     await enqueueProcessing(() => run("ffmpeg", [
       "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+      "-filter_threads", "1", "-threads", "1",
       "-i", joinedPath, "-i", narrationPath,
-      "-vf", subtitleFilter, "-map", "0:v:0", "-map", "1:a:0",
-      "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
+      "-vf", finalVideoFilter, "-map", "0:v:0", "-map", "1:a:0",
+      "-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-crf", "23", "-pix_fmt", "yuv420p",
       "-c:a", "aac", "-b:a", "160k", "-af", "apad", "-t", String(totalDuration),
       "-movflags", "+faststart", outputPath
     ]));
