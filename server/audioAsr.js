@@ -124,7 +124,7 @@ export async function transcribeClearSpeech(videoPath, onProgress = () => {}) {
     onProgress({ stage: "transcribing", progress: 5 });
     console.info("[ASR] Audio extracted; starting Whisper transcription.");
     const whisperStartedAt = Date.now();
-    await run(whisperBin, ["-m", modelPath, "-f", wavPath, "-ojf", "-of", jsonPrefix, "-pp", "-t", "1", "-bs", "3", "-bo", "3"], {
+    await run(whisperBin, ["-m", modelPath, "-f", wavPath, "-ojf", "-of", jsonPrefix, "-l", "auto", "-pp", "-t", "1", "-bs", "3", "-bo", "3"], {
       env: { WHISPER_COMMON_MINIAUDIO_SKIP: "1" },
       onProgress: value => onProgress({ stage: "transcribing", progress: Math.max(5, Math.min(99, 5 + Math.round(value * 0.94))) })
     });
@@ -143,7 +143,7 @@ export async function transcribeClearSpeech(videoPath, onProgress = () => {}) {
       console.warn("[ASR] Zero segments from default pass; retrying with relaxed no-speech threshold (review-only).");
       await run(whisperBin, [
         "-m", modelPath, "-f", wavPath, "-ojf", "-of", fallbackPrefix,
-        "-pp", "-t", "1", "-bs", "3", "-bo", "3", "--no-speech-thold", "0.35"
+        "-l", "auto", "-pp", "-t", "1", "-bs", "3", "-bo", "3", "--no-speech-thold", "0.35"
       ], {
         env: { WHISPER_COMMON_MINIAUDIO_SKIP: "1" },
         onProgress: value => onProgress({ stage: "retrying-quiet-speech", progress: Math.max(5, Math.min(99, 5 + Math.round(value * 0.94))) })
