@@ -42,6 +42,12 @@ test("marks high-confidence speech as screened", () => {
   assert.equal(result.candidate.confidence, 89);
 });
 
+test("excludes Whisper foreign-language placeholder annotations", () => {
+  for (const label of ["[speaking in foreign language]", "[speaking in a foreign language]", "[speaking foreign language]", "[foreign language]"]) {
+    assert.equal(evaluateWhisperSegment(timed(label)).reason, "non-speech", label);
+  }
+});
+
 test("excludes common Whisper music annotations", () => {
   for (const label of ["[MUSIC PLAYING]", "[music playing]", "[background music]", "[instrumental music]", "[music continues]"]) {
     assert.equal(evaluateWhisperSegment(timed(label)).reason, "non-speech", label);
