@@ -9,7 +9,6 @@ const PROVIDERS = [
   ...(process.env.GEMINI_API_KEY ? [{ name: "Google Gemini", model: process.env.GEMINI_OCR_MODEL || process.env.GEMINI_TRANSLATION_MODEL || "gemini-2.5-flash", apiKey: process.env.GEMINI_API_KEY, kind: "gemini" }] : []),
   ...(process.env.OPENAI_API_KEY ? [{ name: "OpenAI", model: process.env.OPENAI_OCR_MODEL || "gpt-4o", apiKey: process.env.OPENAI_API_KEY, kind: "openai" }] : [])
 ];
-const API_URL = PROVIDER === "Groq" ? "https://api.groq.com/openai/v1/chat/completions" : "https://api.openai.com/v1/responses";
 const MAX_FRAMES = 600;
 const FRAMES_PER_REQUEST = 1;
 // Groq's free vision tier has a low input-token-per-minute ceiling. A single
@@ -193,7 +192,7 @@ async function recognizeFramesWithFallback(frames) {
 export async function extractClearSubtitleText(videoPath, intervalSeconds = 1, onProgress = () => {}) {
   if (!PROVIDERS.length) throw new Error("Set GROQ_API_KEY, GEMINI_API_KEY, or OPENAI_API_KEY to enable subtitle OCR.");
   const startedAt = Date.now();
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "cinema-vault-" + PROVIDER.toLowerCase() + "-ocr-"));
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "cinema-vault-ocr-"));
   try {
     const pattern = path.join(tempDir, "frame-%04d.jpg");
     await run("ffmpeg", [
