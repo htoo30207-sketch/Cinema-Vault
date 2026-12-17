@@ -1,0 +1,100 @@
+name: Live ASR Speech Extraction Test
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cinema-vault-live-asr-smoke
+  cancel-in-progress: true
+
+jobs:
+  live-asr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Install audio verification tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg jq
+
+      - name: Wait for this exact commit to become Render Live
+        env:
+          BASE_URL: https://cinema-vault-dja1.onrender.com
+          EXPECTED_COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          live=0
+          for attempt in $(seq 1 180); do
+            body="$(curl -fsS --max-time 20 "$BASE_URL/api/version" 2>/dev/null || true)"
+            actual="$(printf '%s' "$body" | jq -r '.commit // empty' 2>/dev/null || true)"
+            if [ "$actual" = "$EXPECTED_COMMIT" ]; then
+              echo "Render Live commit confirmed: $actual"
+              live=1
+              break
+            fi
+            echo "Waiting for exact Render commit ($attempt/180); current=${actual:-not-ready}"
+            sleep 10
+          done
+          test "$live" -eq 1
+
+      - name: Download and inspect original audio track
+        env:
+          BASE_URL: https://cinema-vault-dja1.onrender.com
+          VIDEO_ID: e6dc720f-a329-4473-b96d-1be2fa75da69
+        run: |
+          set -euo pipefail
+          curl -fSL --max-time 180 "$BASE_URL/source/$VIDEO_ID.mp4" -o source-59s.mp4
+          ffprobe -v error -show_entries format=duration,size:stream=codec_type,codec_name,sample_rate,channels -of json source-59s.mp4 | tee source-media-info.json
+          ffmpeg -hide_banner -loglevel error -y -i source-59s.mp4 -vn -af "highpass=f=70,lowpass=f=7600,loudnorm=I=-18:TP=-2:LRA=11" -ac 1 -ar 16000 -c:a pcm_s16le source-audio-16k.wav
+          test -s source-audio-16k.wav
+
+      - name: Run live ASR and retain review-required speech
+        env:
+          BASE_URL: https://cinema-vault-dja1.onrender.com
+          VIDEO_ID: e6dc720f-a329-4473-b96d-1be2fa75da69
+        run: |
+          set -euo pipefail
+          status="$(curl -sS --max-time 60 -o asr-start.json -w '%{http_code}' -X POST "$BASE_URL/api/videos/$VIDEO_ID/asr")"
+          echo "ASR start HTTP status: $status"
+          test "$status" = "202"
+          job_id="$(jq -r '.job.id // empty' asr-start.json)"
+          test -n "$job_id"
+          for attempt in $(seq 1 150); do
+            curl -fsS --max-time 20 "$BASE_URL/api/jobs/$job_id" -o asr-response.json
+            state="$(jq -r '.job.status // empty' asr-response.json)"
+            echo "ASR job state ($attempt/150): $state"
+            if [ "$state" = "completed" ]; then
+              jq '.job.transcription' asr-response.json
+              jq -e '.job.transcription.candidateSegments == (.job.transcription.segments | length)' asr-response.json
+              jq -e '.job.transcription.reviewSegments >= 0' asr-response.json
+              break
+            fi
+            if [ "$state" = "failed" ]; then
+              jq . asr-response.json
+              exit 1
+            fi
+            sleep 4
+          done
+          test "$(jq -r '.job.status' asr-response.json)" = "completed"
+          echo "Candidate speech lines: $(jq '.job.transcription.candidateSegments' asr-response.json)"
+          echo "Higher-confidence lines: $(jq '.job.transcription.acceptedSegments' asr-response.json)"
+          echo "Manual-review lines: $(jq '.job.transcription.reviewSegments' asr-response.json)"
+          test "$(jq '.job.transcription.candidateSegments' asr-response.json)" -gt 0
+
+      - name: Save source audio and ASR evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cinema-vault-live-asr-evidence
+          path: |
+            source-media-info.json
+            source-audio-16k.wav
+            asr-start.json
+            asr-response.json
+          if-no-files-found: ignore
+          retention-days: 7
