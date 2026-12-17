@@ -748,42 +748,73 @@ app.post("/api/translate", async (req, res) => {
   if (sourceText.length > 20000) return res.status(413).json({ error: "စာသားအရှည်သည် စာလုံး ၂၀,၀၀၀ ထက် မကျော်ရပါ။ အပိုင်းခွဲပြီး ဘာသာပြန်ပါ။" });
   const apiKey = process.env.GEMINI_API_KEY || "";
   if (!apiKey) return res.status(503).json({ error: "Gemini API Key မတွေ့ပါ။ Railway Variables တွင် GEMINI_API_KEY ကို ထည့်ပါ။" });
-  const prompt = [
-    "You are a professional Chinese-to-Myanmar movie recap translator.",
-    "Translate the source faithfully into natural spoken Myanmar Burmese suitable for a professional movie recap narrator.",
-    "Preserve every fact, event, name, relationship, number, cause-and-effect detail, and the original order. Do not invent or omit information.",
+
+  const baseRules = [
+    "You are a translation engine. Your ONLY target language is Myanmar Burmese (မြန်မာဘာသာ).",
+    "Translate the source faithfully into natural spoken Myanmar Burmese for a professional movie recap narrator.",
+    "The source is primarily Chinese. Translate its meaning into Burmese; do NOT copy, repeat, summarize, or answer in Chinese.",
+    "Every sentence in the output must be written in Myanmar script. Do not output Chinese Han characters, Chinese subtitles, pinyin, English, or any other source-language text.",
+    "Transliterate names and titles into Myanmar script. Never leave a Chinese name in Han characters.",
+    "Preserve every fact, event, name, relationship, number, cause-and-effect detail, and original order. Do not invent or omit information.",
     "Use clear conversational Burmese, natural Myanmar sentence order, and varied sentence endings. Avoid stiff literary forms and repetitive filler.",
     "Do not add explanations, headings, speaker labels, quotation marks, emoji, or commentary.",
-    "Keep proper names consistent. Render foreign names in Myanmar script where practical.",
-    "Return only the Burmese translation, preserving paragraph breaks.",
-    "SOURCE TEXT:",
-    sourceText
-  ].join("\n\n");
-  try {
+    "Return ONLY the Myanmar Burmese translation, preserving paragraph breaks."
+  ];
+  const hasMyanmar = value => /[\u1000-\u109F\uAA60-\uAA7F\uA9E0-\uA9FF]/.test(value);
+  const hasHan = value => /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/.test(value);
+  const isBurmeseOutput = value => hasMyanmar(value) && !hasHan(value);
+
+  async function requestTranslation(prompt) {
     const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" + encodeURIComponent(apiKey), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         contents: [{ role: "user", parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.25, topP: 0.85, maxOutputTokens: 8192 }
+        generationConfig: { temperature: 0.15, topP: 0.8, maxOutputTokens: 8192 }
       }),
       signal: AbortSignal.timeout(90000)
     });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
       const message = payload?.error?.message || "Gemini API request failed.";
-      const status = response.status === 429 ? 429 : response.status === 400 || response.status === 403 ? 502 : 502;
+      const status = response.status === 429 ? 429 : 502;
       console.error("[translation] Gemini API error", response.status, message.slice(0, 500));
-      return res.status(status).json({ error: response.status === 429
+      const error = new Error(response.status === 429
         ? "Gemini quota ပြည့်နေပါသည်။ ခဏစောင့်ပြီး ပြန်စမ်းပါ။"
-        : "Gemini ဘာသာပြန် API ချိတ်ဆက်မှု မအောင်မြင်ပါ။ " + message.slice(0, 300) });
+        : "Gemini ဘာသာပြန် API ချိတ်ဆက်မှု မအောင်မြင်ပါ။ " + message.slice(0, 300));
+      error.status = status;
+      throw error;
     }
-    const translatedText = (payload?.candidates?.[0]?.content?.parts || [])
+    return (payload?.candidates?.[0]?.content?.parts || [])
       .map(part => typeof part.text === "string" ? part.text : "").join("").trim();
-    if (!translatedText) return res.status(502).json({ error: "Gemini မှ ဘာသာပြန်စာသား မရရှိပါ။ ပြန်စမ်းပါ။" });
-    console.info("[translation] Gemini translation completed", sourceText.length, "source characters", translatedText.length, "translated characters");
+  }
+
+  try {
+    const sourcePrompt = baseRules.concat(["SOURCE TEXT:", sourceText]).join("\n\n");
+    let translatedText = await requestTranslation(sourcePrompt);
+
+    // Never let untranslated Chinese or other non-Burmese output overwrite the user's script.
+    if (!isBurmeseOutput(translatedText)) {
+      console.warn("[translation] First Gemini response failed Burmese-script validation; retrying once.");
+      const retryPrompt = [
+        ...baseRules,
+        "IMPORTANT CORRECTION: Your previous response was not in Myanmar Burmese. You must translate every line into Myanmar script now.",
+        "A response containing Chinese characters is INVALID. Do not return the source text.",
+        "Before responding, check that the entire translation contains Myanmar script and contains ZERO Chinese Han characters.",
+        "SOURCE TEXT:",
+        sourceText
+      ].join("\n\n");
+      translatedText = await requestTranslation(retryPrompt);
+    }
+
+    if (!translatedText || !isBurmeseOutput(translatedText)) {
+      console.error("[translation] Gemini output rejected: not valid Myanmar-script translation.");
+      return res.status(502).json({ error: "Gemini က မြန်မာဘာသာပြန်မထုတ်ပေးနိုင်သေးပါ။ တရုတ်စာကို Script ထဲ မထည့်ထားပါ။ ပြန်စမ်းပါ။" });
+    }
+    console.info("[translation] Burmese-script validation passed", sourceText.length, "source characters", translatedText.length, "translated characters");
     res.set("Cache-Control", "no-store").json({ translatedText, model: "gemini-3.5-flash-lite" });
   } catch (error) {
+    if (error.status) return res.status(error.status).json({ error: error.message });
     console.error("[translation] Gemini request failed", error.message || error);
     res.status(504).json({ error: "Gemini ဘာသာပြန်တောင်းဆိုမှု အချိန်ကျော်သွားပါသည်။ ပြန်စမ်းပါ။" });
   }
