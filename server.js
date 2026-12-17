@@ -237,7 +237,7 @@ app.post("/api/videos/:videoId/timeline-export", async (req, res) => {
       job.completedClips = index + 1;
       job.progress = Math.round(((index + 1) / (segments.length + 1)) * 90);
     }
-    const concatList = segmentPaths.map(file => "file '" + file.replace(/'/g, "'\\''") + "'").join("\\n") + "\\n";
+    const concatList = segmentPaths.map(file => "file '" + file.replace(/'/g, "'\\''") + "'").join("\n") + "\n";
     await writeFile(listPath, concatList, "utf8");
     await run("ffmpeg", [
       "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
