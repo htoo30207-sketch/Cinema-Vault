@@ -354,7 +354,7 @@ export default function StudioPage() {
       {backendMessage && <p className="cv-import-message" role="status">{backendMessage}</p>}
       {jobStatus === "processing" && <div className="cv-transfer-progress" role="status"><div><span><span className="cv-spinner"/> FFmpeg processing · {jobCompletedClips}/{jobTotalClips} clips</span><strong>{jobProgress}%</strong></div><progress max="100" value={jobProgress}/></div>}
       {jobClips.length > 0 && <div className="cv-server-clips"><strong>Processed video clips ({jobClips.length})</strong>{jobClips.map(clip => <div className="cv-server-clip" key={clip.filename}><span>Part {clip.index}</span><small>{formatDuration(clip.duration)} · {(clip.size / (1024 * 1024)).toFixed(1)} MB</small><a href={clip.url} download={clip.filename}><Download size={14}/> Download MP4</a></div>)}</div>}
-      <p className="cv-tool-note">Source videos, generated clips, and Thiha audio are saved in private Supabase Storage and restored after server restarts. Project drafts and processing-job status remain on this device/server session.</p>
+      <p className="cv-tool-note">Source videos, generated clips, Thiha audio, and processing-job status are saved in private Supabase storage. Project drafts remain saved on this device.</p>
     </section>
 
     <section className="cv-studio-panel">
