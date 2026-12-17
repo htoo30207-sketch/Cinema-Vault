@@ -639,6 +639,61 @@ async function probe(filePath) {
   return { duration, size: Number(info.size || 0), format: String(info.format_name || "") };
 }
 
+app.get("/api/translation/status", (_req, res) => {
+  res.set("Cache-Control", "no-store").json({
+    configured: Boolean(process.env.GEMINI_API_KEY),
+    provider: "Google Gemini",
+    model: "gemini-2.5-flash"
+  });
+});
+
+app.post("/api/translate", async (req, res) => {
+  const sourceText = typeof req.body?.text === "string" ? req.body.text.trim() : "";
+  if (!sourceText) return res.status(400).json({ error: "ဘာသာပြန်မည့် မူရင်းစာသားကို ထည့်ပါ။" });
+  if (sourceText.length > 20000) return res.status(413).json({ error: "စာသားအရှည်သည် စာလုံး ၂၀,၀၀၀ ထက် မကျော်ရပါ။ အပိုင်းခွဲပြီး ဘာသာပြန်ပါ။" });
+  const apiKey = process.env.GEMINI_API_KEY || "";
+  if (!apiKey) return res.status(503).json({ error: "Gemini API Key မတွေ့ပါ။ Railway Variables တွင် GEMINI_API_KEY ကို ထည့်ပါ။" });
+  const prompt = [
+    "You are a professional Chinese-to-Myanmar movie recap translator.",
+    "Translate the source faithfully into natural spoken Myanmar Burmese suitable for a professional movie recap narrator.",
+    "Preserve every fact, event, name, relationship, number, cause-and-effect detail, and the original order. Do not invent or omit information.",
+    "Use clear conversational Burmese, natural Myanmar sentence order, and varied sentence endings. Avoid stiff literary forms and repetitive filler.",
+    "Do not add explanations, headings, speaker labels, quotation marks, emoji, or commentary.",
+    "Keep proper names consistent. Render foreign names in Myanmar script where practical.",
+    "Return only the Burmese translation, preserving paragraph breaks.",
+    "SOURCE TEXT:",
+    sourceText
+  ].join("\n\n");
+  try {
+    const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + encodeURIComponent(apiKey), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        generationConfig: { temperature: 0.25, topP: 0.85, maxOutputTokens: 8192 }
+      }),
+      signal: AbortSignal.timeout(90000)
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const message = payload?.error?.message || "Gemini API request failed.";
+      const status = response.status === 429 ? 429 : response.status === 400 || response.status === 403 ? 502 : 502;
+      console.error("[translation] Gemini API error", response.status, message.slice(0, 500));
+      return res.status(status).json({ error: response.status === 429
+        ? "Gemini quota ပြည့်နေပါသည်။ ခဏစောင့်ပြီး ပြန်စမ်းပါ။"
+        : "Gemini ဘာသာပြန် API ချိတ်ဆက်မှု မအောင်မြင်ပါ။ " + message.slice(0, 300) });
+    }
+    const translatedText = (payload?.candidates?.[0]?.content?.parts || [])
+      .map(part => typeof part.text === "string" ? part.text : "").join("").trim();
+    if (!translatedText) return res.status(502).json({ error: "Gemini မှ ဘာသာပြန်စာသား မရရှိပါ။ ပြန်စမ်းပါ။" });
+    console.info("[translation] Gemini translation completed", sourceText.length, "source characters", translatedText.length, "translated characters");
+    res.set("Cache-Control", "no-store").json({ translatedText, model: "gemini-2.5-flash" });
+  } catch (error) {
+    console.error("[translation] Gemini request failed", error.message || error);
+    res.status(504).json({ error: "Gemini ဘာသာပြန်တောင်းဆိုမှု အချိန်ကျော်သွားပါသည်။ ပြန်စမ်းပါ။" });
+  }
+});
+
 app.post("/api/tts", async (req, res) => {
   const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
   const voice = "my-MM-ThihaNeural";
