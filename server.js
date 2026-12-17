@@ -535,12 +535,32 @@ app.post("/api/videos/:videoId/asr", async (req, res) => {
   if (!video) return res.status(404).json({ error: "Uploaded video not found." });
   try {
     await ensureVideoAvailable(video);
-    const result = await enqueueProcessing(() => transcribeClearSpeech(video.path));
-    return res.json({ transcription: result });
+    const jobId = randomUUID();
+    const job = { id: jobId, videoId: video.id, status: "processing", progress: 0, completedClips: 0, totalClips: 1, clips: [], task: "asr", createdAt: Date.now() };
+    await saveJob(job);
+    res.status(202).json({ job: { id: jobId, status: job.status, progress: 0, task: "asr" } });
+    void enqueueProcessing(async () => {
+      try {
+        console.info("[ASR] Background job started:", jobId);
+        const transcription = await transcribeClearSpeech(video.path);
+        job.transcription = transcription;
+        job.progress = 100;
+        job.status = "completed";
+        job.completedAt = Date.now();
+        await updateJob(job);
+        console.info("[ASR] Background job completed:", jobId, "accepted segments:", transcription.acceptedSegments);
+      } catch (error) {
+        const message = error.message || "Speech transcription failed.";
+        const missingEngine = /ENOENT|not found/i.test(message) && /whisper/i.test(message);
+        job.status = "failed";
+        job.error = missingEngine ? "ASR engine is not installed on this server yet." : message;
+        job.failedAt = Date.now();
+        await updateJob(job).catch(saveError => console.error("[ASR] Could not save failed job:", saveError.message || saveError));
+        console.error("[ASR] Background job failed:", jobId, message);
+      }
+    });
   } catch (error) {
-    const message = error.message || "Speech transcription failed.";
-    const missingEngine = /ENOENT|not found/i.test(message) && /whisper/i.test(message);
-    return res.status(502).json({ error: missingEngine ? "ASR engine is not installed on this server yet." : message });
+    return res.status(503).json({ error: error.message || "Could not start speech transcription." });
   }
 });
 
