@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { Link } from "react-router-dom";
-import { ArrowRight, Flame, Clock3, TrendingUp } from "lucide-react";
+import { ArrowRight, Clock3, TrendingUp } from "lucide-react";
 import { useMovies } from "../../hooks/useMovies";
 import MovieHero from "../../components/movie/MovieHero";
 import MovieGrid from "../../components/movie/MovieGrid";
