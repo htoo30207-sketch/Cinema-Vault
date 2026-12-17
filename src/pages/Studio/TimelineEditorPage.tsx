@@ -5,7 +5,7 @@ import { ArrowDown, ArrowUp, Clapperboard, Download, Film, Plus, Scissors, Trash
 type VideoRecord = { id: string; filename: string; duration: number; size: number; format: string };
 type Segment = { id: string; start: number; end: number };
 type JobClip = { filename: string; url: string; duration: number; size: number };
-const MAX_UPLOAD = 500 * 1024 * 1024;
+const MAX_UPLOAD = 50 * 1024 * 1024;
 const formatTime = (value: number) => {
   const safe = Math.max(0, Number.isFinite(value) ? value : 0);
   const hours = Math.floor(safe / 3600);
@@ -72,7 +72,7 @@ export default function TimelineEditorPage() {
 
   async function uploadSource() {
     if (!file) return;
-    if (file.size > MAX_UPLOAD) { setUploadMessage("ဗီဒီယိုဖိုင် 500 MB ထက် မကျော်ရပါ။"); return; }
+    if (file.size > MAX_UPLOAD) { setUploadMessage("လက်ရှိ Free Storage Plan တွင် ဗီဒီယိုဖိုင် 50 MB ထက် မကျော်ရပါ။"); return; }
     setUploading(true); setUploadProgress(0); setUploadMessage(""); setVideo(null); setSegments([]);
     try {
       const form = new FormData(); form.append("video", file);
@@ -156,7 +156,7 @@ export default function TimelineEditorPage() {
     <section className="cv-studio-panel">
       <div className="cv-studio-step"><span>01</span><div><h2>Import source video</h2><p>Choose a video and upload it to the FFmpeg server</p></div></div>
       <label className="cv-upload-zone">
-        <Upload size={22}/><strong>{file?.name || "Choose a video file"}</strong><span>MP4, MOV, M4V, WebM, MKV · maximum 500 MB</span>
+        <Upload size={22}/><strong>{file?.name || "Choose a video file"}</strong><span>MP4, MOV, M4V, WebM, MKV · maximum 50 MB</span>
         <input type="file" accept="video/mp4,video/quicktime,video/webm,video/x-matroska,video/*" onChange={event => { setFile(event.target.files?.[0] || null); setVideo(null); setSegments([]); setExported(null); setUploadMessage(""); }}/>
       </label>
       {previewUrl && <div className="cv-timeline-preview"><video ref={videoRef} src={previewUrl} controls playsInline preload="metadata" onLoadedMetadata={event => setDuration(event.currentTarget.duration)}/></div>}
@@ -166,7 +166,7 @@ export default function TimelineEditorPage() {
       </div>
       {uploading && <div className="cv-transfer-progress"><div><span>Uploading source video</span><strong>{uploadProgress}%</strong></div><progress max="100" value={uploadProgress}/></div>}
       {uploadMessage && <p className="cv-import-message" role="status">{uploadMessage}</p>}
-      <p className="cv-tool-note">Uploaded files are stored temporarily on the free Render instance and can be lost after a restart or redeploy.</p>
+      <p className="cv-tool-note">Source videos and exported MP4 files are saved in private Supabase Storage and restored after server restarts. Processing-job status remains in the current server session.</p>
     </section>
 
     <section className="cv-studio-panel">
