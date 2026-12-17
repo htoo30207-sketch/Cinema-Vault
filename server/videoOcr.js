@@ -4,7 +4,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { getProviderRetryDelayMs } from "./providerRetry.js";
 
-const GEMINI_MODELS = (process.env.GEMINI_OCR_MODELS || process.env.GEMINI_OCR_MODEL || process.env.GEMINI_TRANSLATION_MODEL || "gemini-2.5-flash,gemini-2.0-flash")
+const GEMINI_MODELS = (process.env.GEMINI_OCR_MODELS || process.env.GEMINI_OCR_MODEL || process.env.GEMINI_TRANSLATION_MODEL || "gemini-3.8-flash,gemini-3.7-flash,gemini-3.6-flash")
   .split(",").map(value => value.trim()).filter(Boolean);
 const PROVIDERS = [
   ...(process.env.GEMINI_API_KEY ? GEMINI_MODELS.map(model => ({ name: "Google Gemini", model, apiKey: process.env.GEMINI_API_KEY, kind: "gemini" })) : []),
