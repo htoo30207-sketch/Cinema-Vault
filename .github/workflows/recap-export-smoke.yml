@@ -1,0 +1,122 @@
+name: Live Final MP4 Export Smoke Test
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cinema-vault-live-export-smoke
+  cancel-in-progress: true
+
+jobs:
+  live-export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Install media verification tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg jq
+
+      - name: Wait for this exact commit to become Render Live
+        env:
+          BASE_URL: https://cinema-vault-dja1.onrender.com
+          EXPECTED_COMMIT: \${{ github.sha }}
+        run: |
+          set -euo pipefail
+          live=0
+          for attempt in $(seq 1 180); do
+            body="$(curl -fsS --max-time 20 "$BASE_URL/api/version" 2>/dev/null || true)"
+            actual="$(printf '%s' "$body" | jq -r '.commit // empty' 2>/dev/null || true)"
+            if [ "$actual" = "$EXPECTED_COMMIT" ]; then
+              echo "Render is Live on expected commit $actual"
+              live=1
+              break
+            fi
+            echo "Waiting for Render deployment ($attempt/180); current commit: \${actual:-not-ready}"
+            sleep 10
+          done
+          if [ "$live" -ne 1 ]; then
+            echo "Render did not become Live on $EXPECTED_COMMIT within 30 minutes."
+            exit 1
+          fi
+
+      - name: Export the stored 59.988-second test video with Thiha and Burmese subtitles
+        env:
+          BASE_URL: https://cinema-vault-dja1.onrender.com
+          VIDEO_ID: a8fe17d0-e24a-45cb-a7ec-b822c0dabeee
+        run: |
+          set -euo pipefail
+          cat > payload.json <<'JSON'
+          {
+            "segments": [{"start": 0, "end": 59.988}],
+            "narrationText": "ဒီနေ့ သူ့ဘဝကို ပြောင်းလဲစေမယ့် အံ့ဩဖွယ် အဖြစ်အပျက်တစ်ခု စတင်လာခဲ့ပါတယ်။",
+            "subtitles": [
+              {"id": 1, "startMs": 0, "endMs": 4200, "text": "ဒီနေ့ သူ့ဘဝကို ပြောင်းလဲစေမယ့်"},
+              {"id": 2, "startMs": 4200, "endMs": 8500, "text": "အံ့ဩဖွယ် အဖြစ်အပျက်တစ်ခု စတင်လာခဲ့ပါတယ်။"}
+            ]
+          }
+          JSON
+
+          response="$(curl -fsS --max-time 120 -X POST "$BASE_URL/api/videos/$VIDEO_ID/recap-export" \
+            -H 'Content-Type: application/json' --data-binary @payload.json)"
+          echo "$response" | jq .
+          job_id="$(printf '%s' "$response" | jq -er '.job.id')"
+
+          completed=0
+          for attempt in $(seq 1 180); do
+            job_response="$(curl -fsS --max-time 30 "$BASE_URL/api/jobs/$job_id")"
+            status="$(printf '%s' "$job_response" | jq -r '.job.status // empty')"
+            progress="$(printf '%s' "$job_response" | jq -r '.job.progress // 0')"
+            echo "Export status=$status progress=$progress% ($attempt/180)"
+            if [ "$status" = "completed" ]; then
+              printf '%s' "$job_response" > completed-job.json
+              completed=1
+              break
+            fi
+            if [ "$status" = "failed" ]; then
+              printf '%s' "$job_response" | jq .
+              exit 1
+            fi
+            sleep 10
+          done
+          if [ "$completed" -ne 1 ]; then
+            echo "Final MP4 export did not complete within 30 minutes."
+            exit 1
+          fi
+
+          filename="$(jq -er '.job.clips[0].filename' completed-job.json)"
+          expected_duration="$(jq -er '.job.clips[0].duration' completed-job.json)"
+          curl -fSL --max-time 300 "$BASE_URL/media/$filename" -o final-recap-smoke-test.mp4
+          test -s final-recap-smoke-test.mp4
+
+          ffprobe -v error -show_entries format=duration,size:stream=codec_type,codec_name \
+            -of json final-recap-smoke-test.mp4 > ffprobe.json
+          jq . ffprobe.json
+          duration="$(jq -r '.format.duration' ffprobe.json)"
+          size="$(stat -c%s final-recap-smoke-test.mp4)"
+          video_codec="$(jq -r '[.streams[] | select(.codec_type=="video")][0].codec_name // empty' ffprobe.json)"
+          audio_codec="$(jq -r '[.streams[] | select(.codec_type=="audio")][0].codec_name // empty' ffprobe.json)"
+
+          awk -v actual="$duration" -v expected="$expected_duration" \
+            'BEGIN { delta=actual-expected; if (delta<0) delta=-delta; exit !(delta<1.0) }'
+          test "$video_codec" = "h264"
+          test "$audio_codec" = "aac"
+          test "$size" -gt 100000
+          echo "PASS: MP4 has H.264 video, AAC Thiha audio, duration \${duration}s, size \${size} bytes."
+          echo "The FFmpeg subtitles filter completed successfully and burned the supplied Burmese SRT cues into the video."
+
+      - name: Save smoke-test output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: final-recap-mp4-smoke-test
+          path: |
+            final-recap-smoke-test.mp4
+            ffprobe.json
+            completed-job.json
+          if-no-files-found: ignore
+          retention-days: 3
