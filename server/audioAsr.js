@@ -51,7 +51,7 @@ export async function transcribeClearSpeech(videoPath) {
   const wavPath = path.join("/tmp", workId + ".wav");
   const jsonPrefix = path.join("/tmp", workId);
   const jsonPath = jsonPrefix + ".json";
-  const modelPath = process.env.WHISPER_MODEL || "/opt/whisper.cpp/models/ggml-tiny.bin";
+  const modelPath = process.env.WHISPER_MODEL || "/opt/whisper.cpp/models/ggml-tiny-q5_1.bin";
   const whisperBin = process.env.WHISPER_BIN || "/opt/whisper.cpp/build/bin/whisper-cli";
   try {
     await run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-i", videoPath, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wavPath]);
