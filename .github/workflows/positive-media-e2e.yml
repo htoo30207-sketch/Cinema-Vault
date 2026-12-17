@@ -1,0 +1,128 @@
+name: Positive Live OCR and ASR Media E2E
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cinema-vault-positive-media-e2e
+  cancel-in-progress: true
+
+jobs:
+  positive-media:
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[e2e-media]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      BASE_URL: https://cinema-vault-production-a671eece.up.railway.app
+    steps:
+      - name: Install video, OCR, and speech test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg jq espeak-ng fonts-noto-cjk
+
+      - name: Wait for this exact commit to become Railway Live
+        env:
+          EXPECTED_COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          live=0
+          for attempt in $(seq 1 180); do
+            body="$(curl -fsS --max-time 20 "$BASE_URL/api/version" 2>/dev/null || true)"
+            actual="$(printf '%s' "$body" | jq -r '.commit // empty' 2>/dev/null || true)"
+            if [ "$actual" = "$EXPECTED_COMMIT" ]; then
+              echo "Railway Live commit confirmed: $actual"
+              live=1
+              break
+            fi
+            echo "Waiting for Railway commit ($attempt/180); current=${actual:-not-ready}"
+            sleep 10
+          done
+          test "$live" -eq 1
+
+      - name: Generate a 10-second video with clear Chinese subtitles and English dialogue
+        run: |
+          set -euo pipefail
+          espeak-ng -v en-us -s 145 -w dialogue.wav "The king returns home. This is a clear speech recognition test."
+          ffmpeg -hide_banner -loglevel error -y \
+            -f lavfi -i color=c=black:s=1280x720:r=30:d=10 \
+            -i dialogue.wav \
+            -filter_complex "[1:a]apad=pad_dur=6[a]" \
+            -map 0:v:0 -map "[a]" -t 10 \
+            -vf "drawtext=fontfile=/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc:text='他终于回到了家，发现所有人都在等待他。':fontcolor=white:fontsize=48:borderw=3:bordercolor=black:x=(w-text_w)/2:y=h*0.82" \
+            -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -b:a 128k \
+            -movflags +faststart positive-ocr-asr-test.mp4
+          ffprobe -v error -show_entries format=duration,size:stream=codec_type,codec_name \
+            -of json positive-ocr-asr-test.mp4 | tee source-media-info.json
+
+      - name: Upload positive test fixture to Cinema Vault
+        run: |
+          set -euo pipefail
+          curl -fsS --max-time 120 -F "video=@positive-ocr-asr-test.mp4;type=video/mp4" \
+            "$BASE_URL/api/upload" -o upload-response.json
+          cat upload-response.json | jq .
+          VIDEO_ID="$(jq -er '.video.id' upload-response.json)"
+          echo "VIDEO_ID=$VIDEO_ID" >> "$GITHUB_ENV"
+
+      - name: Verify live OCR extracts Chinese subtitles
+        run: |
+          set -euo pipefail
+          status="$(curl -sS --max-time 180 -o ocr-response.json -w '%{http_code}' \
+            -X POST "$BASE_URL/api/videos/$VIDEO_ID/ocr" \
+            -H 'Content-Type: application/json' --data '{"intervalSeconds":1}')"
+          echo "OCR HTTP status: $status"
+          cat ocr-response.json | jq .
+          test "$status" = "200"
+          jq -e '.extraction.engine == "Tesseract OCR"' ocr-response.json
+          jq -e '.extraction.sampledFrames >= 8' ocr-response.json
+          jq -e '(.extraction.cues | length) > 0' ocr-response.json
+          jq -e 'any(.extraction.cues[]; test("他|终于|回|到|家"))' ocr-response.json
+          echo "PASS: live OCR returned confirmed Chinese subtitle text."
+
+      - name: Verify live ASR extracts clear spoken dialogue
+        run: |
+          set -euo pipefail
+          status="$(curl -sS --max-time 60 -o asr-start.json -w '%{http_code}' \
+            -X POST "$BASE_URL/api/videos/$VIDEO_ID/asr")"
+          echo "ASR start HTTP status: $status"
+          test "$status" = "202"
+          job_id="$(jq -er '.job.id' asr-start.json)"
+          completed=0
+          for attempt in $(seq 1 60); do
+            curl -fsS --max-time 20 "$BASE_URL/api/jobs/$job_id" -o asr-response.json
+            state="$(jq -r '.job.status // empty' asr-response.json)"
+            echo "ASR state ($attempt/60): $state"
+            if [ "$state" = "completed" ]; then
+              completed=1
+              break
+            fi
+            if [ "$state" = "failed" ]; then
+              jq . asr-response.json
+              exit 1
+            fi
+            sleep 3
+          done
+          test "$completed" -eq 1
+          jq '.job.transcription' asr-response.json
+          jq -e '.job.transcription.candidateSegments > 0' asr-response.json
+          jq -e 'any(.job.transcription.segments[]; test("[A-Za-z]{3}"))' asr-response.json
+          echo "PASS: live ASR returned readable spoken dialogue."
+
+      - name: Save positive OCR and ASR evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cinema-vault-positive-ocr-asr-evidence
+          path: |
+            positive-ocr-asr-test.mp4
+            source-media-info.json
+            upload-response.json
+            ocr-response.json
+            asr-start.json
+            asr-response.json
+          if-no-files-found: ignore
+          retention-days: 7
