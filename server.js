@@ -55,9 +55,12 @@ function run(command, args) {
 }
 
 async function probe(filePath) {
-  const raw = await run("ffprobe", ["-v", "error", "-show_entries", "format=duration,size,format_name", "-of", "json", filePath]);
-  const info = JSON.parse(raw).format || {};
+  const raw = await run("ffprobe", ["-v", "error", "-show_entries", "format=duration,size,format_name:stream=codec_type", "-of", "json", filePath]);
+  const parsed = JSON.parse(raw);
+  const info = parsed.format || {};
+  const hasVideo = (parsed.streams || []).some(stream => stream.codec_type === "video");
   const duration = Number(info.duration);
+  if (!hasVideo) throw new Error("This file does not contain a readable video stream.");
   if (!Number.isFinite(duration) || duration <= 0) throw new Error("Could not read video duration. The file may be damaged or unsupported.");
   return { duration, size: Number(info.size || 0), format: String(info.format_name || "") };
 }
@@ -156,13 +159,13 @@ app.post("/api/videos/:videoId/split", async (req, res) => {
   const minutes = Number(req.body?.splitMinutes);
   if (![1, 3, 5, 10].includes(minutes)) return res.status(400).json({ error: "Split length must be 1, 3, 5, or 10 minutes." });
   const jobId = randomUUID();
-  const job = { id: jobId, videoId: video.id, status: "processing", splitMinutes: minutes, clips: [], createdAt: Date.now() };
+  const clipSeconds = minutes * 60;
+  const count = Math.ceil(video.duration / clipSeconds);
+  const job = { id: jobId, videoId: video.id, status: "processing", progress: 0, completedClips: 0, totalClips: count, splitMinutes: minutes, clips: [], createdAt: Date.now() };
   jobs.set(jobId, job);
   res.status(202).json({ job: { id: jobId, status: job.status } });
 
   try {
-    const clipSeconds = minutes * 60;
-    const count = Math.ceil(video.duration / clipSeconds);
     for (let index = 0; index < count; index += 1) {
       const start = index * clipSeconds;
       const duration = Math.min(clipSeconds, video.duration - start);
@@ -170,7 +173,7 @@ app.post("/api/videos/:videoId/split", async (req, res) => {
       const filename = jobId + "-part-" + String(index + 1).padStart(3, "0") + ".mp4";
       const outputPath = path.join(OUTPUT_DIR, filename);
       await run("ffmpeg", [
-        "-hide_banner", "-loglevel", "error", "-y",
+        "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
         "-ss", String(start), "-i", video.path, "-t", String(duration),
         "-map", "0:v:0?", "-map", "0:a:0?", "-sn",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
@@ -179,12 +182,18 @@ app.post("/api/videos/:videoId/split", async (req, res) => {
       ]);
       const fileInfo = await stat(outputPath);
       job.clips.push({ index: index + 1, filename, duration, size: fileInfo.size, url: "/media/" + filename });
+      job.completedClips = index + 1;
+      job.progress = Math.round(((index + 1) / count) * 100);
     }
     job.status = "completed";
     job.completedAt = Date.now();
   } catch (error) {
     job.status = "failed";
     job.error = error.message || "FFmpeg processing failed.";
+    job.failedAt = Date.now();
+    await Promise.all(job.clips.map(clip => unlink(path.join(OUTPUT_DIR, clip.filename)).catch(() => {})));
+    job.clips = [];
+    job.progress = 0;
   }
 });
 
