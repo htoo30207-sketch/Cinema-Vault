@@ -177,6 +177,20 @@ export async function transcribeClearSpeech(videoPath) {
       rejectedInvalidTiming,
       rejectedSuspicious,
       rejectedNonSpeech,
+      diagnostics: rawSegments.slice(0, 40).map(segment => {
+        const evaluated = evaluateWhisperSegment(segment);
+        const probabilities = Array.isArray(segment.tokens) ? segment.tokens.map(token => Number(token?.p)).filter(value => Number.isFinite(value) && value >= 0 && value <= 1) : [];
+        const averageTokenProbability = probabilities.length
+          ? Math.round(probabilities.reduce((sum, value) => sum + value, 0) / probabilities.length * 100)
+          : null;
+        return {
+          text: normalizeSpeech(segment.text).slice(0, 180),
+          from: segment.timestamps?.from ?? null,
+          to: segment.timestamps?.to ?? null,
+          averageTokenProbability,
+          decision: evaluated.reason || "candidate"
+        };
+      }),
       note: "Low-confidence or unscored speech candidates are retained with needs-review status instead of being silently discarded. Only non-speech annotations, invalid timestamps, empty text, and suspicious repetition are excluded. Verify every candidate against the original audio before using it."
     };
   } catch (error) {
