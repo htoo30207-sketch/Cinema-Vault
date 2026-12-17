@@ -738,7 +738,7 @@ app.get("/api/translation/status", (_req, res) => {
   res.set("Cache-Control", "no-store").json({
     configured: Boolean(process.env.OPENAI_API_KEY),
     provider: "OpenAI",
-    model: process.env.OPENAI_TRANSLATION_MODEL || "gpt-4o-mini"
+    model: process.env.OPENAI_TRANSLATION_MODEL || "gpt-6.2-sol"
   });
 });
 
@@ -1068,9 +1068,9 @@ app.post("/api/videos/:videoId/asr", async (req, res) => {
         console.info("[ASR] Background job completed:", jobId, "raw:", transcription.rawSegmentCount, "candidates:", transcription.candidateSegments, "verified:", transcription.acceptedSegments, "review:", transcription.reviewSegments, "fallback:", transcription.fallbackUsed);
       } catch (error) {
         const message = error.message || "Speech transcription failed.";
-        const missingEngine = /ENOENT|not found/i.test(message) && /whisper/i.test(message);
+        const missingKey = /OPENAI_API_KEY is required/i.test(message);
         job.status = "failed";
-        job.error = missingEngine ? "ASR engine is not installed on this server yet." : message;
+        job.error = missingKey ? "OPENAI_API_KEY is not configured for OpenAI speech transcription." : message;
         job.failedAt = Date.now();
         await updateJob(job).catch(saveError => console.error("[ASR] Could not save failed job:", saveError.message || saveError));
         console.error("[ASR] Background job failed:", jobId, message);
