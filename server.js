@@ -948,12 +948,13 @@ app.post("/api/tts", async (req, res) => {
 });
 
 app.get("/api/extraction/status", (_req, res) => {
+  const translation = translationProviders();
   res.set("Cache-Control", "no-store").json({
-    configured: Boolean(process.env.OPENAI_API_KEY),
-    provider: "OpenAI",
-    ocr: { model: process.env.OPENAI_OCR_MODEL || "gpt-6.1-terra", engine: "OpenAI Vision OCR" },
-    asr: { model: process.env.OPENAI_ASR_MODEL || "gpt-transcribe", engine: "OpenAI GPT-Transcribe" },
-    translation: { model: process.env.OPENAI_TRANSLATION_MODEL || "gpt-6.2-sol" }
+    configured: Boolean(process.env.GROQ_API_KEY || process.env.GEMINI_API_KEY),
+    provider: [process.env.GROQ_API_KEY ? "Groq" : "", process.env.GEMINI_API_KEY ? "Gemini" : ""].filter(Boolean).join(" / "),
+    ocr: { model: process.env.GROQ_OCR_MODEL || "qwen/qwen3.8-27b", engine: process.env.GROQ_API_KEY ? "Groq Vision OCR" : "Not configured" },
+    asr: { model: process.env.GROQ_ASR_MODEL || "whisper-large-v3", engine: process.env.GROQ_API_KEY ? "Groq Whisper ASR" : "Not configured" },
+    translation: { model: translation.map(item => item.model).join(" / ") || null, engine: translation.map(item => item.name).join(" -> ") || "Not configured" }
   });
 });
 
