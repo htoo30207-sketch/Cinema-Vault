@@ -4,6 +4,8 @@ import { Clapperboard, FileText, Film, Download, Link2, Upload, Scissors, Copy, 
 import { cuesToSrt, parseSubtitleFile, type SubtitleCue } from "../../utils/subtitleParser";
 
 const STORAGE_KEY = "cinema-vault-studio-draft-v1";
+const PROJECTS_KEY = "cinema-vault-studio-projects-v1";
+type SavedProject = { id: string; name: string; sourceUrl: string; script: string; splitMinutes: string; updatedAt: number };
 
 function saveTextFile(name: string, content: string, type: string) {
   const blob = new Blob([content], { type });
@@ -40,6 +42,8 @@ export default function StudioPage() {
   const [subtitleCues, setSubtitleCues] = useState<SubtitleCue[]>([]);
   const [subtitleMessage, setSubtitleMessage] = useState("");
   const [copied, setCopied] = useState(false);
+  const [savedProjects, setSavedProjects] = useState<SavedProject[]>([]);
+  const [projectMessage, setProjectMessage] = useState("");
 
   useEffect(() => {
     try {
@@ -73,7 +77,7 @@ export default function StudioPage() {
     return result;
   }, [lines, splitMinutes]);
 
-  function handleSubtitleFile(file?: File) {
+  function saveProject() {\n    const name = project.trim();\n    if (!name) { setProjectMessage("Please enter a project name before saving."); return; }\n    const existing = savedProjects.find(item => item.name.toLowerCase() === name.toLowerCase());\n    const entry: SavedProject = { id: existing?.id || `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, name, sourceUrl, script, splitMinutes, updatedAt: Date.now() };\n    const next = [entry, ...savedProjects.filter(item => item.id !== entry.id)];\n    try {\n      localStorage.setItem(PROJECTS_KEY, JSON.stringify(next));\n      setSavedProjects(next);\n      setProjectMessage(existing ? "Project updated on this device." : "Project saved on this device.");\n    } catch { setProjectMessage("Could not save. This device may be out of local storage space."); }\n  }\n\n  function openProject(item: SavedProject) {\n    setProject(item.name); setSourceUrl(item.sourceUrl); setScript(item.script); setSplitMinutes(item.splitMinutes);\n    setSubtitleCues([]); setProjectMessage(`Opened ${item.name}. Video files are not stored in saved projects.`);\n  }\n\n  function deleteProject(id: string) {\n    const next = savedProjects.filter(item => item.id !== id);\n    setSavedProjects(next);\n    try { localStorage.setItem(PROJECTS_KEY, JSON.stringify(next)); setProjectMessage("Saved project deleted from this device."); }\n    catch { setProjectMessage("Could not update saved projects."); }\n  }\n\n  function handleSubtitleFile(file?: File) {
     if (!file) return;
     if (file.size > 5 * 1024 * 1024) {
       setSubtitleMessage("Subtitle file is too large. Please use a file under 5 MB.");
@@ -122,7 +126,7 @@ export default function StudioPage() {
     <section className="cv-studio-panel">
       <div className="cv-studio-step"><span>01</span><div><h2>Start a project</h2><p>Project details and source video</p></div></div>
       <label className="cv-field-label" htmlFor="cv-project-name">Project name</label>
-      <input id="cv-project-name" className="cv-field" value={project} onChange={e => setProject(e.target.value)} placeholder="Enter project name"/>
+      <input id="cv-project-name" className="cv-field" value={project} onChange={e => setProject(e.target.value)} placeholder="Enter project name"/>\n      <div className="cv-project-actions"><button className="cv-button cv-button--primary" onClick={saveProject}>Save project</button><span>Saved locally on this device</span></div>\n      {projectMessage && <p className="cv-import-message" role="status">{projectMessage}</p>}\n      {savedProjects.length > 0 && <div className="cv-saved-projects"><strong>Saved projects ({savedProjects.length})</strong>{savedProjects.map(item => <div className="cv-saved-project" key={item.id}><button onClick={() => openProject(item)}><span>{item.name}</span><small>{new Date(item.updatedAt).toLocaleString()}</small></button><button aria-label={`Delete ${item.name}`} onClick={() => deleteProject(item.id)}><Trash2 size={15}/></button></div>)}</div>}
       <label className="cv-field-label" htmlFor="cv-source-url">Video source URL</label>
       <div className="cv-field-with-icon"><Link2 size={17}/><input id="cv-source-url" value={sourceUrl} onChange={e => setSourceUrl(e.target.value)} placeholder="Paste a direct MP4/WebM URL or video page link"/></div>
       {sourceUrl && <p className="cv-tool-note">{isDirectVideoUrl(sourceUrl) ? "Direct video URL detected. It can be previewed below." : "This looks like a video page link. YouTube/Bilibili page downloading is not enabled yet; use a permitted local video file instead."}</p>}
@@ -163,7 +167,7 @@ export default function StudioPage() {
         <option value="1">1 minute</option><option value="3">3 minutes</option><option value="5">5 minutes</option><option value="10">10 minutes</option>
       </select>
       <div className="cv-chunk-summary"><Scissors size={17}/><strong>{chunks.length}</strong><span>script chunks · approximately {splitMinutes} minute target each</span></div>
-      {chunks.length > 0 && <div className="cv-chunk-list">{chunks.map((chunk, index) => <div className="cv-chunk-row" key={index}><span>CHUNK {index + 1}</span><strong>{chunk.length} lines</strong><small>{chunk[0].slice(0, 72)}</small></div>)}</div>}
+      {chunks.length > 0 && <div className="cv-chunk-list">{chunks.map((chunk, index) => <div className="cv-chunk-row" key={index}><span>CHUNK {index + 1}</span><strong>{chunk.length} lines</strong><small>{chunk[0].slice(0, 72)}</small><button className="cv-chunk-export" onClick={() => saveTextFile(`${project.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-chunk-${index + 1}.txt`, chunk.join("\\n"), "text/plain;charset=utf-8")} aria-label={`Export chunk ${index + 1}`}><Download size={14}/></button></div>)}</div>}
       <p className="cv-tool-note">Chunk planning groups 12 narration lines per minute. It does not physically cut the video file.</p>
     </section>
 
