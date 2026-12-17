@@ -158,8 +158,8 @@ export default function StudioPage() {
           const accepted = Number(data.job.transcription?.acceptedSegments || 0);
           const review = Number(data.job.transcription?.reviewSegments || 0);
           setAsrMessage(count
-            ? `Found ${count} speech candidates: ${accepted} higher-confidence and ${review} requiring manual review. Music/non-speech labels, invalid timing, and suspicious repetition were excluded. Check every line against the original audio before adding it.`
-            : "Whisper returned no speech-like text. Check whether the source contains audible dialogue and try again; no text was added to your script.");
+            ? `Found ${count} OpenAI speech candidates. All ${review} require manual verification because the transcription model does not provide token-level confidence. Check every line against the original audio before adding it.`
+            : "OpenAI returned no speech text for this video. Check whether clear dialogue is audible and try again; no text was added to your script.");
           setAsrBusy(false);
           setAsrJobId("");
         } else if (data.job.status === "failed") {
@@ -485,10 +485,10 @@ export default function StudioPage() {
         <button className="cv-button cv-button--secondary" onClick={transcribeVideoAudio} disabled={!uploadedVideo || asrBusy || ocrBusy}><Video size={15}/>{asrBusy ? "Listening and transcribing..." : "Transcribe clear speech (ASR)"}</button>
         {asrResults.length > 0 && <button className="cv-button cv-button--primary" onClick={addAsrTextToScript} disabled={asrSelectedIndices.length === 0}>Add manually verified lines to script ({asrSelectedIndices.length})</button>}
       </div>
-      {asrBusy && <div className="cv-transfer-progress" role="status"><div><span>ASR · {asrStage === "transcribing" ? "Whisper speech recognition" : asrStage === "validating" ? "Checking speech and timestamps" : asrStage === "extracting-audio" ? "Preparing audio" : "Starting ASR"}</span><strong>{asrProgress}%</strong></div><progress max="100" value={asrProgress}/></div>}
+      {asrBusy && <div className="cv-transfer-progress" role="status"><div><span>ASR · {asrStage === "transcribing" ? "OpenAI speech transcription" : asrStage === "validating" ? "Checking speech and timestamps" : asrStage === "extracting-audio" ? "Preparing audio" : "Starting ASR"}</span><strong>{asrProgress}%</strong></div><progress max="100" value={asrProgress}/></div>}
       {asrMessage && <p className="cv-import-message" role="status">{asrMessage}</p>}
       {asrResults.length > 0 && <div className="cv-chunk-list"><strong>ASR review · {asrResults.length} candidates · tick only after checking the original audio</strong>{asrResults.map((item, index) => <div className="cv-chunk-row" key={index}><label className="cv-asr-review-choice"><input type="checkbox" checked={asrSelectedIndices.includes(index)} onChange={event => setAsrSelectedIndices(current => event.target.checked ? [...current, index] : current.filter(value => value !== index))}/><span>မူရင်းအသံနဲ့ တိုက်စစ်ပြီး မှန်ကန်ကြောင်း အတည်ပြုပြီး</span></label><span>{formatDuration(item.startMs / 1000)} – {formatDuration(item.endMs / 1000)}</span><strong>{item.confidence === null ? "Unscored · review required" : item.verification === "needs-review" ? `${item.confidence}% · review required` : `${item.confidence}% token confidence · manual check required`}</strong><small>{item.text}</small></div>)}</div>}
-      <p className="cv-tool-note">ASR uses the multilingual Whisper tiny model with beam search and audio level normalization. Low-confidence or unscored speech is shown as review-required instead of being silently deleted. Music-only labels, invalid timestamps, empty text, and suspicious repetition remain excluded. Verify each line against the original audio before adding it.</p>
+      <p className="cv-tool-note">ASR uses OpenAI GPT-Transcribe. Results have approximate chunk-level timestamps and no token-confidence scores, so every candidate is marked review-required. Verify each line against the original audio before adding it to the script.</p>
 
       {subtitleCues.length > 0 && <div className="cv-cue-summary"><Clock3 size={15}/><strong>{subtitleCues.length} verified timed cues imported</strong><span>{formatDuration(subtitleCues[subtitleCues.length - 1].endMs / 1000)}</span><button aria-label="Clear imported subtitle timing" onClick={() => { setSubtitleCues([]); setSubtitleMessage("Subtitle timing cleared. The script text remains."); }}><Trash2 size={15}/></button></div>}
     </section>
