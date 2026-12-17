@@ -54,7 +54,6 @@ async function supabaseStateRequest(method, body) {
     method,
     headers: {
       apikey: SUPABASE_SERVICE_ROLE_KEY,
-      Authorization: "Bearer " + SUPABASE_SERVICE_ROLE_KEY,
       "Content-Type": "application/json",
       ...(method === "POST" ? { Prefer: "resolution=merge-duplicates,return=minimal" } : {})
     },
