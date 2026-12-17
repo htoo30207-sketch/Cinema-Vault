@@ -14,6 +14,7 @@ function run(command, args, options = {}) {
     });
     let stdout = "";
     let stderr = "";
+    const appendTail = (current, chunk, maxBytes = 64 * 1024) => (current + chunk.toString()).slice(-maxBytes);
     let timedOut = false;
     const timeoutMs = Math.max(30000, Number(process.env.ASR_COMMAND_TIMEOUT_MS) || 600000);
     const timeout = setTimeout(() => {
@@ -23,8 +24,8 @@ function run(command, args, options = {}) {
     }, timeoutMs);
     let killTimer;
     const cleanup = () => { clearTimeout(timeout); clearTimeout(killTimer); };
-    child.stdout.on("data", chunk => { stdout += chunk.toString(); });
-    child.stderr.on("data", chunk => { stderr += chunk.toString(); });
+    child.stdout.on("data", chunk => { stdout = appendTail(stdout, chunk); });
+    child.stderr.on("data", chunk => { stderr = appendTail(stderr, chunk, 16 * 1024); });
     child.on("error", error => { cleanup(); reject(error); });
     child.on("close", (code, signal) => {
       cleanup();

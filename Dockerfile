@@ -15,6 +15,10 @@ RUN npm install
 COPY . .
 RUN npm run build
 ENV NODE_ENV=production
+# Keep the Node heap bounded so native FFmpeg/Whisper workers retain headroom on 512 MiB instances.
+ENV NODE_OPTIONS=--max-old-space-size=192
+ENV MALLOC_ARENA_MAX=2
+ENV OMP_NUM_THREADS=1
 ENV PORT=10000
 EXPOSE 10000
 CMD ["node", "server.js"]

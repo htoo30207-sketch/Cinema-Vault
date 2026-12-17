@@ -404,13 +404,17 @@ app.put("/api/admin/catalog", requireAdmin, async (req, res) => {
   catch (error) { res.status(400).json({ error: error.message || "Could not save catalog." }); }
 });
 
+function appendTail(current, chunk, maxBytes = 64 * 1024) {
+  return (current + chunk.toString()).slice(-maxBytes);
+}
+
 function run(command, args) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
-    child.stdout.on("data", chunk => { stdout += chunk.toString(); });
-    child.stderr.on("data", chunk => { stderr += chunk.toString(); });
+    child.stdout.on("data", chunk => { stdout = appendTail(stdout, chunk); });
+    child.stderr.on("data", chunk => { stderr = appendTail(stderr, chunk, 16 * 1024); });
     child.on("error", reject);
     child.on("close", code => code === 0 ? resolve(stdout.trim()) : reject(new Error(stderr.slice(-3000) || command + " exited with code " + code)));
   });
@@ -436,17 +440,17 @@ app.post("/api/tts", async (req, res) => {
   const outputPath = path.join(OUTPUT_DIR, filename);
   try {
     console.info("[tts] Starting Edge TTS", filename);
-    await new Promise((resolve, reject) => {
+    await enqueueProcessing(() => new Promise((resolve, reject) => {
       const child = spawn("python3", [path.join(ROOT, "server", "tts.py")], { stdio: ["pipe", "ignore", "pipe"] });
       let stderr = "";
       child.stderr.on("data", chunk => { stderr += chunk.toString(); });
       child.on("error", reject);
       child.on("close", code => code === 0 ? resolve() : reject(new Error(stderr.slice(-2500) || "Edge TTS generation failed.")));
       child.stdin.end(JSON.stringify({ text, voice, output: outputPath }));
-    });
+    }));
     const fileInfo = await stat(outputPath);
     if (!fileInfo.size) throw new Error("TTS returned an empty audio file.");
-    await persistGeneratedAsset(filename, "tts-audio", "audio/mpeg");
+    await enqueueProcessing(() => persistGeneratedAsset(filename, "tts-audio", "audio/mpeg"));
     return res.status(201).json({ audio: { filename, voice, size: fileInfo.size, url: "/media/" + filename } });
   } catch (error) {
     await unlink(outputPath).catch(() => {});
@@ -672,7 +676,7 @@ app.post("/api/videos/:videoId/timeline-export", async (req, res) => {
       "-c", "copy", "-movflags", "+faststart", outputPath
     ]));
     const info = await stat(outputPath);
-    await persistGeneratedAsset(outputFilename, "generated-clips", "video/mp4");
+    await enqueueProcessing(() => persistGeneratedAsset(outputFilename, "generated-clips", "video/mp4"));
     job.clips = [{ index: 1, filename: outputFilename, duration: totalDuration, size: info.size, url: "/media/" + outputFilename }];
     job.completedClips = 1;
     job.progress = 100;
@@ -751,14 +755,14 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       const cueWav = path.join(OUTPUT_DIR, jobId + "-voice-" + String(index + 1).padStart(3, "0") + ".wav");
       tempFiles.push(cueMp3, cueWav);
       console.info("[recap-export] Generating Thiha speech cue", jobId, index + 1, "of", subtitles.length);
-      await new Promise((resolve, reject) => {
+      await enqueueProcessing(() => new Promise((resolve, reject) => {
         const child = spawn("python3", [path.join(ROOT, "server", "tts.py")], { stdio: ["pipe", "ignore", "pipe"] });
         let stderr = "";
         child.stderr.on("data", chunk => { stderr += chunk.toString(); });
         child.on("error", reject);
         child.on("close", code => code === 0 ? resolve() : reject(new Error(stderr.slice(-2500) || "Thiha speech generation failed for subtitle " + (index + 1) + ".")));
         child.stdin.end(JSON.stringify({ text: cue.text, voice: "my-MM-ThihaNeural", output: cueMp3 }));
-      });
+      }));
       const mp3Info = await stat(cueMp3);
       if (!mp3Info.size) throw new Error("Thiha returned empty audio for subtitle " + (index + 1) + ".");
       await enqueueProcessing(() => run("ffmpeg", [
