@@ -103,8 +103,8 @@ export function parseTesseractTsv(tsv, timestampSeconds) {
 
 export async function extractClearSubtitleText(videoPath, intervalSeconds = 2) {
   const startedAt = Date.now();
-  const overallTimeoutMs = 180000;
-  const perFrameTimeoutMs = 12000;
+  const overallTimeoutMs = 300000;
+  const perFrameTimeoutMs = 30000;
   const remainingMs = () => overallTimeoutMs - (Date.now() - startedAt);
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "cinema-vault-ocr-"));
   try {
@@ -114,7 +114,7 @@ export async function extractClearSubtitleText(videoPath, intervalSeconds = 2) {
       "-filter_threads", "1", "-threads", "1", "-i", videoPath,
       // Burned-in subtitles are usually placed in the lower half of the frame.
       // Cap the OCR frame width to prevent 4K/8K sources from creating huge images.
-      "-vf", "crop=iw:ih*0.5:0:ih*0.5,scale=w='min(1280,iw)':h=-2:flags=lanczos,format=gray,eq=contrast=1.2:brightness=0.02,fps=1/" + intervalSeconds,
+      "-vf", "crop=iw:ih*0.5:0:ih*0.5,scale=w='min(960,iw)':h=-2:flags=lanczos,format=gray,eq=contrast=1.2:brightness=0.02,fps=1/" + intervalSeconds,
       "-frames:v", "300", "-q:v", "3", pattern
     ], 180000);
     const files = (await readdir(tempDir)).filter(name => name.endsWith(".jpg")).sort();
@@ -124,10 +124,10 @@ export async function extractClearSubtitleText(videoPath, intervalSeconds = 2) {
 
     for (let index = 0; index < files.length; index += 1) {
       const remaining = remainingMs();
-      if (remaining <= 0) throw new Error("OCR exceeded the 180-second total time limit. Try a shorter clip or a larger sampling interval.");
+      if (remaining <= 0) throw new Error("OCR exceeded the 300-second total time limit. Try a shorter clip or a larger sampling interval.");
       const timestampSeconds = index * intervalSeconds;
       const frameStartedAt = Date.now();
-      const tsv = await run("tesseract", [path.join(tempDir, files[index]), "stdout", "-l", "chi_sim+eng", "--psm", "6", "tsv"], Math.min(perFrameTimeoutMs, remaining));
+      const tsv = await run("tesseract", [path.join(tempDir, files[index]), "stdout", "-l", process.env.TESSERACT_LANGUAGES || "mya+chi_sim+eng", "--psm", "6", "-c", "preserve_interword_spaces=1", "tsv"], Math.min(perFrameTimeoutMs, remaining));
       if ((index + 1) % 5 === 0 || index === files.length - 1) {
         console.info("[OCR] Processed frame", index + 1, "of", files.length, "in", Math.round((Date.now() - frameStartedAt) / 1000), "seconds; elapsed", Math.round((Date.now() - startedAt) / 1000), "seconds; confirmed cues", confirmed.size);
       }
