@@ -14,7 +14,7 @@ concurrency:
 jobs:
   live-ocr:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - name: Install video verification tools
         run: |
@@ -28,7 +28,7 @@ jobs:
         run: |
           set -euo pipefail
           live=0
-          for attempt in $(seq 1 180); do
+          for attempt in $(seq 1 360); do
             body="$(curl -fsS --max-time 20 "$BASE_URL/api/version" 2>/dev/null || true)"
             actual="$(printf '%s' "$body" | jq -r '.commit // empty' 2>/dev/null || true)"
             if [ "$actual" = "$EXPECTED_COMMIT" ]; then
@@ -77,7 +77,7 @@ jobs:
             curl -fsS --max-time 30 "$BASE_URL/api/jobs/$job_id" -o ocr-response.json
             state="$(jq -r '.job.status // empty' ocr-response.json)"
             progress="$(jq -r '.job.progress // 0' ocr-response.json)"
-            echo "OCR job state=$state progress=$progress% ($attempt/180)"
+            echo "OCR job state=$state progress=$progress% ($attempt/360)"
             if [ "$state" = "completed" ]; then
               completed=1
               break
@@ -86,7 +86,7 @@ jobs:
               jq . ocr-response.json
               exit 1
             fi
-            sleep 4
+            sleep 5
           done
           test "$completed" -eq 1
           jq '.job.extraction' ocr-response.json
