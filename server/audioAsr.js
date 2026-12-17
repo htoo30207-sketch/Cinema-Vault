@@ -18,7 +18,7 @@ function run(command, args) {
       if (code === 0) return resolve(stdout.trim());
       const details = stderr.slice(-3000).trim();
       const exitReason = signal ? "terminated by signal " + signal : "exited with code " + code;
-      reject(new Error([command + " " + exitReason, details].filter(Boolean).join("\\n")));
+      reject(new Error([command + " " + exitReason, details].filter(Boolean).join("\n")));
     });
   });
 }
