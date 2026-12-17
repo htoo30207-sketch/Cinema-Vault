@@ -72,7 +72,7 @@ export async function transcribeClearSpeech(videoPath) {
     console.info("[ASR] Starting audio extraction:", path.basename(videoPath));
     await run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-i", videoPath, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wavPath]);
     console.info("[ASR] Audio extracted; starting Whisper transcription.");
-    await run(whisperBin, ["-m", modelPath, "-f", wavPath, "-oj", "-of", jsonPrefix, "-np", "-t", "1", "-bs", "1", "-bo", "1"], {
+    await run(whisperBin, ["-m", modelPath, "-f", wavPath, "-ojf", "-of", jsonPrefix, "-np", "-t", "1", "-bs", "1", "-bo", "1"], {
       env: { WHISPER_COMMON_MINIAUDIO_SKIP: "1" }
     });
     console.info("[ASR] Whisper finished; validating confidence and timestamps.");
