@@ -41,6 +41,12 @@ const upload = multer({
 
 const videos = new Map();
 const jobs = new Map();
+let processingQueue = Promise.resolve();
+function enqueueProcessing(task) {
+  const result = processingQueue.then(task, task);
+  processingQueue = result.catch(() => {});
+  return result;
+}
 const CATALOG_PATH = path.join(DATA_DIR, "catalog.json");
 const VIDEO_INDEX_PATH = path.join(DATA_DIR, "videos.json");
 
@@ -507,7 +513,7 @@ app.post("/api/videos/:videoId/ocr", async (req, res) => {
   }
   try {
     await ensureVideoAvailable(video);
-    const result = await extractClearSubtitleText(video.path, interval);
+    const result = await enqueueProcessing(() => extractClearSubtitleText(video.path, interval));
     return res.json({
       extraction: {
         engine: "Tesseract OCR",
@@ -529,7 +535,7 @@ app.post("/api/videos/:videoId/asr", async (req, res) => {
   if (!video) return res.status(404).json({ error: "Uploaded video not found." });
   try {
     await ensureVideoAvailable(video);
-    const result = await transcribeClearSpeech(video.path);
+    const result = await enqueueProcessing(() => transcribeClearSpeech(video.path));
     return res.json({ transcription: result });
   } catch (error) {
     const message = error.message || "Speech transcription failed.";
@@ -560,14 +566,14 @@ app.post("/api/videos/:videoId/split", async (req, res) => {
       if (duration <= 0) continue;
       const filename = jobId + "-part-" + String(index + 1).padStart(3, "0") + ".mp4";
       const outputPath = path.join(OUTPUT_DIR, filename);
-      await run("ffmpeg", [
+      await enqueueProcessing(() => run("ffmpeg", [
         "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
         "-ss", String(start), "-i", video.path, "-t", String(duration),
         "-map", "0:v:0?", "-map", "0:a:0?", "-sn",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
         "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
         outputPath
-      ]);
+      ]));
       const fileInfo = await stat(outputPath);
       generatedFilenames.push(filename);
       await persistGeneratedAsset(filename, "generated-clips", "video/mp4");
@@ -624,25 +630,25 @@ app.post("/api/videos/:videoId/timeline-export", async (req, res) => {
       const filename = jobId + "-segment-" + String(index + 1).padStart(3, "0") + ".mp4";
       const segmentPath = path.join(OUTPUT_DIR, filename);
       segmentPaths.push(segmentPath);
-      await run("ffmpeg", [
+      await enqueueProcessing(() => run("ffmpeg", [
         "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
         "-ss", String(segment.start), "-i", video.path, "-t", String(segment.end - segment.start),
         "-map", "0:v:0", "-map", "0:a:0?",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
         "-c:a", "aac", "-b:a", "128k", "-avoid_negative_ts", "make_zero",
         "-movflags", "+faststart", segmentPath
-      ]);
+      ]));
       job.completedClips = index + 1;
       job.progress = Math.round(((index + 1) / (segments.length + 1)) * 90);
       await updateJob(job);
     }
     const concatList = segmentPaths.map(file => "file '" + file.replace(/'/g, "'\\''") + "'").join("\n") + "\n";
     await writeFile(listPath, concatList, "utf8");
-    await run("ffmpeg", [
+    await enqueueProcessing(() => run("ffmpeg", [
       "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
       "-f", "concat", "-safe", "0", "-i", listPath,
       "-c", "copy", "-movflags", "+faststart", outputPath
-    ]);
+    ]));
     const info = await stat(outputPath);
     await persistGeneratedAsset(outputFilename, "generated-clips", "video/mp4");
     job.clips = [{ index: 1, filename: outputFilename, duration: totalDuration, size: info.size, url: "/media/" + outputFilename }];
