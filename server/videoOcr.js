@@ -88,12 +88,25 @@ function runCapture(command, args, timeoutMs = 15000) {
 }
 
 async function recognizeFramesLocally(frames) {
-  const texts = [];
-  for (const frame of frames) {
-    const raw = await runCapture("tesseract", [frame.path, "stdout", "-l", "chi_sim+eng", "--psm", "6"], 15000);
-    texts.push(normalizeCue(raw));
+  try {
+    const args = ["server/rapidOcrWorker.py", ...frames.map(frame => frame.path)];
+    const raw = await runCapture("python3", args, Math.max(30000, frames.length * 5000));
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.length !== frames.length) throw new Error("RapidOCR returned an invalid frame result.");
+    return {
+      texts: parsed.map(item => normalizeCue(item?.text)),
+      confidences: parsed.map(item => Number.isFinite(item?.confidence) ? item.confidence : null),
+      engine: "RapidOCR"
+    };
+  } catch (rapidError) {
+    console.warn("[OCR] RapidOCR local engine unavailable; trying Tesseract:", rapidError.message || rapidError);
+    const texts = [];
+    for (const frame of frames) {
+      const raw = await runCapture("tesseract", [frame.path, "stdout", "-l", "chi_sim+eng", "--psm", "6"], 15000);
+      texts.push(normalizeCue(raw));
+    }
+    return { texts, confidences: frames.map(() => null), engine: "Tesseract OCR" };
   }
-  return texts;
 }
 function comparableCue(value) {
   return normalizeCue(value).toLowerCase().replace(/[\s\p{P}\p{S}]/gu, "");
@@ -123,7 +136,7 @@ function responseText(payload) {
 
 async function recognizeFrames(frames, apiKey) {
   if (PROVIDER === "Groq" && Date.now() < groqRateLimitedUntil) {
-    return { texts: await recognizeFramesLocally(frames), engine: "Tesseract OCR" };
+    return await recognizeFramesLocally(frames);
   }
 
   const content = [{ type: PROVIDER === "Groq" ? "text" : "input_text", text: 'Read only clearly visible subtitle text from each numbered video frame. Copy original characters exactly. Do not translate, infer, repair, paraphrase, or describe images. If absent, blurred, cut off, or uncertain, return empty text. Return JSON only as {"frames":[{"id":1,"text":"..."}]}.' }];
@@ -149,7 +162,7 @@ async function recognizeFrames(frames, apiKey) {
           groqRateLimitedUntil = Math.max(groqRateLimitedUntil, Date.now() + Math.max(waitMs, 60 * 60 * 1000));
           try {
             console.warn("[OCR] Groq quota limited; switching this process to local Tesseract OCR.");
-            return { texts: await recognizeFramesLocally(frames), engine: "Tesseract OCR" };
+            return await recognizeFramesLocally(frames);
           } catch (localError) {
             console.warn("[OCR] Local Tesseract fallback unavailable:", localError.message || localError);
           }
@@ -208,25 +221,36 @@ export async function extractClearSubtitleText(videoPath, intervalSeconds = 1, o
     const observations = [];
     let usedVisionFrames = false;
     let usedTesseractFrames = false;
+    let usedRapidOcrFrames = false;
     console.info("[OCR] Processing", files.length, "frames at", intervalSeconds, "second intervals.");
-    for (let offset = 0; offset < files.length; offset += FRAMES_PER_REQUEST) {
-      const batchFiles = files.slice(offset, offset + FRAMES_PER_REQUEST);
+    for (let offset = 0; offset < files.length;) {
+      const localMode = PROVIDER === "Groq" && Date.now() < groqRateLimitedUntil;
+      const batchSize = localMode ? 10 : FRAMES_PER_REQUEST;
+      const batchFiles = files.slice(offset, offset + batchSize);
       const frames = batchFiles.map((name, localIndex) => ({
         id: offset + localIndex + 1,
         timestampSeconds: (offset + localIndex) * intervalSeconds,
         path: path.join(tempDir, name)
       }));
       const recognized = await recognizeFrames(frames, apiKey);
-      if (recognized.engine === "Tesseract OCR") usedTesseractFrames = true;
+      if (recognized.engine === "RapidOCR") usedRapidOcrFrames = true;
+      else if (recognized.engine === "Tesseract OCR") usedTesseractFrames = true;
       else usedVisionFrames = true;
       for (let index = 0; index < frames.length; index += 1) {
         const text = recognized.texts[index];
-        if (text.length > 1) observations.push({ text, timestampSeconds: frames[index].timestampSeconds, frameIndex: frames[index].id, engine: recognized.engine });
+        if (text.length > 1) observations.push({
+          text,
+          timestampSeconds: frames[index].timestampSeconds,
+          frameIndex: frames[index].id,
+          engine: recognized.engine,
+          confidence: recognized.confidences?.[index] ?? null
+        });
       }
+      offset += batchFiles.length;
       onProgress({
         stage: "recognizing",
-        progress: Math.min(99, 5 + Math.floor(((offset + batchFiles.length) / files.length) * 94)),
-        processedFrames: offset + batchFiles.length,
+        progress: Math.min(99, 5 + Math.floor((offset / files.length) * 94)),
+        processedFrames: offset,
         totalFrames: files.length
       });
     }
@@ -245,10 +269,12 @@ export async function extractClearSubtitleText(videoPath, intervalSeconds = 1, o
             text: pending.text,
             timestampSeconds: pending.timestampSeconds,
             lastSeenSeconds: pending.lastSeenSeconds,
-            confidence: null,
+            confidence: Number.isFinite(pending.confidence) && Number.isFinite(observation.confidence)
+              ? Math.min(pending.confidence, observation.confidence)
+              : Number.isFinite(pending.confidence) ? pending.confidence : observation.confidence,
             confirmations: pending.confirmations,
             verification: pending.engine === observation.engine
-              ? (pending.engine === "Tesseract OCR" ? "tesseract-confirmed-consecutive-frames" : "vision-confirmed-consecutive-frames")
+              ? (pending.engine === "RapidOCR" ? "rapidocr-confirmed-consecutive-frames" : pending.engine === "Tesseract OCR" ? "tesseract-confirmed-consecutive-frames" : "vision-confirmed-consecutive-frames")
               : "hybrid-confirmed-consecutive-frames"
           });
         } else if (pending.confirmations > 2) {
@@ -266,21 +292,26 @@ export async function extractClearSubtitleText(videoPath, intervalSeconds = 1, o
           firstFrameIndex: observation.frameIndex,
           lastFrameIndex: observation.frameIndex,
           confirmations: 1,
-          engine: observation.engine
+          engine: observation.engine,
+          confidence: observation.confidence
         };
       }
     }
     onProgress({ stage: "completed", progress: 100, processedFrames: files.length, totalFrames: files.length });
     return {
-      engine: usedVisionFrames && usedTesseractFrames ? "Hybrid OCR" : usedTesseractFrames ? "Tesseract OCR" : "Vision OCR",
-      model: usedTesseractFrames ? (usedVisionFrames ? MODEL + " + tesseract-chi_sim" : "tesseract-chi_sim") : MODEL,
+      engine: (usedVisionFrames && (usedTesseractFrames || usedRapidOcrFrames)) || (usedTesseractFrames && usedRapidOcrFrames)
+        ? "Hybrid OCR"
+        : usedRapidOcrFrames ? "RapidOCR" : usedTesseractFrames ? "Tesseract OCR" : "Vision OCR",
+      model: usedRapidOcrFrames
+        ? (usedVisionFrames || usedTesseractFrames ? MODEL + " + PP-OCRv6-small" : "PP-OCRv6-small")
+        : usedTesseractFrames ? (usedVisionFrames ? MODEL + " + tesseract-chi_sim" : "tesseract-chi_sim") : MODEL,
       cues: confirmed,
       sampledFrames: files.length,
       intervalSeconds,
       minimumConfirmations: 2,
       reviewRequired: true,
       elapsedSeconds: Math.round((Date.now() - startedAt) / 1000),
-      note: "Only clearly read subtitle text repeated in at least two adjacent sampled frames is returned. One-frame, uncertain, blurred, or unreadable text is excluded. Local Tesseract is used automatically when the Groq vision quota is rate-limited; manually review all extracted text."
+      note: "Only clearly read subtitle text repeated in at least two adjacent sampled frames is returned. One-frame, uncertain, blurred, or unreadable text is excluded. Local RapidOCR is used automatically when the Groq vision quota is rate-limited, with Tesseract as a secondary local fallback; manually review all extracted text."
     };
   } catch (error) {
     console.error("[" + PROVIDER + " OCR] Subtitle extraction failed:", error.message || error);
