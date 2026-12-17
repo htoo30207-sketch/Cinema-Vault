@@ -3,8 +3,8 @@ import { readFile, unlink } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 
-const MIN_AVERAGE_TOKEN_PROBABILITY = 0.80;
-const MIN_SINGLE_TOKEN_PROBABILITY = 0.45;
+const MIN_AVERAGE_TOKEN_PROBABILITY = 0.55;
+const MIN_SINGLE_TOKEN_PROBABILITY = 0.25;
 
 function run(command, args, options = {}) {
   return new Promise((resolve, reject) => {
@@ -71,6 +71,42 @@ function isNonSpeechAnnotation(value) {
   return /^(?:music|background music|instrumental music|instrumental|soundtrack|applause|clapping|laughter|laughing|crowd noise|silence|inaudible|unintelligible|unintelligible speech|no speech|speaking foreign language)$/u.test(text);
 }
 
+export function evaluateWhisperSegment(segment) {
+  const text = normalizeSpeech(segment?.text);
+  if (!text) return { candidate: null, reason: "empty" };
+  if (isNonSpeechAnnotation(text)) return { candidate: null, reason: "non-speech" };
+  if (looksLikeRepeatedHallucination(text)) return { candidate: null, reason: "suspicious-repetition" };
+
+  const startMs = timestampMs(segment?.timestamps?.from);
+  const endMs = timestampMs(segment?.timestamps?.to);
+  if (startMs === null || endMs === null || endMs <= startMs) {
+    return { candidate: null, reason: "invalid-timing" };
+  }
+
+  const tokens = Array.isArray(segment?.tokens) ? segment.tokens : [];
+  const probabilities = tokens.map(token => Number(token?.p));
+  const hasValidScores = probabilities.length > 0
+    && probabilities.every(value => Number.isFinite(value) && value >= 0 && value <= 1);
+  const confidence = hasValidScores
+    ? probabilities.reduce((sum, value) => sum + value, 0) / probabilities.length
+    : null;
+  const minimum = hasValidScores ? Math.min(...probabilities) : null;
+  const needsReview = confidence === null
+    || confidence < MIN_AVERAGE_TOKEN_PROBABILITY
+    || minimum < MIN_SINGLE_TOKEN_PROBABILITY;
+
+  return {
+    candidate: {
+      text,
+      startMs,
+      endMs,
+      confidence: confidence === null ? null : Math.round(confidence * 100),
+      verification: needsReview ? "needs-review" : "token-confidence-screened"
+    },
+    reason: needsReview ? (confidence === null ? "unscored-review" : "low-confidence-review") : null
+  };
+}
+
 export async function transcribeClearSpeech(videoPath) {
   const workId = randomUUID();
   const wavPath = path.join("/tmp", workId + ".wav");
@@ -80,10 +116,10 @@ export async function transcribeClearSpeech(videoPath) {
   const whisperBin = process.env.WHISPER_BIN || "/opt/whisper.cpp/build/bin/whisper-cli";
   try {
     console.info("[ASR] Starting audio extraction:", path.basename(videoPath));
-    await run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-i", videoPath, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wavPath]);
+    await run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-i", videoPath, "-vn", "-af", "highpass=f=70,lowpass=f=7600,loudnorm=I=-18:TP=-2:LRA=11", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wavPath]);
     console.info("[ASR] Audio extracted; starting Whisper transcription.");
     const whisperStartedAt = Date.now();
-    await run(whisperBin, ["-m", modelPath, "-f", wavPath, "-ojf", "-of", jsonPrefix, "-np", "-t", "1", "-bs", "1", "-bo", "1", "-nf"], {
+    await run(whisperBin, ["-m", modelPath, "-f", wavPath, "-ojf", "-of", jsonPrefix, "-np", "-t", "1", "-bs", "3", "-bo", "3"], {
       env: { WHISPER_COMMON_MINIAUDIO_SKIP: "1" }
     });
     console.info("[ASR] Whisper finished in", Math.round((Date.now() - whisperStartedAt) / 1000), "seconds; validating confidence and timestamps.");
@@ -94,56 +130,54 @@ export async function transcribeClearSpeech(videoPath) {
     let rejectedInvalidTiming = 0;
     let rejectedSuspicious = 0;
     let rejectedNonSpeech = 0;
+    let unscoredSegments = 0;
 
-    for (const segment of rawSegments) {
-      const text = normalizeSpeech(segment.text);
-      if (isNonSpeechAnnotation(text)) {
-        rejectedNonSpeech += 1;
+    for (const rawSegment of rawSegments) {
+      const evaluated = evaluateWhisperSegment(rawSegment);
+      if (!evaluated.candidate) {
+        if (evaluated.reason === "non-speech") rejectedNonSpeech += 1;
+        else if (evaluated.reason === "invalid-timing") rejectedInvalidTiming += 1;
+        else if (evaluated.reason === "suspicious-repetition") rejectedSuspicious += 1;
         continue;
       }
-      const tokens = Array.isArray(segment.tokens) ? segment.tokens : [];
-      const probabilities = tokens.map(token => Number(token?.p));
-      if (!text || !tokens.length || probabilities.some(value => !Number.isFinite(value) || value < 0 || value > 1)) {
+      const candidate = evaluated.candidate;
+      if (evaluated.reason === "low-confidence-review" || evaluated.reason === "unscored-review") {
         rejectedLowConfidence += 1;
-        continue;
-      }
-      const confidence = probabilities.reduce((sum, value) => sum + value, 0) / probabilities.length;
-      if (confidence < MIN_AVERAGE_TOKEN_PROBABILITY || Math.min(...probabilities) < MIN_SINGLE_TOKEN_PROBABILITY) {
-        rejectedLowConfidence += 1;
-        continue;
-      }
-      if (looksLikeRepeatedHallucination(text)) {
-        rejectedSuspicious += 1;
-        continue;
-      }
-      const startMs = timestampMs(segment.timestamps?.from);
-      const endMs = timestampMs(segment.timestamps?.to);
-      if (startMs === null || endMs === null || endMs <= startMs) {
-        rejectedInvalidTiming += 1;
-        continue;
+        if (candidate.confidence === null) unscoredSegments += 1;
       }
       const previous = segments[segments.length - 1];
-      if (previous && previous.text === text && startMs - previous.endMs <= 1500) {
-        previous.endMs = endMs;
-        previous.confidence = Math.min(previous.confidence, Math.round(confidence * 100));
+      if (previous && previous.text === candidate.text && candidate.startMs - previous.endMs <= 1500) {
+        previous.endMs = candidate.endMs;
+        if (previous.confidence !== null && candidate.confidence !== null) {
+          previous.confidence = Math.min(previous.confidence, candidate.confidence);
+        } else {
+          previous.confidence = null;
+        }
+        if (previous.verification === "needs-review" || candidate.verification === "needs-review") {
+          previous.verification = "needs-review";
+        }
         continue;
       }
-      segments.push({ text, startMs, endMs, confidence: Math.round(confidence * 100), verification: "token-confidence-screened" });
+      segments.push(candidate);
     }
     return {
       engine: "whisper.cpp tiny multilingual",
       languageMode: "automatic multilingual detection",
       confidenceThreshold: Math.round(MIN_AVERAGE_TOKEN_PROBABILITY * 100),
       minimumTokenProbability: MIN_SINGLE_TOKEN_PROBABILITY,
-      reviewRequired: true,
+      reviewRequired: segments.some(segment => segment.verification === "needs-review"),
       segments,
-      acceptedSegments: segments.length,
+      candidateSegments: segments.length,
+      acceptedSegments: segments.filter(segment => segment.verification === "token-confidence-screened").length,
+      reviewSegments: segments.filter(segment => segment.verification === "needs-review").length,
+      rawSegmentCount: rawSegments.length,
       rejectedOrUnscoredSegments: rawSegments.length - segments.length,
       rejectedLowConfidence,
+      unscoredSegments,
       rejectedInvalidTiming,
       rejectedSuspicious,
       rejectedNonSpeech,
-      note: "Low-confidence, unscored, invalid-timing, repetitive hallucination-like, and non-speech annotation segments (including music-only labels) are excluded. Remaining speech segments still require human review."
+      note: "Low-confidence or unscored speech candidates are retained with needs-review status instead of being silently discarded. Only non-speech annotations, invalid timestamps, empty text, and suspicious repetition are excluded. Verify every candidate against the original audio before using it."
     };
   } catch (error) {
     console.error("[ASR] Transcription failed:", error.message || error);
