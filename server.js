@@ -42,6 +42,37 @@ const upload = multer({
 const videos = new Map();
 const jobs = new Map();
 const CATALOG_PATH = path.join(DATA_DIR, "catalog.json");
+const VIDEO_INDEX_PATH = path.join(DATA_DIR, "videos.json");
+
+async function persistVideoIndex() {
+  const records = [...videos.values()].map(({ id, filename, storedName, duration, size, format, uploadedAt }) => ({
+    id, filename, storedName, duration, size, format, uploadedAt
+  }));
+  const tempPath = VIDEO_INDEX_PATH + ".tmp";
+  await writeFile(tempPath, JSON.stringify(records, null, 2), "utf8");
+  await rename(tempPath, VIDEO_INDEX_PATH);
+}
+
+async function restoreVideoIndex() {
+  try {
+    const records = JSON.parse(await readFile(VIDEO_INDEX_PATH, "utf8"));
+    if (!Array.isArray(records)) return;
+    for (const item of records) {
+      if (!item || typeof item.id !== "string" || typeof item.storedName !== "string" ||
+        path.basename(item.storedName) !== item.storedName) continue;
+      const filePath = path.join(UPLOAD_DIR, item.storedName);
+      if (!existsSync(filePath)) continue;
+      videos.set(item.id, {
+        id: item.id, filename: String(item.filename || item.storedName),
+        storedName: item.storedName, path: filePath,
+        duration: Number(item.duration) || 0, size: Number(item.size) || 0,
+        format: String(item.format || ""), uploadedAt: Number(item.uploadedAt) || Date.now()
+      });
+    }
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+}
 
 async function readCatalog() {
   try { return JSON.parse(await readFile(CATALOG_PATH, "utf8")); }
@@ -178,6 +209,13 @@ app.post("/api/upload", (req, res) => {
       const id = randomUUID();
       const record = { id, filename: req.file.originalname, storedName: req.file.filename, path: req.file.path, ...metadata, uploadedAt: Date.now() };
       videos.set(id, record);
+      try {
+        await persistVideoIndex();
+      } catch (indexError) {
+        videos.delete(id);
+        await unlink(req.file.path).catch(() => {});
+        return res.status(500).json({ error: "Video uploaded but its library record could not be saved: " + (indexError.message || "storage error") });
+      }
       return res.status(201).json({ video: { id, filename: record.filename, duration: record.duration, size: record.size, format: record.format } });
     } catch (probeError) {
       await unlink(req.file.path).catch(() => {});
@@ -346,6 +384,10 @@ app.use(express.static(path.join(ROOT, "dist")));
 app.get("/{*splat}", (_req, res) => res.sendFile(path.join(ROOT, "dist", "index.html")));
 app.use((error, _req, res, _next) => {
   res.status(500).json({ error: error.message || "Unexpected server error." });
+});
+
+await restoreVideoIndex().catch(error => {
+  console.error("Could not restore uploaded video index:", error.message || error);
 });
 
 app.listen(PORT, "0.0.0.0", () => {
