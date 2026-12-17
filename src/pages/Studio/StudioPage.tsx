@@ -199,8 +199,8 @@ export default function StudioPage() {
       if (!response.ok) throw new Error(data.error || "Subtitle OCR failed.");
       setOcrResults(data.extraction.cues || []);
       setOcrMessage(data.extraction.cues?.length
-        ? `Found ${data.extraction.cues.length} clear subtitle lines from ${data.extraction.sampledFrames} sampled frames. Only OCR lines with confidence of at least 80% are shown; check them before adding to your script.`
-        : "No subtitle lines passed the 80% OCR confidence filter. Nothing was added to your script.");
+        ? `Found ${data.extraction.cues.length} verified-repeat subtitle lines from ${data.extraction.sampledFrames} sampled frames. The OCR filter requires at least 90% confidence and matching text in two consecutive frames.`
+        : "No subtitle lines passed the strict OCR clarity and repeat-frame checks. Nothing was added to your script.");
     } catch (error) {
       setOcrMessage(error instanceof Error ? error.message : "Could not extract subtitles from this video.");
     } finally { setOcrBusy(false); }
@@ -225,7 +225,7 @@ export default function StudioPage() {
       const segments = data.transcription.segments || [];
       setAsrResults(segments);
       setAsrMessage(segments.length
-        ? `Found ${segments.length} speech segments. Low-confidence or unscored segments were excluded. Review every line before adding it to the script.`
+        ? `Found ${segments.length} filtered speech segments. Low-confidence, unscored, invalid-timing, and suspicious repetitive segments were excluded. Review every remaining line against the original audio before adding it.`
         : "No speech segments passed the clarity filter. Nothing was added to your script.");
     } catch (error) {
       setAsrMessage(error instanceof Error ? error.message : "Could not transcribe the video audio.");
