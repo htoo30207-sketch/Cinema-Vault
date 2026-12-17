@@ -163,7 +163,7 @@ export default function TimelineEditorPage() {
       <div className="cv-studio-step"><span>01</span><div><h2>Import source video</h2><p>Choose a video and upload it to the FFmpeg server</p></div></div>
       <label className="cv-upload-zone">
         <Upload size={22}/><strong>{file?.name || "Choose a video file"}</strong><span>MP4, MOV, M4V, WebM, MKV · maximum 50 MB</span>
-        <input type="file" accept="video/mp4,video/quicktime,video/webm,video/x-matroska,video/*" onChange={event => { setFile(event.target.files?.[0] || null); setVideo(null); setSegments([]); setExported(null); setUploadMessage(""); }}/>
+        <input type="file" accept="video/mp4,video/quicktime,video/webm,video/x-matroska,video/*" onChange={event => { setFile(event.target.files?.[0] || null); setVideo(null); setSegments([]); setExported(null); setSubtitleCues([]); setSubtitleMessage(""); setUploadMessage(""); }}/>
       </label>
       {previewUrl && <div className="cv-timeline-preview"><video ref={videoRef} src={previewUrl} controls playsInline preload="metadata" onLoadedMetadata={event => setDuration(event.currentTarget.duration)}/></div>}
       <div className="cv-tool-actions">
@@ -208,7 +208,7 @@ export default function TimelineEditorPage() {
       <label className="cv-field-label" htmlFor="cv-final-narration">မြန်မာဇာတ်ကြောင်းစာသား (Thiha အသံ)</label>
       <textarea id="cv-final-narration" className="cv-field" rows={6} value={narrationText} onChange={event => setNarrationText(event.target.value)} placeholder="ထုတ်မယ့် မြန်မာဇာတ်ကြောင်းစာသားကို ဒီမှာထည့်ပါ။ အများဆုံး စာလုံး ၅,၀၀၀။" />
       <label className="cv-upload-zone cv-subtitle-upload">
-        <Subtitles size={22}/><strong>Import timed Burmese subtitles</strong><span>.srt or .vtt · maximum 5 MB · cue timing must fit the final timeline</span>
+        <Subtitles size={22}/><strong>Import Burmese subtitles (SRT/VTT)</strong><span>Times should match the original source video. Subtitle cues are automatically adjusted for trimmed and reordered clips.</span>
         <input type="file" accept=".srt,.vtt,text/vtt,application/x-subrip" onChange={event => {
           const file = event.target.files?.[0];
           if (!file) return;
@@ -217,7 +217,7 @@ export default function TimelineEditorPage() {
           reader.onload = () => {
             const cues = parseSubtitleFile(String(reader.result || ""));
             setSubtitleCues(cues);
-            setSubtitleMessage(cues.length ? cues.length + " timed subtitle cues imported. Confirm their timing matches the final clip sequence." : "No valid timed SRT/VTT cues found.");
+            setSubtitleMessage(cues.length ? cues.length + " timed subtitle cues imported. Source-video timings will be mapped to your selected clips automatically." : "No valid timed SRT/VTT cues found.");
           };
           reader.onerror = () => setSubtitleMessage("Could not read subtitle file.");
           reader.readAsText(file);
