@@ -11,13 +11,25 @@ function run(command, args) {
     const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
+    let timedOut = false;
+    const timeoutMs = Math.max(30000, Number(process.env.ASR_COMMAND_TIMEOUT_MS) || 180000);
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGTERM");
+      killTimer = setTimeout(() => child.kill("SIGKILL"), 5000);
+    }, timeoutMs);
+    let killTimer;
+    const cleanup = () => { clearTimeout(timeout); clearTimeout(killTimer); };
     child.stdout.on("data", chunk => { stdout += chunk.toString(); });
     child.stderr.on("data", chunk => { stderr += chunk.toString(); });
-    child.on("error", reject);
+    child.on("error", error => { cleanup(); reject(error); });
     child.on("close", (code, signal) => {
+      cleanup();
       if (code === 0) return resolve(stdout.trim());
       const details = stderr.slice(-3000).trim();
-      const exitReason = signal ? "terminated by signal " + signal : "exited with code " + code;
+      const exitReason = timedOut
+        ? "timed out after " + Math.round(timeoutMs / 1000) + " seconds"
+        : signal ? "terminated by signal " + signal : "exited with code " + code;
       reject(new Error([command + " " + exitReason, details].filter(Boolean).join("\n")));
     });
   });
@@ -54,8 +66,11 @@ export async function transcribeClearSpeech(videoPath) {
   const modelPath = process.env.WHISPER_MODEL || "/opt/whisper.cpp/models/ggml-tiny-q5_1.bin";
   const whisperBin = process.env.WHISPER_BIN || "/opt/whisper.cpp/build/bin/whisper-cli";
   try {
+    console.info("[ASR] Starting audio extraction:", path.basename(videoPath));
     await run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-i", videoPath, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wavPath]);
+    console.info("[ASR] Audio extracted; starting Whisper transcription.");
     await run(whisperBin, ["-m", modelPath, "-f", wavPath, "-oj", "-of", jsonPrefix, "-np", "-t", "1", "-bs", "1", "-bo", "1"]);
+    console.info("[ASR] Whisper finished; validating confidence and timestamps.");
     const parsed = JSON.parse(await readFile(jsonPath, "utf8"));
     const rawSegments = Array.isArray(parsed.transcription) ? parsed.transcription : [];
     const segments = [];
@@ -108,6 +123,9 @@ export async function transcribeClearSpeech(videoPath) {
       rejectedSuspicious,
       note: "Low-confidence, unscored, invalid-timing, and repetitive hallucination-like segments are excluded. Remaining segments still require human review."
     };
+  } catch (error) {
+    console.error("[ASR] Transcription failed:", error.message || error);
+    throw error;
   } finally {
     await Promise.all([wavPath, jsonPath].map(file => unlink(file).catch(() => {})));
   }
