@@ -408,15 +408,44 @@ function appendTail(current, chunk, maxBytes = 64 * 1024) {
   return (current + chunk.toString()).slice(-maxBytes);
 }
 
-function run(command, args) {
+function run(command, args, options = {}) {
+  const timeoutMs = Number.isFinite(options.timeoutMs) ? Math.max(1000, options.timeoutMs) : 10 * 60 * 1000;
   return new Promise((resolve, reject) => {
+    const startedAt = Date.now();
     const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
+    let timedOut = false;
+    let settled = false;
+    let timeoutHandle;
+    let killHandle;
+    const finish = (error, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeoutHandle);
+      clearTimeout(killHandle);
+      if (error) reject(error);
+      else resolve(value);
+    };
+    timeoutHandle = setTimeout(() => {
+      timedOut = true;
+      console.error("[media-process] Timed out; stopping child", command, "after", timeoutMs, "ms");
+      child.kill("SIGTERM");
+      killHandle = setTimeout(() => child.kill("SIGKILL"), 5000);
+    }, timeoutMs);
     child.stdout.on("data", chunk => { stdout = appendTail(stdout, chunk); });
     child.stderr.on("data", chunk => { stderr = appendTail(stderr, chunk, 16 * 1024); });
-    child.on("error", reject);
-    child.on("close", code => code === 0 ? resolve(stdout.trim()) : reject(new Error(stderr.slice(-3000) || command + " exited with code " + code)));
+    child.on("error", error => finish(error));
+    child.on("close", code => {
+      const elapsedMs = Date.now() - startedAt;
+      if (timedOut) {
+        finish(new Error(command + " timed out after " + Math.round(elapsedMs / 1000) + " seconds. " + (stderr.slice(-2500) || "No stderr output was produced.")));
+      } else if (code === 0) {
+        finish(null, stdout.trim());
+      } else {
+        finish(new Error(stderr.slice(-3000) || command + " exited with code " + code));
+      }
+    });
   });
 }
 
