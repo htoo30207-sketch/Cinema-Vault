@@ -23,6 +23,29 @@ for (const dir of [DATA_DIR, UPLOAD_DIR, OUTPUT_DIR]) mkdirSync(dir, { recursive
 app.disable("x-powered-by");
 app.use(express.json({ limit: "1mb" }));
 
+// Bind the HTTP port immediately. Railway must be able to reach the process
+// while remote video/media indexes are being restored from Supabase.
+let startupReady = false;
+let startupError = "";
+app.get("/healthz", (_req, res) => {
+  res.status(startupReady ? 200 : 503).json({
+    status: startupReady ? "ready" : "starting",
+    ...(startupError ? { error: startupError } : {})
+  });
+});
+app.use((req, res, next) => {
+  if (req.path.startsWith("/api/") && !startupReady) {
+    return res.status(503).json({
+      error: startupError || "Cinema Vault is restoring saved data. Please retry shortly.",
+      status: "starting"
+    });
+  }
+  next();
+});
+app.listen(PORT, "0.0.0.0", () => {
+  console.log("Cinema Vault HTTP server listening on port " + PORT);
+});
+
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, UPLOAD_DIR),
   filename: (_req, file, cb) => {
@@ -1486,16 +1509,28 @@ app.use((error, _req, res, _next) => {
   res.status(500).json({ error: error.message || "Unexpected server error." });
 });
 
-await restoreVideoIndex().catch(error => {
-  console.error("Could not restore uploaded video index:", error.message || error);
-});
-await restoreGeneratedAssets().catch(error => {
-  console.error("Could not restore generated media assets:", error.message || error);
-});
-await restoreProcessingJobs().catch(error => {
-  console.error("Could not restore processing jobs:", error.message || error);
-});
-
-app.listen(PORT, "0.0.0.0", () => {
-  console.log("Cinema Vault API listening on port " + PORT);
-});
+void (async () => {
+  const restoreTasks = [
+    ["uploaded video index", restoreVideoIndex],
+    ["generated media assets", restoreGeneratedAssets],
+    ["processing jobs", restoreProcessingJobs]
+  ];
+  const failures = [];
+  for (const [label, restore] of restoreTasks) {
+    try {
+      await restore();
+      console.info("[startup] Restored", label);
+    } catch (error) {
+      const message = error?.message || String(error);
+      failures.push(label + ": " + message);
+      console.error("[startup] Could not restore " + label + ":", message);
+    }
+  }
+  if (failures.length) {
+    startupError = "Saved data restoration failed: " + failures.join("; ");
+    console.error("[startup] API remains in starting state until saved data can be restored.");
+    return;
+  }
+  startupReady = true;
+  console.info("[startup] Cinema Vault is ready to serve API requests.");
+})();
