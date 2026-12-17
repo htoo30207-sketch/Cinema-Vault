@@ -2,6 +2,7 @@ import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { getProviderRetryDelayMs } from "./providerRetry.js";
 
 const PROVIDER = process.env.GROQ_API_KEY ? "Groq" : "OpenAI";
 const MODEL = PROVIDER === "Groq" ? (process.env.GROQ_OCR_MODEL || "qwen/qwen3.8-27b") : (process.env.OPENAI_OCR_MODEL || "gpt-4o");
@@ -95,11 +96,7 @@ async function recognizeFrames(frames, apiKey) {
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) { const error = new Error(PROVIDER + " OCR (" + response.status + "): " + (payload?.error?.message || "Vision request failed.").slice(0, 500)); error.status = response.status; if ((response.status === 429 || response.status >= 500) && attempt < 5) {
         lastError = error;
-        const retryText = String(payload?.error?.message || "").match(/try again in ([0-9.]+)s/i);
-        const retryHeader = Number(response.headers.get("retry-after"));
-        const waitMs = response.status === 429
-          ? Math.min(120000, Math.max(5000, retryHeader > 0 ? retryHeader * 1000 : retryText ? Number(retryText[1]) * 1000 + 1000 : attempt * 15000))
-          : attempt * 2000;
+        const waitMs = getProviderRetryDelayMs(response.status, payload?.error?.message || "", response.headers.get("retry-after"), attempt);
         console.warn("[OCR] Provider rate limit; retrying after", Math.ceil(waitMs / 1000), "seconds.");
         await new Promise(resolve => setTimeout(resolve, waitMs));
         continue;
@@ -121,10 +118,7 @@ async function recognizeFrames(frames, apiKey) {
       for (const item of parsed.frames) { if (!Number.isSafeInteger(item.id) || typeof item.text !== "string" || byId.has(item.id)) throw new Error(PROVIDER + " OCR returned invalid frame data."); byId.set(item.id, normalizeCue(item.text)); }
       return frames.map(frame => byId.get(frame.id) || "");
     } catch (error) { lastError = error; if (attempt < 5 && (!error.status || error.status >= 500 || error.status === 429)) {
-        const retryText = String(error.message || "").match(/try again in ([0-9.]+)s/i);
-        const waitMs = error.status === 429
-          ? Math.min(120000, Math.max(5000, retryText ? Number(retryText[1]) * 1000 + 1000 : attempt * 15000))
-          : attempt * 2000;
+        const waitMs = getProviderRetryDelayMs(error.status, error.message || "", "", attempt);
         await new Promise(resolve => setTimeout(resolve, waitMs));
         continue;
       }
