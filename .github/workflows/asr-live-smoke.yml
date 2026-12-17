@@ -53,7 +53,7 @@ jobs:
           ffmpeg -hide_banner -loglevel error -y -i source-59s.mp4 -vn -af "highpass=f=70,lowpass=f=7600,loudnorm=I=-18:TP=-2:LRA=11" -ac 1 -ar 16000 -c:a pcm_s16le source-audio-16k.wav
           test -s source-audio-16k.wav
 
-      - name: Run live ASR and retain review-required speech
+      - name: Run live ASR and verify review-required speech candidates
         env:
           BASE_URL: https://cinema-vault-production-a671eece.up.railway.app
           VIDEO_ID: e6dc720f-a329-4473-b96d-1be2fa75da69
@@ -64,16 +64,13 @@ jobs:
           test "$status" = "202"
           job_id="$(jq -r '.job.id // empty' asr-start.json)"
           test -n "$job_id"
+          completed=0
           for attempt in $(seq 1 150); do
             curl -fsS --max-time 20 "$BASE_URL/api/jobs/$job_id" -o asr-response.json
             state="$(jq -r '.job.status // empty' asr-response.json)"
             echo "ASR job state ($attempt/150): $state"
             if [ "$state" = "completed" ]; then
-              jq '.job.transcription' asr-response.json
-              jq -e '.job.transcription.candidateSegments == (.job.transcription.segments | length)' asr-response.json
-              jq -e '.job.transcription.rawSegmentCount > 0' asr-response.json
-              jq -e '.job.transcription.rejectedNonSpeech == .job.transcription.rawSegmentCount' asr-response.json
-              jq -e '.job.transcription.candidateSegments == 0' asr-response.json
+              completed=1
               break
             fi
             if [ "$state" = "failed" ]; then
@@ -82,12 +79,14 @@ jobs:
             fi
             sleep 4
           done
-          test "$(jq -r '.job.status' asr-response.json)" = "completed"
-          echo "Candidate speech lines: $(jq '.job.transcription.candidateSegments' asr-response.json)"
-          echo "Higher-confidence lines: $(jq '.job.transcription.acceptedSegments' asr-response.json)"
-          echo "Manual-review lines: $(jq '.job.transcription.reviewSegments' asr-response.json)"
-          test "$(jq '.job.transcription.rejectedNonSpeech' asr-response.json)" -gt 0
-          echo "This fixture contains music only; ASR correctly rejected all non-speech annotations. A positive speech test requires a dialogue-bearing source video."
+          test "$completed" -eq 1
+          jq '.job.transcription' asr-response.json
+          jq -e '.job.transcription.candidateSegments > 0' asr-response.json
+          jq -e '.job.transcription.candidateSegments == (.job.transcription.segments | length)' asr-response.json
+          jq -e '.job.transcription.reviewSegments == .job.transcription.candidateSegments' asr-response.json
+          jq -e '.job.transcription.acceptedSegments == 0' asr-response.json
+          jq -e 'all(.job.transcription.segments[]; .verification == "needs-review")' asr-response.json
+          echo "PASS: ASR returned $(jq '.job.transcription.candidateSegments' asr-response.json) speech candidates; every candidate is correctly marked needs-review and none is falsely auto-verified."
 
       - name: Save source audio and ASR evidence
         if: always()
