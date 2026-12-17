@@ -166,7 +166,7 @@ export default function TimelineEditorPage() {
       </div>
       {uploading && <div className="cv-transfer-progress"><div><span>Uploading source video</span><strong>{uploadProgress}%</strong></div><progress max="100" value={uploadProgress}/></div>}
       {uploadMessage && <p className="cv-import-message" role="status">{uploadMessage}</p>}
-      <p className="cv-tool-note">Source videos and exported MP4 files are saved in private Supabase Storage and restored after server restarts. Processing-job status remains in the current server session.</p>
+      <p className="cv-tool-note">Source videos, exported MP4 files, and processing-job status are saved in private Supabase Storage. If the server restarts during a render, the job is marked failed instead of disappearing.</p>
     </section>
 
     <section className="cv-studio-panel">
