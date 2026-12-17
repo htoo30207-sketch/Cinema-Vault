@@ -107,6 +107,20 @@ async function persistGeneratedAsset(filename, bucket, contentType) {
   }
 }
 
+async function deleteGeneratedAsset(filename, bucket) {
+  if (!hasRemoteCatalog) return;
+  const objectPath = encodeURIComponent(filename);
+  const rowUrl = SUPABASE_MEDIA_ASSETS_URL + "?bucket=eq." + encodeURIComponent(bucket) + "&object_path=eq." + objectPath;
+  const response = await fetch(rowUrl, {
+    method: "DELETE",
+    headers: { apikey: SUPABASE_SERVICE_ROLE_KEY, Prefer: "return=minimal" }
+  });
+  if (!response.ok) throw new Error("Supabase media metadata cleanup failed (" + response.status + ").");
+  await supabaseObjectRequest("DELETE", bucket, filename).catch(error => {
+    if (!/404|not found/i.test(error.message || "")) throw error;
+  });
+}
+
 async function restoreGeneratedAssets() {
   if (!hasRemoteCatalog) return;
   const records = await supabaseMediaAssetsRequest("GET");
@@ -521,7 +535,10 @@ app.post("/api/videos/:videoId/split", async (req, res) => {
     job.status = "failed";
     job.error = error.message || "FFmpeg processing failed.";
     job.failedAt = Date.now();
-    await Promise.all(job.clips.map(clip => unlink(path.join(OUTPUT_DIR, clip.filename)).catch(() => {})));
+    await Promise.all(job.clips.map(async clip => {
+      await unlink(path.join(OUTPUT_DIR, clip.filename)).catch(() => {});
+      await deleteGeneratedAsset(clip.filename, "generated-clips").catch(cleanupError => console.error("Generated clip cleanup failed:", cleanupError.message || cleanupError));
+    }));
     job.clips = [];
     job.progress = 0;
   }
