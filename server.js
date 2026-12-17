@@ -740,6 +740,9 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     });
     const narrationInfo = await stat(narrationPath);
     if (!narrationInfo.size) throw new Error("Thiha returned an empty narration audio file.");
+    const narrationDuration = Number(await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", narrationPath]));
+    if (!Number.isFinite(narrationDuration) || narrationDuration <= 0) throw new Error("Could not read the generated Thiha narration duration.");
+    if (narrationDuration > totalDuration + 0.25) throw new Error("Thiha narration is " + narrationDuration.toFixed(1) + " seconds, but the selected video timeline is only " + totalDuration.toFixed(1) + " seconds. Add more video duration or shorten the narration so the voice is not cut off.");
     tempFiles.push(narrationPath);
     const srt = subtitles.map((cue, index) => {
       const stamp = value => {
