@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Clapperboard, FileText, Film, Download, Link2, Upload, Scissors, Copy, Check, Video, Subtitles, Clock3, Trash2 } from "lucide-react";
+import { Clapperboard, FileText, Film, Download, Link2, Upload, Scissors, Copy, Video, Subtitles, Clock3, Trash2 } from "lucide-react";
 import { cuesToSrt, parseSubtitleFile, type SubtitleCue } from "../../utils/subtitleParser";
 
 const STORAGE_KEY = "cinema-vault-studio-draft-v1";
