@@ -435,7 +435,7 @@ app.post("/api/tts", async (req, res) => {
   const filename = randomUUID() + ".mp3";
   const outputPath = path.join(OUTPUT_DIR, filename);
   try {
-    console.info("[recap-export] Starting Thiha TTS", jobId);
+    console.info("[tts] Starting Edge TTS", filename);
     await new Promise((resolve, reject) => {
       const child = spawn("python3", [path.join(ROOT, "server", "tts.py")], { stdio: ["pipe", "ignore", "pipe"] });
       let stderr = "";
@@ -754,8 +754,9 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   const subtitlePath = path.join(OUTPUT_DIR, jobId + "-burmese.srt");
   const concatPath = path.join(OUTPUT_DIR, jobId + "-concat.txt");
   try {
+    console.info("[recap-export] Starting Thiha TTS", jobId);
     await new Promise((resolve, reject) => {
-      const child = spawn("python3", [path.join(ROOT, "server", "tts.py")], { stdio: ["pipe", "pipe", "pipe"] });
+      const child = spawn("python3", [path.join(ROOT, "server", "tts.py")], { stdio: ["pipe", "ignore", "pipe"] });
       let stderr = "";
       child.stderr.on("data", chunk => { stderr += chunk.toString(); });
       child.on("error", reject);
@@ -790,6 +791,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       const segment = segments[index];
       const segmentPath = path.join(OUTPUT_DIR, jobId + "-segment-" + String(index + 1).padStart(3, "0") + ".mp4");
       segmentPaths.push(segmentPath); tempFiles.push(segmentPath);
+      console.info("[recap-export] Encoding source segment", jobId, index + 1);
       await enqueueProcessing(() => run("ffmpeg", [
         "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
         "-filter_threads", "1", "-threads", "1",
