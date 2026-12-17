@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 
-const MIN_OCR_CONFIDENCE = 90;
+const MIN_OCR_CONFIDENCE = 80;
 const MIN_CONFIRMATIONS = 2;
 
 function appendTail(current, chunk, maxBytes) {
