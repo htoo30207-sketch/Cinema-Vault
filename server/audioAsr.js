@@ -6,9 +6,17 @@ import { randomUUID } from "node:crypto";
 const MIN_AVERAGE_TOKEN_PROBABILITY = 0.80;
 const MIN_SINGLE_TOKEN_PROBABILITY = 0.45;
 
-function run(command, args) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
+function run(command, args, options = {}) {
+  return new Promise(async (resolve, reject) => {
+    let stdinData;
+    try {
+      if (options.stdinFile) stdinData = await readFile(options.stdinFile);
+    } catch (error) {
+      reject(error);
+      return;
+    }
+    const child = spawn(command, args, { stdio: [options.stdinFile ? "pipe" : "ignore", "pipe", "pipe"] });
+    if (options.stdinFile) child.stdin.end(stdinData);
     let stdout = "";
     let stderr = "";
     let timedOut = false;
@@ -69,7 +77,7 @@ export async function transcribeClearSpeech(videoPath) {
     console.info("[ASR] Starting audio extraction:", path.basename(videoPath));
     await run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-i", videoPath, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wavPath]);
     console.info("[ASR] Audio extracted; starting Whisper transcription.");
-    await run(whisperBin, ["-m", modelPath, "-f", wavPath, "-oj", "-of", jsonPrefix, "-np", "-t", "1", "-bs", "1", "-bo", "1"]);
+    await run(whisperBin, ["-m", modelPath, "-f", "-", "-oj", "-of", jsonPrefix, "-np", "-t", "1", "-bs", "1", "-bo", "1"], { stdinFile: wavPath });
     console.info("[ASR] Whisper finished; validating confidence and timestamps.");
     const parsed = JSON.parse(await readFile(jsonPath, "utf8"));
     const rawSegments = Array.isArray(parsed.transcription) ? parsed.transcription : [];
