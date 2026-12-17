@@ -111,7 +111,7 @@ jobs:
           done
           test "$completed" -eq 1
           jq '.job.extraction' ocr-response.json
-          jq -e '.job.extraction.engine | test("^(Vision OCR|Tesseract OCR|Hybrid OCR)$")' ocr-response.json
+          jq -e '.job.extraction.engine | test("^(Vision OCR|Tesseract OCR|RapidOCR|Hybrid OCR)$")' ocr-response.json
           jq -e '.job.extraction.sampledFrames >= 8' ocr-response.json
           jq -e '.job.extraction.minimumConfirmations == 2' ocr-response.json
           jq -e '(.job.extraction.cues | length) > 0' ocr-response.json
