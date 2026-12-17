@@ -68,7 +68,7 @@ function isNonSpeechAnnotation(value) {
     .replace(/^\[+|\]+$/gu, "")
     .replace(/[.!?,:;]+$/gu, "")
     .trim();
-  return /^(?:music|background music|instrumental music|instrumental|soundtrack|applause|clapping|laughter|laughing|crowd noise|silence|inaudible|unintelligible|unintelligible speech|no speech|speaking foreign language)$/u.test(text);
+  return /^(?:music(?: playing| continues| only| in background)?|background music|instrumental music|instrumental|soundtrack|music and singing|singing with music|applause|clapping|laughter|laughing|crowd noise|silence|inaudible|unintelligible|unintelligible speech|no speech|speaking foreign language)$/u.test(text);
 }
 
 export function evaluateWhisperSegment(segment) {
