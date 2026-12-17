@@ -379,7 +379,7 @@ export default function StudioPage() {
       </div>
       {asrMessage && <p className="cv-import-message" role="status">{asrMessage}</p>}
       {asrResults.length > 0 && <div className="cv-chunk-list"><strong>ASR review · {asrResults.length} accepted speech segments</strong>{asrResults.map((item, index) => <div className="cv-chunk-row" key={index}><span>{formatDuration(item.startMs / 1000)} – {formatDuration(item.endMs / 1000)}</span><strong>{item.confidence}% token confidence</strong><small>{item.text}</small></div>)}</div>}
-      <p className="cv-tool-note">ASR uses the multilingual Whisper tiny model. Segments with average token confidence below 60%, missing confidence data, or invalid timestamps are excluded. Unclear speech is not inserted automatically; review accepted text before adding it.</p>
+      <p className="cv-tool-note">ASR uses the multilingual Whisper tiny model. Segments with average token confidence below 80%, any token confidence below 45%, missing confidence data, invalid timestamps, or suspicious repetition are excluded. Unclear speech is not inserted automatically; review accepted text before adding it.</p>
 
       {subtitleCues.length > 0 && <div className="cv-cue-summary"><Clock3 size={15}/><strong>{subtitleCues.length} verified timed cues imported</strong><span>{formatDuration(subtitleCues[subtitleCues.length - 1].endMs / 1000)}</span><button aria-label="Clear imported subtitle timing" onClick={() => { setSubtitleCues([]); setSubtitleMessage("Subtitle timing cleared. The script text remains."); }}><Trash2 size={15}/></button></div>}
     </section>
