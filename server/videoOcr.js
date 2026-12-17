@@ -26,6 +26,31 @@ function normalizeCue(value) {
     .trim();
 }
 
+function comparableCue(value) {
+  return normalizeCue(value).toLowerCase().replace(/[\s\p{P}\p{S}]/gu, "");
+}
+
+function cueSimilarity(left, right) {
+  const a = comparableCue(left);
+  const b = comparableCue(right);
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  if (Math.abs(a.length - b.length) > Math.max(1, Math.ceil(Math.max(a.length, b.length) * 0.18))) return 0;
+  let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
+  for (let row = 1; row <= a.length; row += 1) {
+    const current = [row];
+    for (let column = 1; column <= b.length; column += 1) {
+      current[column] = Math.min(
+        current[column - 1] + 1,
+        previous[column] + 1,
+        previous[column - 1] + (a[row - 1] === b[column - 1] ? 0 : 1)
+      );
+    }
+    previous = current;
+  }
+  return 1 - previous[b.length] / Math.max(a.length, b.length);
+}
+
 export function parseTesseractTsv(tsv, timestampSeconds) {
   const lines = new Map();
   for (const row of tsv.split(/\r?\n/).slice(1)) {
@@ -73,14 +98,27 @@ export async function extractClearSubtitleText(videoPath, intervalSeconds = 2) {
       const seenThisFrame = new Set();
 
       for (const cue of frameCues) {
-        const key = cue.text;
+        // Tesseract can misread one or two glyphs differently in adjacent frames.
+        // Treat only near-identical, high-confidence observations as the same cue.
+        let matchedKey = null;
+        let matchedCandidate = null;
+        let bestSimilarity = 0;
+        for (const [key, candidate] of candidates) {
+          if (timestampSeconds - candidate.lastSeenSeconds > intervalSeconds + 0.25) continue;
+          const similarity = cueSimilarity(key, cue.text);
+          if (similarity >= 0.82 && similarity > bestSimilarity) {
+            matchedKey = key;
+            matchedCandidate = candidate;
+            bestSimilarity = similarity;
+          }
+        }
+        const key = matchedKey || cue.text;
         seenThisFrame.add(key);
-        const previous = candidates.get(key);
-        const isAdjacent = previous && timestampSeconds - previous.lastSeenSeconds <= intervalSeconds + 0.25;
-        const candidate = isAdjacent
-          ? { ...previous, confirmations: previous.confirmations + 1, lastSeenSeconds: timestampSeconds, confidence: Math.min(previous.confidence, cue.confidence) }
+        const candidate = matchedCandidate
+          ? { ...matchedCandidate, confirmations: matchedCandidate.confirmations + 1, lastSeenSeconds: timestampSeconds, confidence: Math.min(matchedCandidate.confidence, cue.confidence) }
           : { ...cue, firstSeenSeconds: timestampSeconds, lastSeenSeconds: timestampSeconds, confirmations: 1 };
 
+        if (matchedKey && matchedKey !== key) candidates.delete(matchedKey);
         candidates.set(key, candidate);
         if (candidate.confirmations >= MIN_CONFIRMATIONS) {
           const existing = confirmed.get(key);
@@ -90,12 +128,12 @@ export async function extractClearSubtitleText(videoPath, intervalSeconds = 2) {
             existing.confirmations = candidate.confirmations;
           } else {
             confirmed.set(key, {
-              text: cue.text,
+              text: candidate.text,
               timestampSeconds: candidate.firstSeenSeconds,
               lastSeenSeconds: timestampSeconds,
               confidence: candidate.confidence,
               confirmations: candidate.confirmations,
-              verification: "repeated-in-consecutive-frames"
+              verification: "near-identical-high-confidence-consecutive-frames"
             });
           }
         }
