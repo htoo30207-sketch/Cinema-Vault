@@ -435,8 +435,9 @@ app.post("/api/tts", async (req, res) => {
   const filename = randomUUID() + ".mp3";
   const outputPath = path.join(OUTPUT_DIR, filename);
   try {
+    console.info("[recap-export] Starting Thiha TTS", jobId);
     await new Promise((resolve, reject) => {
-      const child = spawn("python3", [path.join(ROOT, "server", "tts.py")], { stdio: ["pipe", "pipe", "pipe"] });
+      const child = spawn("python3", [path.join(ROOT, "server", "tts.py")], { stdio: ["pipe", "ignore", "pipe"] });
       let stderr = "";
       child.stderr.on("data", chunk => { stderr += chunk.toString(); });
       child.on("error", reject);
@@ -586,6 +587,7 @@ app.post("/api/videos/:videoId/split", async (req, res) => {
       if (duration <= 0) continue;
       const filename = jobId + "-part-" + String(index + 1).padStart(3, "0") + ".mp4";
       const outputPath = path.join(OUTPUT_DIR, filename);
+      console.info("[recap-export] Encoding source segment", jobId, index + 1);
       await enqueueProcessing(() => run("ffmpeg", [
         "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
         "-ss", String(start), "-i", video.path, "-t", String(duration),
@@ -740,6 +742,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   catch (error) { return res.status(503).json({ error: error.message || "Source video could not be restored." }); }
   const jobId = randomUUID();
   const job = { id: jobId, videoId: video.id, status: "processing", progress: 0, completedClips: 0, totalClips: segments.length + 2, clips: [], createdAt: Date.now(), task: "recap-export" };
+  console.info("[recap-export] Accepted job", jobId, "video", video.id, "duration", video.duration);
   try { await saveJob(job); } catch (error) { return res.status(503).json({ error: error.message || "Could not save recap job." }); }
   res.status(202).json({ job: { id: jobId, status: job.status, totalClips: job.totalClips, progress: 0 } });
 
@@ -756,9 +759,13 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       let stderr = "";
       child.stderr.on("data", chunk => { stderr += chunk.toString(); });
       child.on("error", reject);
-      child.on("close", code => code === 0 ? resolve() : reject(new Error(stderr.slice(-2500) || "Thiha narration generation failed.")));
+      child.on("close", (code, signal) => {
+        console.info("[recap-export] Thiha TTS process closed", jobId, "code", code, "signal", signal || "none");
+        code === 0 ? resolve() : reject(new Error(stderr.slice(-2500) || "Thiha narration generation failed."));
+      });
       child.stdin.end(JSON.stringify({ text: narrationText, voice: "my-MM-ThihaNeural", output: narrationPath }));
     });
+    console.info("[recap-export] Thiha TTS finished", jobId);
     const narrationInfo = await stat(narrationPath);
     if (!narrationInfo.size) throw new Error("Thiha returned an empty narration audio file.");
     const narrationDuration = Number(await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", narrationPath]));
@@ -804,6 +811,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     job.progress = 82; job.completedClips = segments.length + 1; await updateJob(job);
     const escapedSubtitlePath = subtitlePath.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
     const subtitleFilter = "subtitles=filename='" + escapedSubtitlePath + "':charenc=UTF-8:force_style='FontName=Noto Sans Myanmar,FontSize=22,Outline=2,Shadow=1,Alignment=2,MarginV=40'";
+    console.info("[recap-export] Starting final FFmpeg mux and Burmese subtitle burn", jobId);
     await enqueueProcessing(() => run("ffmpeg", [
       "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
       "-i", joinedPath, "-i", narrationPath,
@@ -820,6 +828,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     await updateJob(job);
     await unlink(narrationPath).catch(() => {});
   } catch (error) {
+    console.error("[recap-export] Export failed", jobId, error.stack || error.message || error);
     job.status = "failed"; job.error = error.message || "Final recap export failed."; job.failedAt = Date.now();
     await unlink(outputPath).catch(() => {});
     await deleteGeneratedAsset(outputFilename, "generated-clips").catch(cleanupError => console.error("Recap export cleanup failed:", cleanupError.message || cleanupError));
