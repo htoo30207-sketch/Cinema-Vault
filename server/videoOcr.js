@@ -114,7 +114,7 @@ export async function extractClearSubtitleText(videoPath, intervalSeconds = 2, o
       "-filter_threads", "1", "-threads", "1", "-i", videoPath,
       // Burned-in subtitles are usually placed in the lower half of the frame.
       // Cap the OCR frame width to prevent 4K/8K sources from creating huge images.
-      "-vf", "crop=iw:ih*0.5:0:ih*0.5,scale=w='min(960,iw)':h=-2:flags=lanczos,format=gray,eq=contrast=1.2:brightness=0.02,fps=1/" + intervalSeconds,
+      "-vf", "crop=iw:ih*0.5:0:ih*0.5,scale=w='min(800,iw)':h=-2:flags=bilinear,format=gray,eq=contrast=1.2:brightness=0.02,fps=1/" + intervalSeconds,
       "-frames:v", "300", "-q:v", "3", pattern
     ], 180000);
     const files = (await readdir(tempDir)).filter(name => name.endsWith(".jpg")).sort();
