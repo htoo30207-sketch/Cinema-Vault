@@ -1,22 +1,49 @@
 name: Build Check
+
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
+
+# Keep only the newest build for this branch; avoid compiling Whisper in parallel
+# for every individual commit pushed during a multi-file update.
+concurrency:
+  group: cinema-vault-build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  actions: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 20
+          cache: npm
+
       - name: Install dependencies
         run: npm install
+
       - name: Build application
         run: npm run build
-      - name: Build Docker image
-        run: docker build -t cinema-vault:ci .
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Docker image (cached)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: cinema-vault:ci
+          cache-from: type=gha,scope=cinema-vault
+          cache-to: type=gha,mode=max,scope=cinema-vault
