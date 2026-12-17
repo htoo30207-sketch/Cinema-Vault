@@ -129,12 +129,16 @@ async function restoreGeneratedAssets() {
     if (!item || !["generated-clips", "tts-audio"].includes(item.bucket) ||
       typeof item.object_path !== "string" || path.basename(item.object_path) !== item.object_path ||
       typeof item.filename !== "string" || path.basename(item.filename) !== item.filename) continue;
-    const localPath = path.join(OUTPUT_DIR, item.filename);
-    if (existsSync(localPath)) continue;
-    const bytes = await supabaseObjectRequest("GET", item.bucket, item.object_path);
-    await writeFile(localPath, bytes, { flag: "wx" }).catch(error => {
-      if (error.code !== "EEXIST") throw error;
-    });
+    try {
+      const localPath = path.join(OUTPUT_DIR, item.filename);
+      if (existsSync(localPath)) continue;
+      const bytes = await supabaseObjectRequest("GET", item.bucket, item.object_path);
+      await writeFile(localPath, bytes, { flag: "wx" }).catch(error => {
+        if (error.code !== "EEXIST") throw error;
+      });
+    } catch (error) {
+      console.error("Could not restore generated media asset:", item.filename, error.message || error);
+    }
   }
 }
 
@@ -508,6 +512,7 @@ app.post("/api/videos/:videoId/split", async (req, res) => {
   jobs.set(jobId, job);
   res.status(202).json({ job: { id: jobId, status: job.status, totalClips: job.totalClips, progress: 0 } });
 
+  const generatedFilenames = [];
   try {
     for (let index = 0; index < count; index += 1) {
       const start = index * clipSeconds;
@@ -524,6 +529,7 @@ app.post("/api/videos/:videoId/split", async (req, res) => {
         outputPath
       ]);
       const fileInfo = await stat(outputPath);
+      generatedFilenames.push(filename);
       await persistGeneratedAsset(filename, "generated-clips", "video/mp4");
       job.clips.push({ index: index + 1, filename, duration, size: fileInfo.size, url: "/media/" + filename });
       job.completedClips = index + 1;
@@ -535,9 +541,9 @@ app.post("/api/videos/:videoId/split", async (req, res) => {
     job.status = "failed";
     job.error = error.message || "FFmpeg processing failed.";
     job.failedAt = Date.now();
-    await Promise.all(job.clips.map(async clip => {
-      await unlink(path.join(OUTPUT_DIR, clip.filename)).catch(() => {});
-      await deleteGeneratedAsset(clip.filename, "generated-clips").catch(cleanupError => console.error("Generated clip cleanup failed:", cleanupError.message || cleanupError));
+    await Promise.all(generatedFilenames.map(async filename => {
+      await unlink(path.join(OUTPUT_DIR, filename)).catch(() => {});
+      await deleteGeneratedAsset(filename, "generated-clips").catch(cleanupError => console.error("Generated clip cleanup failed:", cleanupError.message || cleanupError));
     }));
     job.clips = [];
     job.progress = 0;
@@ -605,6 +611,7 @@ app.post("/api/videos/:videoId/timeline-export", async (req, res) => {
     job.error = error.message || "Timeline export failed.";
     job.failedAt = Date.now();
     await unlink(outputPath).catch(() => {});
+    await deleteGeneratedAsset(outputFilename, "generated-clips").catch(cleanupError => console.error("Timeline export cleanup failed:", cleanupError.message || cleanupError));
     job.clips = [];
     job.progress = 0;
   } finally {
