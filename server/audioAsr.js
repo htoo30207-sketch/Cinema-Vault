@@ -24,8 +24,12 @@ function run(command, args, options = {}) {
     }, timeoutMs);
     let killTimer;
     const cleanup = () => { clearTimeout(timeout); clearTimeout(killTimer); };
-    child.stdout.on("data", chunk => { stdout = appendTail(stdout, chunk); });
-    child.stderr.on("data", chunk => { stderr = appendTail(stderr, chunk, 16 * 1024); });
+    const reportProgress = chunk => {
+      const matches = [...chunk.toString().matchAll(/progress\s*=\s*(\d{1,3})%/gi)];
+      if (matches.length && typeof options.onProgress === "function") options.onProgress(Math.max(0, Math.min(99, Number(matches[matches.length - 1][1])));
+    };
+    child.stdout.on("data", chunk => { stdout = appendTail(stdout, chunk); reportProgress(chunk); });
+    child.stderr.on("data", chunk => { stderr = appendTail(stderr, chunk, 16 * 1024); reportProgress(chunk); });
     child.on("error", error => { cleanup(); reject(error); });
     child.on("close", (code, signal) => {
       cleanup();
@@ -107,7 +111,7 @@ export function evaluateWhisperSegment(segment) {
   };
 }
 
-export async function transcribeClearSpeech(videoPath) {
+export async function transcribeClearSpeech(videoPath, onProgress = () => {}) {
   const workId = randomUUID();
   const wavPath = path.join("/tmp", workId + ".wav");
   const jsonPrefix = path.join("/tmp", workId);
@@ -117,12 +121,15 @@ export async function transcribeClearSpeech(videoPath) {
   try {
     console.info("[ASR] Starting audio extraction:", path.basename(videoPath));
     await run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-i", videoPath, "-vn", "-af", "highpass=f=70,lowpass=f=7600,loudnorm=I=-18:TP=-2:LRA=11", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wavPath]);
+    onProgress({ stage: "transcribing", progress: 5 });
     console.info("[ASR] Audio extracted; starting Whisper transcription.");
     const whisperStartedAt = Date.now();
-    await run(whisperBin, ["-m", modelPath, "-f", wavPath, "-ojf", "-of", jsonPrefix, "-np", "-t", "1", "-bs", "3", "-bo", "3"], {
-      env: { WHISPER_COMMON_MINIAUDIO_SKIP: "1" }
+    await run(whisperBin, ["-m", modelPath, "-f", wavPath, "-ojf", "-of", jsonPrefix, "-pp", "-t", "1", "-bs", "3", "-bo", "3"], {
+      env: { WHISPER_COMMON_MINIAUDIO_SKIP: "1" },
+      onProgress: value => onProgress({ stage: "transcribing", progress: Math.max(5, Math.min(99, 5 + Math.round(value * 0.94))) }
     });
     console.info("[ASR] Whisper finished in", Math.round((Date.now() - whisperStartedAt) / 1000), "seconds; validating confidence and timestamps.");
+    onProgress({ stage: "validating", progress: 99 });
     const parsed = JSON.parse(await readFile(jsonPath, "utf8"));
     const rawSegments = Array.isArray(parsed.transcription) ? parsed.transcription : [];
     const segments = [];
@@ -160,6 +167,7 @@ export async function transcribeClearSpeech(videoPath) {
       }
       segments.push(candidate);
     }
+    onProgress({ stage: "completed", progress: 100 });
     return {
       engine: "whisper.cpp tiny multilingual",
       languageMode: "automatic multilingual detection",
