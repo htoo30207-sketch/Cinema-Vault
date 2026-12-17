@@ -211,9 +211,9 @@ export default function StudioPage() {
   }
 
   function addAsrTextToScript() {
-    const extracted = asrResults.map(item => item.text).join("\\n");
+    const extracted = asrResults.map(item => item.text).join("\n");
     if (!extracted) return;
-    setScript(current => [current.trim(), extracted].filter(Boolean).join("\\n"));
+    setScript(current => [current.trim(), extracted].filter(Boolean).join("\n"));
     setSubtitleCues([]);
     setAsrMessage("Reviewed ASR text was added to the script. Please verify it against the original audio.");
   }
