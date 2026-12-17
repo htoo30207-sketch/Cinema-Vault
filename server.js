@@ -643,7 +643,7 @@ app.get("/api/translation/status", (_req, res) => {
   res.set("Cache-Control", "no-store").json({
     configured: Boolean(process.env.GEMINI_API_KEY),
     provider: "Google Gemini",
-    model: "gemini-2.5-flash"
+    model: "gemini-3.5-flash-lite"
   });
 });
 
@@ -665,7 +665,7 @@ app.post("/api/translate", async (req, res) => {
     sourceText
   ].join("\n\n");
   try {
-    const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + encodeURIComponent(apiKey), {
+    const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" + encodeURIComponent(apiKey), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -687,7 +687,7 @@ app.post("/api/translate", async (req, res) => {
       .map(part => typeof part.text === "string" ? part.text : "").join("").trim();
     if (!translatedText) return res.status(502).json({ error: "Gemini မှ ဘာသာပြန်စာသား မရရှိပါ။ ပြန်စမ်းပါ။" });
     console.info("[translation] Gemini translation completed", sourceText.length, "source characters", translatedText.length, "translated characters");
-    res.set("Cache-Control", "no-store").json({ translatedText, model: "gemini-2.5-flash" });
+    res.set("Cache-Control", "no-store").json({ translatedText, model: "gemini-3.5-flash-lite" });
   } catch (error) {
     console.error("[translation] Gemini request failed", error.message || error);
     res.status(504).json({ error: "Gemini ဘာသာပြန်တောင်းဆိုမှု အချိန်ကျော်သွားပါသည်။ ပြန်စမ်းပါ။" });
