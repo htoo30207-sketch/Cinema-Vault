@@ -421,9 +421,16 @@ async function restoreProcessingJobs() {
   for (const record of await response.json()) {
     const job = record.payload;
     if (!job || typeof job.id !== "string") continue;
-    job.status = "failed";
-    job.error = "Server restarted before this processing task finished. Please start it again; your uploaded source video is still saved.";
-    job.failedAt = Date.now();
+    jobs.set(job.id, job);
+    if (["ocr", "asr"].includes(job.task)) {
+      job.status = "paused";
+      job.error = "Server restarted. This extraction will automatically resume from its last saved checkpoint.";
+      job.resumeAvailable = true;
+    } else {
+      job.status = "failed";
+      job.error = "Server restarted before this processing task finished. Your uploaded source video is still saved.";
+      job.failedAt = Date.now();
+    }
     await updateJob(job);
   }
 }
@@ -975,16 +982,18 @@ app.post("/api/tts", async (req, res) => {
 
 app.get("/api/extraction/status", (_req, res) => {
   const translation = translationProviders();
+  const geminiOcrModels = (process.env.GEMINI_OCR_MODELS || process.env.GEMINI_OCR_MODEL || process.env.GEMINI_TRANSLATION_MODEL || "gemini-2.5-flash,gemini-2.0-flash").split(",").map(value => value.trim()).filter(Boolean);
+  const geminiAsrModels = (process.env.GEMINI_ASR_MODELS || process.env.GEMINI_ASR_MODEL || "gemini-2.5-flash,gemini-2.0-flash").split(",").map(value => value.trim()).filter(Boolean);
   const ocrProviders = [
+    ...(process.env.GEMINI_API_KEY ? geminiOcrModels.map(model => ({ name: "Google Gemini Vision OCR", model })) : []),
     process.env.GROQ_API_KEY ? { name: "Groq Vision OCR", model: process.env.GROQ_OCR_MODEL || "qwen/qwen3.8-27b" } : null,
-    process.env.GEMINI_API_KEY ? { name: "Google Gemini Vision OCR", model: process.env.GEMINI_OCR_MODEL || process.env.GEMINI_TRANSLATION_MODEL || "gemini-2.5-flash" } : null,
     process.env.OPENAI_API_KEY ? { name: "OpenAI Vision OCR", model: process.env.OPENAI_OCR_MODEL || "gpt-4o" } : null
   ].filter(Boolean);
   res.set("Cache-Control", "no-store").json({
     configured: Boolean(process.env.GROQ_API_KEY || process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY),
     provider: [process.env.GROQ_API_KEY ? "Groq" : "", process.env.GEMINI_API_KEY ? "Gemini" : "", process.env.OPENAI_API_KEY ? "OpenAI" : ""].filter(Boolean).join(" / "),
     ocr: { model: ocrProviders.map(item => item.model).join(" -> ") || null, engine: ocrProviders.map(item => item.name).join(" -> ") || "Not configured" },
-    asr: { model: process.env.GROQ_ASR_MODEL || "whisper-large-v3", engine: process.env.GROQ_API_KEY ? "Groq Whisper ASR" : "Not configured" },
+    asr: { model: [...(process.env.GEMINI_API_KEY ? geminiAsrModels : []), ...(process.env.GROQ_API_KEY ? [process.env.GROQ_ASR_MODEL || "whisper-large-v3"] : []), ...(process.env.OPENAI_API_KEY ? [process.env.OPENAI_ASR_MODEL || "gpt-4o-mini-transcribe"] : [])].join(" -> ") || null, engine: [process.env.GEMINI_API_KEY ? "Google Gemini ASR" : "", process.env.GROQ_API_KEY ? "Groq Whisper ASR" : "", process.env.OPENAI_API_KEY ? "OpenAI ASR" : ""].filter(Boolean).join(" -> ") || "Not configured" },
     translation: { model: translation.map(item => item.model).join(" / ") || null, engine: translation.map(item => item.name).join(" -> ") || "Not configured" }
   });
 });
@@ -1039,6 +1048,88 @@ app.post("/api/upload", (req, res) => {
 });
 
 
+
+const extractionRetryTimers = new Map();
+function isTransientAiFailure(error) {
+  const message = String(error?.message || "");
+  return [408, 429, 500, 502, 503, 504].includes(Number(error?.status)) ||
+    /fetch failed|network|ECONNRESET|ETIMEDOUT|temporarily unavailable|overloaded/iu.test(message);
+}
+function scheduleExtractionResume(job, video, runner) {
+  const attempts = Number(job.retryAttempts) || 0;
+  if (attempts >= 5 || extractionRetryTimers.has(job.id)) return;
+  const delayMs = Math.min(5 * 60 * 1000, 15000 * (2 ** attempts));
+  const timer = setTimeout(() => {
+    extractionRetryTimers.delete(job.id);
+    void enqueueProcessing(() => runner(job, video), job.task.toUpperCase() + " checkpoint resume");
+  }, delayMs);
+  extractionRetryTimers.set(job.id, timer);
+}
+async function executeOcrJob(job, video) {
+  try {
+    job.status = "processing"; job.stage = "recognizing"; job.error = null; await updateJob(job);
+    const result = await extractClearSubtitleText(video.path, Number(job.intervalSeconds) || 1, async update => {
+      Object.assign(job, update);
+      if (update.checkpoint) job.checkpoint = update.checkpoint;
+      await updateJob(job);
+    }, job.checkpoint || {});
+    job.extraction = { engine: result.engine || "Vision OCR", languages: ["auto"], ...result };
+    delete job.checkpoint;
+    job.status = "completed"; job.stage = "completed"; job.progress = 100; job.completedAt = Date.now(); job.resumeAvailable = false;
+    await updateJob(job);
+  } catch (error) {
+    const message = error.message || "Subtitle OCR failed.";
+    if (isTransientAiFailure(error)) {
+      job.status = "paused"; job.error = message; job.retryAttempts = (Number(job.retryAttempts) || 0) + 1;
+      job.resumeAvailable = true; job.lastRetryAt = Date.now();
+      await updateJob(job);
+      scheduleExtractionResume(job, video, executeOcrJob);
+      console.warn("[OCR] Paused at saved checkpoint; retry scheduled:", job.id, message);
+    } else {
+      job.status = "failed"; job.error = message; job.failedAt = Date.now(); await updateJob(job);
+    }
+  }
+}
+async function executeAsrJob(job, video) {
+  try {
+    job.status = "processing"; job.stage = "transcribing"; job.error = null; await updateJob(job);
+    const transcription = await transcribeClearSpeech(video.path, async update => {
+      Object.assign(job, update);
+      if (update.checkpoint) job.checkpoint = update.checkpoint;
+      await updateJob(job);
+    }, job.checkpoint || {});
+    job.transcription = transcription;
+    delete job.checkpoint;
+    job.progress = 100; job.status = "completed"; job.completedAt = Date.now(); job.resumeAvailable = false;
+    await updateJob(job);
+    console.info("[ASR] Background job completed:", job.id, "candidates:", transcription.candidateSegments, "models:", transcription.model);
+  } catch (error) {
+    const message = error.message || "Speech transcription failed.";
+    if (isTransientAiFailure(error)) {
+      job.status = "paused"; job.error = message; job.retryAttempts = (Number(job.retryAttempts) || 0) + 1;
+      job.resumeAvailable = true; job.lastRetryAt = Date.now();
+      await updateJob(job);
+      scheduleExtractionResume(job, video, executeAsrJob);
+      console.warn("[ASR] Paused at saved checkpoint; retry scheduled:", job.id, message);
+    } else {
+      job.status = "failed"; job.error = message; job.failedAt = Date.now(); await updateJob(job);
+    }
+  }
+}
+async function resumeInterruptedExtractionJobs() {
+  for (const job of jobs.values()) {
+    if (!["ocr", "asr"].includes(job.task) || job.status !== "paused") continue;
+    const video = videos.get(job.videoId);
+    if (!video) continue;
+    try {
+      await ensureVideoAvailable(video);
+      void enqueueProcessing(() => job.task === "ocr" ? executeOcrJob(job, video) : executeAsrJob(job, video), "automatic " + job.task.toUpperCase() + " resume");
+    } catch (error) {
+      console.error("[extraction] Could not resume saved job", job.id, error.message || error);
+    }
+  }
+}
+
 app.post("/api/videos/:videoId/ocr", async (req, res) => {
   const video = videos.get(req.params.videoId);
   if (!video) return res.status(404).json({ error: "Uploaded video not found." });
@@ -1046,31 +1137,10 @@ app.post("/api/videos/:videoId/ocr", async (req, res) => {
   if (!Number.isInteger(interval) || interval < 1 || interval > 10) return res.status(400).json({ error: "OCR sampling interval must be between 1 and 10 seconds." });
   try {
     await ensureVideoAvailable(video);
-    const job = { id: randomUUID(), videoId: video.id, task: "ocr", status: "processing", progress: 0, stage: "queued", processedFrames: 0, totalFrames: 0, createdAt: Date.now() };
+    const job = { id: randomUUID(), videoId: video.id, task: "ocr", intervalSeconds: interval, status: "processing", progress: 0, stage: "queued", processedFrames: 0, totalFrames: 0, createdAt: Date.now() };
     await saveJob(job);
     res.status(202).json({ job: { id: job.id, status: job.status, progress: 0, task: "ocr" } });
-    void enqueueProcessing(async () => {
-      try {
-        job.stage = "extracting-frames"; job.progress = 2; await updateJob(job);
-        let lastProgressPersistAt = Date.now();
-        const result = await extractClearSubtitleText(video.path, interval, async update => {
-          Object.assign(job, update);
-          // Keep in-memory progress current for the 1-second UI poll, but avoid
-          // a Supabase PATCH for every OCR frame. Persist at most once per second
-          // and always persist the final 100% update.
-          const isComplete = update.progress >= 100 || update.stage === "completed";
-          if (isComplete || Date.now() - lastProgressPersistAt >= 1200) {
-            await updateJob(job);
-            lastProgressPersistAt = Date.now();
-          }
-        });
-        job.extraction = { engine: result.engine || "OpenAI Vision OCR", languages: ["auto"], ...result };
-        job.status = "completed"; job.stage = "completed"; job.progress = 100; job.completedAt = Date.now(); await updateJob(job);
-      } catch (error) {
-        job.status = "failed"; job.error = /OPENAI_API_KEY is required/i.test(error.message || "") ? "OPENAI_API_KEY is not configured for OpenAI Vision OCR." : (error.message || "Subtitle OCR failed.");
-        job.failedAt = Date.now(); await updateJob(job).catch(e => console.error("[OCR] Failed to persist job error:", e.message || e));
-      }
-    }, "OpenAI Vision OCR subtitle extraction");
+    void enqueueProcessing(() => executeOcrJob(job, video), "Gemini OCR subtitle extraction");
   } catch (error) { return res.status(503).json({ error: error.message || "Could not start OCR." }); }
 });
 
@@ -1080,35 +1150,15 @@ app.post("/api/videos/:videoId/asr", async (req, res) => {
   if (!video) return res.status(404).json({ error: "Uploaded video not found." });
   try {
     await ensureVideoAvailable(video);
-    const jobId = randomUUID();
-    const job = { id: jobId, videoId: video.id, status: "processing", progress: 0, stage: "queued", completedClips: 0, totalClips: 1, clips: [], task: "asr", createdAt: Date.now() };
+    const job = { id: randomUUID(), videoId: video.id, status: "processing", progress: 0, stage: "queued", completedClips: 0, totalClips: 1, clips: [], task: "asr", createdAt: Date.now() };
     await saveJob(job);
-    res.status(202).json({ job: { id: jobId, status: job.status, progress: 0, task: "asr" } });
-    void enqueueProcessing(async () => {
-      try {
-        console.info("[ASR] Background job started:", jobId);
-        job.stage = "extracting-audio"; job.progress = 2; await updateJob(job);
-        const transcription = await transcribeClearSpeech(video.path, async update => { Object.assign(job, update); await updateJob(job); });
-        job.transcription = transcription;
-        job.progress = 100;
-        job.status = "completed";
-        job.completedAt = Date.now();
-        await updateJob(job);
-        console.info("[ASR] Background job completed:", jobId, "raw:", transcription.rawSegmentCount, "candidates:", transcription.candidateSegments, "verified:", transcription.acceptedSegments, "review:", transcription.reviewSegments, "fallback:", transcription.fallbackUsed);
-      } catch (error) {
-        const message = error.message || "Speech transcription failed.";
-        const missingKey = /OPENAI_API_KEY is required/i.test(message);
-        job.status = "failed";
-        job.error = missingKey ? "OPENAI_API_KEY is not configured for OpenAI speech transcription." : message;
-        job.failedAt = Date.now();
-        await updateJob(job).catch(saveError => console.error("[ASR] Could not save failed job:", saveError.message || saveError));
-        console.error("[ASR] Background job failed:", jobId, message);
-      }
-    });
+    res.status(202).json({ job: { id: job.id, status: job.status, progress: 0, task: "asr" } });
+    void enqueueProcessing(() => executeAsrJob(job, video), "Gemini ASR speech transcription");
   } catch (error) {
     return res.status(503).json({ error: error.message || "Could not start speech transcription." });
   }
 });
+
 
 app.post("/api/videos/:videoId/split", async (req, res) => {
   const video = videos.get(req.params.videoId);
@@ -1611,4 +1661,5 @@ void (async () => {
   }
   startupReady = true;
   console.info("[startup] Cinema Vault is ready to serve API requests.");
+  void resumeInterruptedExtractionJobs();
 })();
