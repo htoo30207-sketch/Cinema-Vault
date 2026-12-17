@@ -158,8 +158,8 @@ export default function StudioPage() {
           const accepted = Number(data.job.transcription?.acceptedSegments || 0);
           const review = Number(data.job.transcription?.reviewSegments || 0);
           setAsrMessage(count
-            ? `Found ${count} OpenAI speech candidates: ${accepted} automatically verified and ${review} requiring manual verification. The transcription model does not provide token-level confidence, so check every line against the original audio before adding it.`
-            : "OpenAI returned no speech text for this video. Check whether clear dialogue is audible and try again; no text was added to your script.");
+            ? `Found ${count} speech candidates: ${accepted} automatically verified and ${review} requiring manual verification. The transcription model does not provide token-level confidence, so check every line against the original audio before adding it.`
+            : "ASR provider returned no speech text for this video. Check whether clear dialogue is audible and try again; no text was added to your script.");
           setAsrBusy(false);
           setAsrJobId("");
         } else if (data.job.status === "failed") {
@@ -314,7 +314,7 @@ export default function StudioPage() {
     setTranslationBusy(true);
     setTranslationProgress(3);
     setTranslationMessage("");
-    // OpenAI does not expose token-level progress here, so show estimated progress while waiting.
+    // Free translation providers do not expose token-level progress here, so show estimated progress while waiting.
     const progressTimer = window.setInterval(() => {
       setTranslationProgress(current => current >= 92 ? 92 : Math.min(92, current + Math.max(1, Math.ceil((92 - current) * 0.08))));
     }, 700);
@@ -325,7 +325,7 @@ export default function StudioPage() {
         body: JSON.stringify({ text: sourceText.trim() })
       });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "OpenAI ဘာသာပြန်မှု မအောင်မြင်ပါ။");
+      if (!response.ok) throw new Error(data.error || "အခမဲ့ AI ဘာသာပြန်မှု မအောင်မြင်ပါ။");
       if (typeof data.translatedText !== "string" || !data.translatedText.trim()) throw new Error("ဘာသာပြန်စာသား မရရှိပါ။");
       const translatedLines = data.translatedText.trim().split(/\\r?\\n/).filter((line: string) => line.trim());
       const expectedCount = Number(data.sourceLineCount);
@@ -337,10 +337,10 @@ export default function StudioPage() {
       setScript(data.translatedText.trim());
       setSubtitleCues([]);
       setTranslationProgress(100);
-      setTranslationMessage(`OpenAI ဘာသာပြန်ပြီးပါပြီ။ မူရင်း ${expectedCount} ကြောင်းလုံးကို တစ်ကြောင်းချင်း ပြန်ဆိုပြီးပါပြီ။ မူရင်းအသံနဲ့ ပြန်တိုက်စစ်ပြီးမှ Thiha အသံထုတ်ပါ။`);
+      setTranslationMessage(`အခမဲ့ AI ဘာသာပြန်ပြီးပါပြီ။ မူရင်း ${expectedCount} ကြောင်းလုံးကို တစ်ကြောင်းချင်း ပြန်ဆိုပြီးပါပြီ။ မူရင်းအသံနဲ့ ပြန်တိုက်စစ်ပြီးမှ Thiha အသံထုတ်ပါ။`);
     } catch (error) {
       setTranslationProgress(0);
-      setTranslationMessage(error instanceof Error ? error.message : "OpenAI ဘာသာပြန်မှု မအောင်မြင်ပါ။");
+      setTranslationMessage(error instanceof Error ? error.message : "အခမဲ့ AI ဘာသာပြန်မှု မအောင်မြင်ပါ။");
     } finally {
       window.clearInterval(progressTimer);
       setTranslationBusy(false);
@@ -485,10 +485,10 @@ export default function StudioPage() {
         <button className="cv-button cv-button--secondary" onClick={transcribeVideoAudio} disabled={!uploadedVideo || asrBusy || ocrBusy}><Video size={15}/>{asrBusy ? "Listening and transcribing..." : "Transcribe clear speech (ASR)"}</button>
         {asrResults.length > 0 && <button className="cv-button cv-button--primary" onClick={addAsrTextToScript} disabled={asrSelectedIndices.length === 0}>Add manually verified lines to script ({asrSelectedIndices.length})</button>}
       </div>
-      {asrBusy && <div className="cv-transfer-progress" role="status"><div><span>ASR · {asrStage === "transcribing" ? "OpenAI speech transcription" : asrStage === "validating" ? "Checking speech and timestamps" : asrStage === "extracting-audio" ? "Preparing audio" : "Starting ASR"}</span><strong>{asrProgress}%</strong></div><progress max="100" value={asrProgress}/></div>}
+      {asrBusy && <div className="cv-transfer-progress" role="status"><div><span>ASR · {asrStage === "transcribing" ? "Speech transcription" : asrStage === "validating" ? "Checking speech and timestamps" : asrStage === "extracting-audio" ? "Preparing audio" : "Starting ASR"}</span><strong>{asrProgress}%</strong></div><progress max="100" value={asrProgress}/></div>}
       {asrMessage && <p className="cv-import-message" role="status">{asrMessage}</p>}
       {asrResults.length > 0 && <div className="cv-chunk-list"><strong>ASR review · {asrResults.length} candidates · tick only after checking the original audio</strong>{asrResults.map((item, index) => <div className="cv-chunk-row" key={index}><label className="cv-asr-review-choice"><input type="checkbox" checked={asrSelectedIndices.includes(index)} onChange={event => setAsrSelectedIndices(current => event.target.checked ? [...current, index] : current.filter(value => value !== index))}/><span>မူရင်းအသံနဲ့ တိုက်စစ်ပြီး မှန်ကန်ကြောင်း အတည်ပြုပြီး</span></label><span>{formatDuration(item.startMs / 1000)} – {formatDuration(item.endMs / 1000)}</span><strong>{item.confidence === null ? "Unscored · review required" : item.verification === "needs-review" ? `${item.confidence}% · review required` : `${item.confidence}% token confidence · manual check required`}</strong><small>{item.text}</small></div>)}</div>}
-      <p className="cv-tool-note">ASR uses OpenAI GPT-Transcribe. Results have approximate chunk-level timestamps and no token-confidence scores, so every candidate is marked review-required. Verify each line against the original audio before adding it to the script.</p>
+      <p className="cv-tool-note">ASR uses the configured speech provider. Results have approximate chunk-level timestamps and no token-confidence scores, so every candidate is marked review-required. Results have approximate chunk-level timestamps and no token-confidence scores, so every candidate is marked review-required. Verify each line against the original audio before adding it to the script.</p>
 
       {subtitleCues.length > 0 && <div className="cv-cue-summary"><Clock3 size={15}/><strong>{subtitleCues.length} verified timed cues imported</strong><span>{formatDuration(subtitleCues[subtitleCues.length - 1].endMs / 1000)}</span><button aria-label="Clear imported subtitle timing" onClick={() => { setSubtitleCues([]); setSubtitleMessage("Subtitle timing cleared. The script text remains."); }}><Trash2 size={15}/></button></div>}
     </section>
@@ -499,11 +499,11 @@ export default function StudioPage() {
       <textarea id="cv-source-text" className="cv-script-editor" value={sourceText} onChange={e => setSourceText(e.target.value)} placeholder="ဘာသာပြန်လိုတဲ့ မူရင်းဇာတ်လမ်းစာသားကို ဒီနေရာမှာ ထည့်ပါ..." />
       <div className="cv-tool-actions">
         <button className="cv-button cv-button--primary" onClick={translateSourceText} disabled={!sourceText.trim() || translationBusy}>
-          {translationBusy ? "OpenAI ဘာသာပြန်နေသည်..." : "OpenAI ဖြင့် မြန်မာဘာသာပြန်မည်"}
+          {translationBusy ? "အခမဲ့ AI ဖြင့် ဘာသာပြန်နေသည်..." : "အခမဲ့ AI ဖြင့် မြန်မာဘာသာပြန်မည်"}
         </button>
       </div>
-      {translationBusy && <div className="cv-transfer-progress" role="status" aria-live="polite"><div><span>OpenAI မြန်မာဘာသာပြန်နေသည် · ခန့်မှန်းတိုးတက်မှု</span><strong>{translationProgress}%</strong></div><progress max="100" value={translationProgress}/></div>}
-      {!translationBusy && translationProgress === 100 && <div className="cv-transfer-progress" role="status"><div><span>OpenAI ဘာသာပြန်ပြီးပါပြီ</span><strong>100%</strong></div><progress max="100" value={100}/></div>}
+      {translationBusy && <div className="cv-transfer-progress" role="status" aria-live="polite"><div><span>အခမဲ့ AI မြန်မာဘာသာပြန်နေသည် · ခန့်မှန်းတိုးတက်မှု</span><strong>{translationProgress}%</strong></div><progress max="100" value={translationProgress}/></div>}
+      {!translationBusy && translationProgress === 100 && <div className="cv-transfer-progress" role="status"><div><span>အခမဲ့ AI ဘာသာပြန်ပြီးပါပြီ</span><strong>100%</strong></div><progress max="100" value={100}/></div>}
       {translationMessage && <p className="cv-import-message" role="status">{translationMessage}</p>}
       <label className="cv-field-label" htmlFor="cv-burmese-script">မြန်မာဇာတ်ကြောင်း / Thiha အသံထုတ်မည့်စာသား</label>
       <textarea id="cv-burmese-script" className="cv-script-editor" value={script} onChange={e => { setScript(e.target.value); setSubtitleCues([]); }} placeholder="မြန်မာဇာတ်ကြောင်းကို ဒီနေရာမှာ ရေးပါ သို့မဟုတ် ဘာသာပြန်ပြီး ထည့်သွင်းပါ..."/>
@@ -538,7 +538,7 @@ export default function StudioPage() {
       {ttsMessage && <p className="cv-import-message" role="status">{ttsMessage}</p>}
     </section>
 
-    <section className="cv-studio-next"><Film size={22}/><div><strong>Continue editing</strong><p>Use OpenAI translation in the script editor, then review the Burmese narration before generating Thiha voice audio, speech-aligned Burmese subtitles, and a final MP4.</p><Link className="cv-button cv-button--secondary" to="/studio/timeline">Open Timeline Editor</Link></div></section>
+    <section className="cv-studio-next"><Film size={22}/><div><strong>Continue editing</strong><p>Use free AI translation in the script editor, then review the Burmese narration before generating Thiha voice audio, speech-aligned Burmese subtitles, and a final MP4.</p><Link className="cv-button cv-button--secondary" to="/studio/timeline">Open Timeline Editor</Link></div></section>
     <Link className="cv-back" to="/">← Back to Cinema Vault</Link>
   </div>;
 }
