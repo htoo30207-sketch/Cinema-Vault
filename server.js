@@ -1466,6 +1466,80 @@ app.get("/api/jobs/:jobId", async (req, res) => {
   res.set("Cache-Control", "no-store").json({ job });
 });
 
+app.get("/media/:filename", async (req, res) => {
+  const filename = req.params.filename;
+  if (!filename || path.basename(filename) !== filename || filename.includes("\\") || filename.includes("/")) {
+    return res.status(400).json({ error: "Invalid media filename." });
+  }
+  const localPath = path.join(OUTPUT_DIR, filename);
+  if (existsSync(localPath)) return res.sendFile(localPath);
+  if (!hasRemoteCatalog) return res.status(404).json({ error: "Generated media file not found." });
+
+  try {
+    const records = await supabaseMediaAssetsRequest("GET");
+    if (!Array.isArray(records)) throw new Error("Supabase media library returned an invalid response.");
+    const allowed = item => item && ["generated-clips", "tts-audio"].includes(item.bucket) &&
+      typeof item.object_path === "string" && path.basename(item.object_path) === item.object_path &&
+      typeof item.filename === "string" && path.basename(item.filename) === item.filename;
+
+    const manifestRecord = records.find(item => allowed(item) && item.filename === filename + ".manifest.json");
+    if (manifestRecord) {
+      const manifestBytes = await supabaseObjectRequest("GET", manifestRecord.bucket, manifestRecord.object_path);
+      const manifest = JSON.parse(manifestBytes.toString("utf8"));
+      if (manifest?.version !== 1 || manifest.filename !== filename ||
+          path.basename(manifest.filename) !== manifest.filename ||
+          !Array.isArray(manifest.parts) || manifest.parts.length < 1 || manifest.parts.length > 100 ||
+          !Number.isSafeInteger(manifest.size) || manifest.size < 1) {
+        throw new Error("Generated media chunk manifest is invalid.");
+      }
+
+      let created = false;
+      try {
+        await writeFile(localPath, Buffer.alloc(0), { flag: "wx" });
+        created = true;
+      } catch (error) {
+        if (error.code === "EEXIST") return res.sendFile(localPath);
+        throw error;
+      }
+
+      let restoredSize = 0;
+      try {
+        for (const part of manifest.parts) {
+          if (typeof part?.objectPath !== "string" || path.basename(part.objectPath) !== part.objectPath ||
+              !part.objectPath.startsWith(filename + ".part-") ||
+              !Number.isSafeInteger(part.size) || part.size < 1 || part.size > MAX_STORAGE_OBJECT_BYTES) {
+            throw new Error("Generated media manifest contains an invalid part.");
+          }
+          const bytes = await supabaseObjectRequest("GET", manifestRecord.bucket, part.objectPath);
+          if (bytes.length !== part.size) throw new Error("Generated media chunk size mismatch.");
+          await appendFile(localPath, bytes);
+          restoredSize += bytes.length;
+        }
+        if (restoredSize !== manifest.size) throw new Error("Restored generated media size mismatch.");
+      } catch (error) {
+        if (created) await unlink(localPath).catch(() => {});
+        throw error;
+      }
+      console.info("[storage] Restored requested generated media", filename, restoredSize, "bytes");
+      return res.sendFile(localPath);
+    }
+
+    const record = records.find(item => allowed(item) && item.filename === filename);
+    if (!record) return res.status(404).json({ error: "Generated media file not found." });
+    const bytes = await supabaseObjectRequest("GET", record.bucket, record.object_path);
+    if (Number(record.size) > 0 && bytes.length !== Number(record.size)) {
+      throw new Error("Generated media file size mismatch.");
+    }
+    await writeFile(localPath, bytes, { flag: "wx" }).catch(error => {
+      if (error.code !== "EEXIST") throw error;
+    });
+    console.info("[storage] Restored requested generated media", filename, bytes.length, "bytes");
+    return res.sendFile(localPath);
+  } catch (error) {
+    console.error("[storage] Could not restore requested media:", filename, error.message || error);
+    return res.status(503).json({ error: error.message || "Generated media could not be restored." });
+  }
+});
 app.use("/media", express.static(OUTPUT_DIR, { fallthrough: false, maxAge: "1h" }));
 app.get("/source/:storedName", async (req, res) => {
   const storedName = path.basename(req.params.storedName);
@@ -1487,7 +1561,6 @@ app.use((error, _req, res, _next) => {
 void (async () => {
   const restoreTasks = [
     ["uploaded video index", restoreVideoIndex],
-    ["generated media assets", restoreGeneratedAssets],
     ["processing jobs", restoreProcessingJobs]
   ];
   const failures = [];
