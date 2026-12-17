@@ -5,9 +5,14 @@ import path from "node:path";
 import { getProviderRetryDelayMs } from "./providerRetry.js";
 
 const CHUNK_SECONDS = Math.max(10, Math.min(20, Number(process.env.OPENAI_ASR_CHUNK_SECONDS) || 15));
-const PROVIDER = process.env.GROQ_API_KEY ? "Groq" : "OpenAI";
-const MODEL = PROVIDER === "Groq" ? (process.env.GROQ_ASR_MODEL || "whisper-large-v3") : (process.env.OPENAI_ASR_MODEL || "gpt-4o-mini-transcribe");
-const API_URL = PROVIDER === "Groq" ? "https://api.groq.com/openai/v1/audio/transcriptions" : "https://api.openai.com/v1/audio/transcriptions";
+const GEMINI_MODELS = (process.env.GEMINI_ASR_MODELS || process.env.GEMINI_ASR_MODEL || "gemini-2.5-flash,gemini-2.0-flash")
+  .split(",").map(value => value.trim()).filter(Boolean);
+const PROVIDERS = [
+  ...(process.env.GEMINI_API_KEY ? GEMINI_MODELS.map(model => ({ name: "Google Gemini", model, kind: "gemini", apiKey: process.env.GEMINI_API_KEY })) : []),
+  ...(process.env.GROQ_API_KEY ? [{ name: "Groq", model: process.env.GROQ_ASR_MODEL || "whisper-large-v3", kind: "groq", apiKey: process.env.GROQ_API_KEY }] : []),
+  ...(process.env.OPENAI_API_KEY && ((!process.env.GEMINI_API_KEY && !process.env.GROQ_API_KEY) || process.env.ASR_ALLOW_PAID_FALLBACK === "true")
+    ? [{ name: "OpenAI", model: process.env.OPENAI_ASR_MODEL || "gpt-4o-mini-transcribe", kind: "openai", apiKey: process.env.OPENAI_API_KEY }] : [])
+];
 
 function run(command, args, timeoutMs = 180000) {
   return new Promise((resolve, reject) => {
@@ -20,7 +25,7 @@ function run(command, args, timeoutMs = 180000) {
       child.kill("SIGTERM");
       killTimer = setTimeout(() => child.kill("SIGKILL"), 5000);
     }, timeoutMs);
-    const finish = (error) => {
+    const finish = error => {
       clearTimeout(timeout);
       clearTimeout(killTimer);
       if (error) reject(error);
@@ -52,135 +57,129 @@ export function evaluateOpenAITranscript(text, startMs, endMs) {
   if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
     return { candidate: null, reason: "invalid-timing" };
   }
-  return {
-    candidate: {
-      text: normalized,
-      startMs: Math.round(startMs),
-      endMs: Math.round(endMs),
-      confidence: null,
-      verification: "needs-review"
-    },
-    reason: "unscored-review"
-  };
+  return { candidate: { text: normalized, startMs: Math.round(startMs), endMs: Math.round(endMs), confidence: null, verification: "needs-review" }, reason: "unscored-review" };
 }
 
-async function transcribeChunk(bytes, filename, apiKey) {
+async function transcribeWithProvider(bytes, filename, provider) {
+  const prompt = "Transcribe only clearly audible speech exactly in its original language and writing system. This is likely dialogue from a Chinese-language film. Preserve names, numbers, titles, and wording. Do not translate, summarize, explain, infer missing words, or add sound descriptions. If speech is not clearly intelligible, omit it.";
+  let response;
+  if (provider.kind === "gemini") {
+    const url = "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(provider.model) + ":generateContent?key=" + encodeURIComponent(provider.apiKey);
+    const body = {
+      contents: [{ role: "user", parts: [
+        { text: prompt },
+        { inlineData: { mimeType: "audio/wav", data: bytes.toString("base64") } }
+      ] }],
+      generationConfig: { temperature: 0, maxOutputTokens: 4096 }
+    };
+    response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(120000) });
+  } else {
+    const form = new FormData();
+    form.set("file", new Blob([bytes], { type: "audio/wav" }), filename);
+    form.set("model", provider.model);
+    form.set("response_format", "json");
+    form.set("prompt", prompt);
+    if (provider.kind === "groq") form.set("language", process.env.GROQ_ASR_LANGUAGE || "zh");
+    else {
+      const languages = (process.env.OPENAI_ASR_LANGUAGES || "zh-cn").split(",").map(value => value.trim()).filter(Boolean);
+      for (const language of languages) form.append("languages[]", language);
+    }
+    const url = provider.kind === "groq"
+      ? "https://api.groq.com/openai/v1/audio/transcriptions"
+      : "https://api.openai.com/v1/audio/transcriptions";
+    response = await fetch(url, { method: "POST", headers: { Authorization: "Bearer " + provider.apiKey }, body: form, signal: AbortSignal.timeout(120000) });
+  }
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const detail = payload?.error?.message || payload?.message || "speech transcription request failed.";
+    const error = new Error(provider.name + " ASR " + provider.model + " (" + response.status + "): " + String(detail).slice(0, 500));
+    error.status = response.status;
+    error.retryAfter = response.headers.get("retry-after") || "";
+    throw error;
+  }
+  const transcript = provider.kind === "gemini"
+    ? (payload?.candidates?.[0]?.content?.parts || []).map(part => part.text || "").join("")
+    : payload.text;
+  if (typeof transcript !== "string") throw new Error(provider.name + " ASR returned no transcript text.");
+  return normalizeSpeech(transcript);
+}
+
+async function transcribeChunk(bytes, filename) {
+  if (!PROVIDERS.length) throw new Error("Set GEMINI_API_KEY, GROQ_API_KEY, or OPENAI_API_KEY to enable speech transcription.");
   let lastError;
-  for (let attempt = 1; attempt <= 5; attempt += 1) {
-    try {
-      const form = new FormData();
-      form.set("file", new Blob([bytes], { type: "audio/wav" }), filename);
-      form.set("model", MODEL);
-      form.set("response_format", "json");
-      form.set("prompt", "Transcribe the audible speech exactly in its original language and writing system. This is likely dialogue from a Chinese-language film. Preserve names, numbers, titles, and wording. Do not translate, summarize, explain, infer missing words, or add sound descriptions. If speech is not intelligible, omit it.");
-      if (PROVIDER === "Groq") {
-        form.set("language", process.env.GROQ_ASR_LANGUAGE || "zh");
-      } else {
-        const languages = (process.env.OPENAI_ASR_LANGUAGES || "zh-cn").split(",").map(value => value.trim()).filter(Boolean);
-        for (const language of languages) form.append("languages[]", language);
+  for (const provider of PROVIDERS) {
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      try {
+        const text = await transcribeWithProvider(bytes, filename, provider);
+        console.info("[ASR] Provider succeeded:", provider.name, "model:", provider.model);
+        return { text, provider: provider.name, model: provider.model };
+      } catch (error) {
+        lastError = error;
+        console.warn("[ASR] Provider failed:", provider.name, "model:", provider.model, error.message || error);
+        const retryable = error.status === 429 || error.status === 408 || error.status >= 500 || !error.status;
+        if (!retryable || attempt === 3 || error.status === 400 || error.status === 401 || error.status === 403) break;
+        const waitMs = getProviderRetryDelayMs(error.status, error.message || "", error.retryAfter || "", attempt);
+        await new Promise(resolve => setTimeout(resolve, Math.min(waitMs, 30000)));
       }
-      const response = await fetch(API_URL, {
-        method: "POST",
-        headers: { Authorization: "Bearer " + apiKey },
-        body: form,
-        signal: AbortSignal.timeout(120000)
-      });
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        const detail = payload?.error?.message || "speech transcription request failed.";
-        const error = new Error("ASR (" + response.status + "): " + detail.slice(0, 500));
-        error.status = response.status;
-        if ((response.status === 429 || response.status >= 500) && attempt < 5) {
-          lastError = error;
-          const waitMs = getProviderRetryDelayMs(response.status, detail, response.headers.get("retry-after"), attempt);
-          console.warn("[ASR] Provider rate limit; retrying after", Math.ceil(waitMs / 1000), "seconds.");
-          await new Promise(resolve => setTimeout(resolve, waitMs));
-          continue;
-        }
-        throw error;
-      }
-      if (typeof payload.text !== "string") throw new Error("speech transcription response did not contain text.");
-      return normalizeSpeech(payload.text);
-    } catch (error) {
-      lastError = error;
-      if (attempt < 5 && (!error.status || error.status >= 500 || error.status === 429)) {
-        const waitMs = getProviderRetryDelayMs(error.status, error.message || "", "", attempt);
-        await new Promise(resolve => setTimeout(resolve, waitMs));
-        continue;
-      }
-      throw error;
     }
   }
-  throw lastError || new Error("ASR failed.");
+  throw lastError || new Error("All configured ASR providers failed.");
 }
 
 async function hasAudioStream(videoPath) {
   return new Promise((resolve, reject) => {
-    const child = spawn("ffprobe", [
-      "-v", "error", "-select_streams", "a:0",
-      "-show_entries", "stream=codec_type",
-      "-of", "default=noprint_wrappers=1:nokey=1", videoPath
-    ], { stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
+    const child = spawn("ffprobe", ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_type", "-of", "default=noprint_wrappers=1:nokey=1", videoPath], { stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "", stderr = "";
     child.stdout.on("data", chunk => { stdout += chunk.toString(); });
     child.stderr.on("data", chunk => { stderr = (stderr + chunk.toString()).slice(-2000); });
     child.on("error", reject);
-    child.on("close", code => {
-      if (code !== 0) reject(new Error("Could not inspect source audio stream: " + stderr));
-      else resolve(stdout.trim().split(/\s+/u).includes("audio"));
-    });
+    child.on("close", code => code !== 0 ? reject(new Error("Could not inspect source audio stream: " + stderr)) : resolve(stdout.trim().split(/\s+/u).includes("audio")));
   });
 }
 
-export async function transcribeClearSpeech(videoPath, onProgress = () => {}) {
-  const apiKey = PROVIDER === "Groq" ? process.env.GROQ_API_KEY : process.env.OPENAI_API_KEY;
-  if (!apiKey) throw new Error("Set GROQ_API_KEY or OPENAI_API_KEY to enable speech transcription.");
-  const audioPresent = await hasAudioStream(videoPath);
-  if (!audioPresent) {
-    throw new Error("This video has no audio track. ASR cannot transcribe speech from a silent video. Upload the original video with its audio, or use a separate audio file.");
-  }
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "cinema-vault-" + PROVIDER.toLowerCase() + "-asr-"));
+export async function transcribeClearSpeech(videoPath, onProgress = () => {}, resumeState = {}) {
+  if (!PROVIDERS.length) throw new Error("Set GEMINI_API_KEY, GROQ_API_KEY, or OPENAI_API_KEY to enable speech transcription.");
+  if (!await hasAudioStream(videoPath)) throw new Error("This video has no audio track. ASR cannot transcribe speech from a silent video.");
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "cinema-vault-asr-"));
   try {
     const wavPattern = path.join(tempDir, "chunk-%04d.wav");
     console.info("[ASR] Extracting mono 16 kHz audio for speech transcription.");
-    await run("ffmpeg", [
-      "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", videoPath,
-      "-vn", "-af", "highpass=f=70,lowpass=f=7600,loudnorm=I=-18:TP=-2:LRA=11",
-      "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
-      "-f", "segment", "-segment_time", String(CHUNK_SECONDS), "-reset_timestamps", "1",
-      wavPattern
-    ], 240000);
+    await run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", videoPath, "-vn", "-af", "highpass=f=70,lowpass=f=7600,loudnorm=I=-18:TP=-2:LRA=11", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-f", "segment", "-segment_time", String(CHUNK_SECONDS), "-reset_timestamps", "1", wavPattern], 240000);
     const files = (await readdir(tempDir)).filter(name => /^chunk-\d{4}\.wav$/u.test(name)).sort();
     if (!files.length) throw new Error("FFmpeg did not produce any audio chunks.");
-    const segments = [];
-    let totalAudioBytes = 0;
-    let rejectedNonSpeech = 0;
+    const segments = Array.isArray(resumeState.segments) ? resumeState.segments.slice() : [];
+    const completedChunks = Math.max(0, Math.min(files.length, Number(resumeState.completedChunks) || 0));
+    let totalAudioBytes = Number(resumeState.totalAudioBytes) || 0;
+    let rejectedNonSpeech = Number(resumeState.rejectedNonSpeech) || 0;
+    const providersUsed = new Set(Array.isArray(resumeState.providersUsed) ? resumeState.providersUsed : []);
+    const modelsUsed = new Set(Array.isArray(resumeState.modelsUsed) ? resumeState.modelsUsed : []);
     for (let index = 0; index < files.length; index += 1) {
       const filename = files[index];
       const bytes = await readFile(path.join(tempDir, filename));
+      if (index < completedChunks) continue;
       totalAudioBytes += bytes.length;
-      if (bytes.length < 1024) {
-        console.warn("[ASR] Skipping an unexpectedly short audio chunk:", filename, bytes.length, "bytes");
-        continue;
-      }
+      if (bytes.length < 1024) throw new Error("ASR audio chunk " + (index + 1) + " is incomplete (" + bytes.length + " bytes); it was not silently skipped.");
       const startMs = index * CHUNK_SECONDS * 1000;
       const endMs = startMs + CHUNK_SECONDS * 1000;
       onProgress({ stage: "transcribing", progress: Math.min(95, Math.round(index / files.length * 95)), completedClips: index, totalClips: files.length });
-      const text = await transcribeChunk(bytes, filename, apiKey);
-      const evaluated = evaluateOpenAITranscript(text, startMs, endMs);
+      const result = await transcribeChunk(bytes, filename);
+      providersUsed.add(result.provider); modelsUsed.add(result.model);
+      const evaluated = evaluateOpenAITranscript(result.text, startMs, endMs);
       if (!evaluated.candidate) {
         if (evaluated.reason === "non-speech") rejectedNonSpeech += 1;
-        continue;
+      } else {
+        segments.push(evaluated.candidate);
       }
-      segments.push(evaluated.candidate);
-      console.info("[ASR] ASR chunk", index + 1, "/", files.length, "transcribed; manual verification required.");
+      const checkpoint = { completedChunks: index + 1, segments, totalAudioBytes, rejectedNonSpeech, providersUsed: Array.from(providersUsed), modelsUsed: Array.from(modelsUsed) };
+      onProgress({ stage: "transcribing", progress: Math.min(95, Math.round(((index + 1) / files.length) * 95)), completedClips: index + 1, totalClips: files.length, checkpoint });
+      console.info("[ASR] Chunk", index + 1, "/", files.length, "saved; manual verification required.");
     }
     onProgress({ stage: "completed", progress: 100, completedClips: files.length, totalClips: files.length });
     return {
-      engine: "Groq Whisper / OpenAI Transcription",
-      model: MODEL,
-      languageMode: PROVIDER === "Groq" ? (process.env.GROQ_ASR_LANGUAGE || "zh") : (process.env.OPENAI_ASR_LANGUAGES || "automatic"),
+      engine: "Google Gemini / Groq Whisper / OpenAI ASR",
+      provider: Array.from(providersUsed).join(" -> "),
+      model: Array.from(modelsUsed).join(" -> "),
+      languageMode: process.env.GROQ_ASR_LANGUAGE || "automatic",
       chunkSeconds: CHUNK_SECONDS,
       reviewRequired: segments.length > 0,
       segments,
@@ -191,7 +190,8 @@ export async function transcribeClearSpeech(videoPath, onProgress = () => {}) {
       extractedAudioBytes: totalAudioBytes,
       rejectedOrUnscoredSegments: rejectedNonSpeech,
       rejectedNonSpeech,
-      note: "OpenAI transcript chunks have approximate chunk-level timing and no token confidence scores. Every candidate is marked needs-review and must be checked against the original audio before it can be used as verified original script."
+      checkpoint: { completedChunks: files.length, segments, totalAudioBytes, rejectedNonSpeech, providersUsed: Array.from(providersUsed), modelsUsed: Array.from(modelsUsed) },
+      note: "Audio transcripts are unverified candidates. Every candidate requires review against the original audio; inaudible or uncertain speech is omitted."
     };
   } catch (error) {
     console.error("[ASR] speech transcription failed:", error.message || error);
