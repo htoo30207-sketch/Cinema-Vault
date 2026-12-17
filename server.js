@@ -601,6 +601,7 @@ app.post("/api/videos/:videoId/ocr", async (req, res) => {
   try {
     await ensureVideoAvailable(video);
     const result = await enqueueProcessing(() => extractClearSubtitleText(video.path, interval), "Tesseract OCR subtitle extraction");
+    console.info("[OCR] Extraction completed", req.params.videoId, "frames", result.sampledFrames, "cues", result.cues.length, "confidence", result.confidenceThreshold, "confirmations", result.minimumConfirmations);
     return res.json({
       extraction: {
         engine: "Tesseract OCR",
