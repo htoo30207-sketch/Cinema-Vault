@@ -101,7 +101,7 @@ export function parseTesseractTsv(tsv, timestampSeconds) {
     .filter(entry => entry.text.length > 1 && entry.confidence >= MIN_OCR_CONFIDENCE);
 }
 
-export async function extractClearSubtitleText(videoPath, intervalSeconds = 2) {
+export async function extractClearSubtitleText(videoPath, intervalSeconds = 2, onProgress = () => {}) {
   const startedAt = Date.now();
   const overallTimeoutMs = 300000;
   const perFrameTimeoutMs = 30000;
@@ -121,6 +121,7 @@ export async function extractClearSubtitleText(videoPath, intervalSeconds = 2) {
     const candidates = new Map();
     const confirmed = new Map();
     console.info("[OCR] Frames extracted", files.length, "interval", intervalSeconds, "seconds");
+    onProgress({ stage: "recognizing", progress: 5, processedFrames: 0, totalFrames: files.length });
 
     for (let index = 0; index < files.length; index += 1) {
       const remaining = remainingMs();
@@ -128,6 +129,7 @@ export async function extractClearSubtitleText(videoPath, intervalSeconds = 2) {
       const timestampSeconds = index * intervalSeconds;
       const frameStartedAt = Date.now();
       const tsv = await run("tesseract", [path.join(tempDir, files[index]), "stdout", "-l", process.env.TESSERACT_LANGUAGES || "mya+chi_sim+eng", "--psm", "6", "-c", "preserve_interword_spaces=1", "tsv"], Math.min(perFrameTimeoutMs, remaining));
+      onProgress({ stage: "recognizing", progress: Math.min(99, 5 + Math.floor(((index + 1) / Math.max(1, files.length)) * 94)), processedFrames: index + 1, totalFrames: files.length });
       if ((index + 1) % 5 === 0 || index === files.length - 1) {
         console.info("[OCR] Processed frame", index + 1, "of", files.length, "in", Math.round((Date.now() - frameStartedAt) / 1000), "seconds; elapsed", Math.round((Date.now() - startedAt) / 1000), "seconds; confirmed cues", confirmed.size);
       }
@@ -184,6 +186,7 @@ export async function extractClearSubtitleText(videoPath, intervalSeconds = 2) {
       }
     }
 
+    onProgress({ stage: "completed", progress: 100, processedFrames: files.length, totalFrames: files.length });
     return {
       cues: [...confirmed.values()].sort((a, b) => a.timestampSeconds - b.timestampSeconds),
       sampledFrames: files.length,
