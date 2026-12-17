@@ -68,7 +68,7 @@ function responseText(payload) {
 }
 
 async function recognizeFrames(frames, apiKey) {
-  const content = [{ type: PROVIDER === "Groq" ? "text" : "input_text", text: "Read only clearly visible subtitle text from each numbered video frame. Copy original characters exactly. Do not translate, infer, repair, paraphrase, or describe images. If absent, blurred, cut off, or uncertain, return empty text. Return JSON only as {\\"frames\\":[{\\"id\\":1,\\"text\\":\\"...\\"}]}." }];
+  const content = [{ type: PROVIDER === "Groq" ? "text" : "input_text", text: 'Read only clearly visible subtitle text from each numbered video frame. Copy original characters exactly. Do not translate, infer, repair, paraphrase, or describe images. If absent, blurred, cut off, or uncertain, return empty text. Return JSON only as {"frames":[{"id":1,"text":"..."}]}.' }];
   for (const frame of frames) {
     const bytes = await readFile(frame.path);
     content.push({ type: PROVIDER === "Groq" ? "text" : "input_text", text: "Frame id " + frame.id + ", video timestamp " + frame.timestampSeconds + " seconds:" });
