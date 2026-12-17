@@ -1,6 +1,6 @@
 FROM node:20-bookworm-slim
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg python3 python3-pip ca-certificates fonts-noto-core fonts-noto-extra fontconfig && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg python3 python3-pip ca-certificates fonts-noto-core fonts-noto-extra fontconfig tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng && tesseract --list-langs | grep -q chi_sim && rm -rf /var/lib/apt/lists/*
 RUN python3 -m pip install --break-system-packages --no-cache-dir edge-tts
 COPY package*.json ./
 RUN npm install

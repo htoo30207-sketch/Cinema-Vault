@@ -23,7 +23,7 @@ jobs:
       - name: Install video, OCR, and speech test tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg jq espeak-ng fonts-noto-cjk
+          sudo apt-get install -y ffmpeg jq espeak-ng fonts-noto-cjk tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng
 
       - name: Wait for this exact commit to become Railway Live
         env:
@@ -69,6 +69,16 @@ jobs:
           ffprobe -v error -show_entries format=duration,size:stream=codec_type,codec_name \
             -of json positive-ocr-asr-test.mp4 | tee source-media-info.json
 
+      - name: Verify local Chinese Tesseract can read the fixture subtitle
+        run: |
+          set -euo pipefail
+          ffmpeg -hide_banner -loglevel error -ss 1 -i positive-ocr-asr-test.mp4 \
+            -vf "crop=iw:ih*0.5:0:ih*0.5,scale=w='min(1024,iw)':h=-2:flags=lanczos,format=gray,eq=contrast=1.12:brightness=0.01" \
+            -frames:v 1 tesseract-fixture.jpg
+          tesseract tesseract-fixture.jpg stdout -l chi_sim+eng --psm 6 | tee tesseract-fixture.txt
+          grep -q "他终于回到了家" tesseract-fixture.txt
+          echo "PASS: local Chinese Tesseract reads the same preprocessed subtitle frame used by the server."
+
       - name: Upload the positive test fixture
         run: |
           set -euo pipefail
@@ -80,7 +90,7 @@ jobs:
           echo "VIDEO_ID=$VIDEO_ID" >> "$GITHUB_ENV"
           jq . upload-response.json
 
-      - name: Verify live Vision OCR extracts confirmed Chinese subtitles
+      - name: Verify live OCR extracts confirmed Chinese subtitles with local fallback
         run: |
           set -euo pipefail
           status="$(curl -sS --max-time 120 -o ocr-start.json -w '%{http_code}' \
@@ -101,12 +111,12 @@ jobs:
           done
           test "$completed" -eq 1
           jq '.job.extraction' ocr-response.json
-          jq -e '.job.extraction.engine == "Vision OCR"' ocr-response.json
+          jq -e '.job.extraction.engine | test("^(Vision OCR|Tesseract OCR|Hybrid OCR)$")' ocr-response.json
           jq -e '.job.extraction.sampledFrames >= 8' ocr-response.json
           jq -e '.job.extraction.minimumConfirmations == 2' ocr-response.json
           jq -e '(.job.extraction.cues | length) > 0' ocr-response.json
           jq -e 'any(.job.extraction.cues[]; .text | test("他|终于|回|到|家"))' ocr-response.json
-          echo "PASS: OCR returned Chinese text confirmed across adjacent frames."
+          echo "PASS: OCR returned Chinese text confirmed across adjacent frames using Vision or local Tesseract."
 
       - name: Verify live ASR extracts Mandarin speech as review-required candidates
         run: |
