@@ -8,6 +8,17 @@ const MODEL = PROVIDER === "Groq" ? (process.env.GROQ_OCR_MODEL || "qwen/qwen3.8
 const API_URL = PROVIDER === "Groq" ? "https://api.groq.com/openai/v1/chat/completions" : "https://api.openai.com/v1/responses";
 const MAX_FRAMES = 600;
 const FRAMES_PER_REQUEST = PROVIDER === "Groq" ? 1 : 4;
+// Groq's free vision tier has a low input-token-per-minute ceiling. A single
+// 1024px frame can consume roughly 2k tokens, so pace requests to stay below
+// the common 7k TPM limit instead of exhausting all retries in a burst.
+const GROQ_REQUEST_INTERVAL_MS = Math.max(10000, Number(process.env.GROQ_OCR_MIN_INTERVAL_MS) || 22000);
+let lastGroqRequestAt = 0;
+async function waitForGroqRequestSlot() {
+  if (PROVIDER !== "Groq") return;
+  const waitMs = Math.max(0, GROQ_REQUEST_INTERVAL_MS - (Date.now() - lastGroqRequestAt));
+  if (waitMs > 0) await new Promise(resolve => setTimeout(resolve, waitMs));
+  lastGroqRequestAt = Date.now();
+}
 
 function run(command, args, timeoutMs = 180000) {
   return new Promise((resolve, reject) => {
@@ -79,6 +90,7 @@ async function recognizeFrames(frames, apiKey) {
   for (let attempt = 1; attempt <= 5; attempt += 1) {
     try {
       const body = PROVIDER === "Groq" ? { model: MODEL, messages: [{ role: "user", content }], temperature: 0, max_completion_tokens: 3000, response_format: { type: "json_object" } } : { model: MODEL, input: [{ role: "user", content }], text: { format: { type: "json_schema", name: "frame_subtitle_ocr", strict: true, schema: { type: "object", additionalProperties: false, properties: { frames: { type: "array", items: { type: "object", additionalProperties: false, properties: { id: { type: "integer" }, text: { type: "string" } }, required: ["id", "text"] } } }, required: ["frames"] } } }, max_output_tokens: 3000 };
+      await waitForGroqRequestSlot();
       const response = await fetch(API_URL, { method: "POST", headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(120000) });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) { const error = new Error(PROVIDER + " OCR (" + response.status + "): " + (payload?.error?.message || "Vision request failed.").slice(0, 500)); error.status = response.status; if ((response.status === 429 || response.status >= 500) && attempt < 5) {
