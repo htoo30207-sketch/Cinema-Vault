@@ -108,7 +108,15 @@ async function recognizeFrames(frames, apiKey) {
       const raw = PROVIDER === "Groq" ? payload?.choices?.[0]?.message?.content : responseText(payload);
       if (typeof raw !== "string" || !raw.trim()) throw new Error(PROVIDER + " OCR returned an empty response.");
       const parsed = JSON.parse(raw.replace(/^\\uFEFF/u, "").replace(/^\x60\x60\x60(?:json)?\s*/iu, "").replace(/\s*\x60\x60\x60$/u, ""));
-      if (!Array.isArray(parsed.frames) || parsed.frames.length !== frames.length) throw new Error(PROVIDER + " OCR frame count did not match the request.");
+      if (!Array.isArray(parsed.frames)) throw new Error(PROVIDER + " OCR did not return a frames array.");
+      // Groq can return an empty or over-complete frames array for one image.
+      // Treat absent or ambiguous output as unreadable, never as extracted text.
+      if (PROVIDER === "Groq" && frames.length === 1 && parsed.frames.length !== 1) {
+        const match = parsed.frames.find(item => item && item.id === frames[0].id);
+        const candidate = match || (parsed.frames.length === 1 ? parsed.frames[0] : null);
+        return [candidate && typeof candidate.text === "string" ? normalizeCue(candidate.text) : ""];
+      }
+      if (parsed.frames.length !== frames.length) throw new Error(PROVIDER + " OCR frame count did not match the request.");
       const byId = new Map();
       for (const item of parsed.frames) { if (!Number.isSafeInteger(item.id) || typeof item.text !== "string" || byId.has(item.id)) throw new Error(PROVIDER + " OCR returned invalid frame data."); byId.set(item.id, normalizeCue(item.text)); }
       return frames.map(frame => byId.get(frame.id) || "");

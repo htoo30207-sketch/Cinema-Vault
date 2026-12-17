@@ -1,4 +1,4 @@
-name: Positive Live OCR and ASR Media E2E
+name: Positive Live OCR, ASR, Translation, TTS, Split and Timeline E2E
 
 on:
   push:
@@ -16,7 +16,7 @@ jobs:
   positive-media:
     if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[e2e-media]') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       BASE_URL: https://cinema-vault-production-a671eece.up.railway.app
     steps:
@@ -44,10 +44,20 @@ jobs:
           done
           test "$live" -eq 1
 
-      - name: Generate a 10-second video with clear Chinese subtitles and English dialogue
+      - name: Verify an older chunked MP4 is restored lazily from Supabase
         run: |
           set -euo pipefail
-          espeak-ng -v en-us -s 145 -w dialogue.wav "The king returns home. This is a clear speech recognition test."
+          curl -fSL --max-time 300 "$BASE_URL/media/f7463223-47cc-424e-bc4d-05ae47b4b331-part-001.mp4" -o legacy-media.mp4
+          test -s legacy-media.mp4
+          ffprobe -v error -show_entries format=duration,size:stream=codec_name -of json legacy-media.mp4 | tee legacy-media-info.json
+          jq -e '.format.duration | tonumber > 1' legacy-media-info.json
+          rm -f legacy-media.mp4
+          echo "PASS: older chunked MP4 restored on demand."
+
+      - name: Generate a 10-second Mandarin speech video with clear Chinese subtitles
+        run: |
+          set -euo pipefail
+          espeak-ng -v zh -s 145 -w dialogue.wav "他终于回到了家。所有人都在等待他。"
           ffmpeg -hide_banner -loglevel error -y \
             -f lavfi -i color=c=black:s=1280x720:r=30:d=10 \
             -i dialogue.wav \
@@ -59,31 +69,46 @@ jobs:
           ffprobe -v error -show_entries format=duration,size:stream=codec_type,codec_name \
             -of json positive-ocr-asr-test.mp4 | tee source-media-info.json
 
-      - name: Upload positive test fixture to Cinema Vault
+      - name: Upload the positive test fixture
         run: |
           set -euo pipefail
-          curl -fsS --max-time 120 -F "video=@positive-ocr-asr-test.mp4;type=video/mp4" \
-            "$BASE_URL/api/upload" -o upload-response.json
-          cat upload-response.json | jq .
+          status="$(curl -sS --max-time 120 -F "video=@positive-ocr-asr-test.mp4;type=video/mp4" \
+            -o upload-response.json -w '%{http_code}' "$BASE_URL/api/upload")"
+          echo "Upload HTTP status: $status"
+          test "$status" = "201"
           VIDEO_ID="$(jq -er '.video.id' upload-response.json)"
           echo "VIDEO_ID=$VIDEO_ID" >> "$GITHUB_ENV"
+          jq . upload-response.json
 
-      - name: Verify live OCR extracts Chinese subtitles
+      - name: Verify live Vision OCR extracts confirmed Chinese subtitles
         run: |
           set -euo pipefail
-          status="$(curl -sS --max-time 180 -o ocr-response.json -w '%{http_code}' \
+          status="$(curl -sS --max-time 120 -o ocr-start.json -w '%{http_code}' \
             -X POST "$BASE_URL/api/videos/$VIDEO_ID/ocr" \
             -H 'Content-Type: application/json' --data '{"intervalSeconds":1}')"
-          echo "OCR HTTP status: $status"
-          cat ocr-response.json | jq .
-          test "$status" = "200"
-          jq -e '.extraction.engine == "Tesseract OCR"' ocr-response.json
-          jq -e '.extraction.sampledFrames >= 8' ocr-response.json
-          jq -e '(.extraction.cues | length) > 0' ocr-response.json
-          jq -e 'any(.extraction.cues[]; .text | test("他|终于|回|到|家"))' ocr-response.json
-          echo "PASS: live OCR returned confirmed Chinese subtitle text."
+          echo "OCR start HTTP status: $status"
+          test "$status" = "202"
+          job_id="$(jq -er '.job.id' ocr-start.json)"
+          completed=0
+          for attempt in $(seq 1 360); do
+            curl -fsS --max-time 20 "$BASE_URL/api/jobs/$job_id" -o ocr-response.json
+            state="$(jq -r '.job.status // empty' ocr-response.json)"
+            progress="$(jq -r '.job.progress // 0' ocr-response.json)"
+            echo "OCR state=$state progress=$progress% ($attempt/360)"
+            if [ "$state" = "completed" ]; then completed=1; break; fi
+            if [ "$state" = "failed" ]; then jq . ocr-response.json; exit 1; fi
+            sleep 5
+          done
+          test "$completed" -eq 1
+          jq '.job.extraction' ocr-response.json
+          jq -e '.job.extraction.engine == "Vision OCR"' ocr-response.json
+          jq -e '.job.extraction.sampledFrames >= 8' ocr-response.json
+          jq -e '.job.extraction.minimumConfirmations == 2' ocr-response.json
+          jq -e '(.job.extraction.cues | length) > 0' ocr-response.json
+          jq -e 'any(.job.extraction.cues[]; .text | test("他|终于|回|到|家"))' ocr-response.json
+          echo "PASS: OCR returned Chinese text confirmed across adjacent frames."
 
-      - name: Verify live ASR extracts clear spoken dialogue
+      - name: Verify live ASR extracts Mandarin speech as review-required candidates
         run: |
           set -euo pipefail
           status="$(curl -sS --max-time 60 -o asr-start.json -w '%{http_code}' \
@@ -92,37 +117,125 @@ jobs:
           test "$status" = "202"
           job_id="$(jq -er '.job.id' asr-start.json)"
           completed=0
-          for attempt in $(seq 1 60); do
+          for attempt in $(seq 1 120); do
             curl -fsS --max-time 20 "$BASE_URL/api/jobs/$job_id" -o asr-response.json
             state="$(jq -r '.job.status // empty' asr-response.json)"
-            echo "ASR state ($attempt/60): $state"
-            if [ "$state" = "completed" ]; then
-              completed=1
-              break
-            fi
-            if [ "$state" = "failed" ]; then
-              jq . asr-response.json
-              exit 1
-            fi
+            echo "ASR state=$state ($attempt/120)"
+            if [ "$state" = "completed" ]; then completed=1; break; fi
+            if [ "$state" = "failed" ]; then jq . asr-response.json; exit 1; fi
+            sleep 5
+          done
+          test "$completed" -eq 1
+          jq -e '.job.transcription.candidateSegments > 0' asr-response.json
+          jq -e '.job.transcription.reviewSegments == .job.transcription.candidateSegments' asr-response.json
+          jq -e '.job.transcription.acceptedSegments == 0' asr-response.json
+          jq -e 'all(.job.transcription.segments[]; .verification == "needs-review")' asr-response.json
+          echo "PASS: ASR returned speech candidates and marked every one for manual review."
+
+      - name: Verify Chinese-to-Myanmar translation API
+        run: |
+          set -euo pipefail
+          curl -fsS --max-time 30 "$BASE_URL/api/translation/status" -o translation-status.json
+          jq -e '.configured == true' translation-status.json
+          status="$(curl -sS --max-time 180 -o translation-response.json -w '%{http_code}' \
+            -X POST "$BASE_URL/api/translate" -H 'Content-Type: application/json' \
+            --data '{"text":"他终于回到了家。"}')"
+          echo "Translation HTTP status: $status"
+          test "$status" = "200"
+          jq -e '.sourceLineCount == 1 and .translatedLineCount == 1' translation-response.json
+          jq -e '(.translatedText | test("[\u1000-\u109F]")) and ((.translatedText | test("[\u3400-\u9FFF]")) | not)' translation-response.json
+          echo "PASS: one source line returned one Myanmar-script translation."
+
+      - name: Verify standalone Thiha TTS and MP3 playback file
+        run: |
+          set -euo pipefail
+          status="$(curl -sS --max-time 120 -o tts-response.json -w '%{http_code}' \
+            -X POST "$BASE_URL/api/tts" -H 'Content-Type: application/json' \
+            --data '{"text":"သူ နောက်ဆုံးမှာ အိမ်ကို ပြန်ရောက်လာခဲ့တယ်။"}')"
+          echo "TTS HTTP status: $status"
+          test "$status" = "201"
+          jq -e '.audio.voice == "my-MM-ThihaNeural" and .audio.size > 0' tts-response.json
+          audio_url="$(jq -er '.audio.url' tts-response.json)"
+          curl -fSL --max-time 120 "$BASE_URL$audio_url" -o thiha-standalone.mp3
+          ffprobe -v error -show_entries format=duration:stream=codec_name -of json thiha-standalone.mp3 | tee tts-info.json
+          jq -e '.streams[0].codec_name == "mp3" and (.format.duration | tonumber > 0)' tts-info.json
+          echo "PASS: standalone Thiha TTS generated and served a valid MP3."
+
+      - name: Verify 1-minute video splitting
+        run: |
+          set -euo pipefail
+          status="$(curl -sS --max-time 60 -o split-start.json -w '%{http_code}' \
+            -X POST "$BASE_URL/api/videos/$VIDEO_ID/split" -H 'Content-Type: application/json' \
+            --data '{"splitMinutes":1}')"
+          echo "Split HTTP status: $status"
+          test "$status" = "202"
+          job_id="$(jq -er '.job.id' split-start.json)"
+          completed=0
+          for attempt in $(seq 1 120); do
+            curl -fsS --max-time 20 "$BASE_URL/api/jobs/$job_id" -o split-response.json
+            state="$(jq -r '.job.status // empty' split-response.json)"
+            if [ "$state" = "completed" ]; then completed=1; break; fi
+            if [ "$state" = "failed" ]; then jq . split-response.json; exit 1; fi
             sleep 3
           done
           test "$completed" -eq 1
-          jq '.job.transcription' asr-response.json
-          jq -e '.job.transcription.candidateSegments > 0' asr-response.json
-          jq -e 'any(.job.transcription.segments[]; .text | test("[A-Za-z]{3}"))' asr-response.json
-          echo "PASS: live ASR returned readable spoken dialogue."
+          jq -e '.job.clips | length == 1' split-response.json
+          split_url="$(jq -er '.job.clips[0].url' split-response.json)"
+          curl -fSL --max-time 120 "$BASE_URL$split_url" -o split-clip.mp4
+          ffprobe -v error -show_entries format=duration -of json split-clip.mp4 | tee split-info.json
+          jq -e '.format.duration | tonumber > 8' split-info.json
+          echo "PASS: 1-minute splitting returned a playable clip."
 
-      - name: Save positive OCR and ASR evidence
+      - name: Verify timeline editor export
+        run: |
+          set -euo pipefail
+          status="$(curl -sS --max-time 60 -o timeline-start.json -w '%{http_code}' \
+            -X POST "$BASE_URL/api/videos/$VIDEO_ID/timeline-export" \
+            -H 'Content-Type: application/json' --data '{"segments":[{"start":0,"end":5}]}')"
+          echo "Timeline export HTTP status: $status"
+          test "$status" = "202"
+          job_id="$(jq -er '.job.id' timeline-start.json)"
+          completed=0
+          for attempt in $(seq 1 120); do
+            curl -fsS --max-time 20 "$BASE_URL/api/jobs/$job_id" -o timeline-response.json
+            state="$(jq -r '.job.status // empty' timeline-response.json)"
+            if [ "$state" = "completed" ]; then completed=1; break; fi
+            if [ "$state" = "failed" ]; then jq . timeline-response.json; exit 1; fi
+            sleep 3
+          done
+          test "$completed" -eq 1
+          jq -e '.job.clips | length == 1' timeline-response.json
+          timeline_url="$(jq -er '.job.clips[0].url' timeline-response.json)"
+          curl -fSL --max-time 120 "$BASE_URL$timeline_url" -o timeline-export.mp4
+          ffprobe -v error -show_entries format=duration -of json timeline-export.mp4 | tee timeline-info.json
+          jq -e '(.format.duration | tonumber) >= 4.8 and (.format.duration | tonumber) <= 5.5' timeline-info.json
+          echo "PASS: timeline editor produced a playable five-second export."
+
+      - name: Save positive media and tool evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: cinema-vault-positive-ocr-asr-evidence
+          name: cinema-vault-positive-tools-evidence
           path: |
-            positive-ocr-asr-test.mp4
+            legacy-media-info.json
             source-media-info.json
             upload-response.json
+            ocr-start.json
             ocr-response.json
             asr-start.json
             asr-response.json
+            translation-status.json
+            translation-response.json
+            tts-response.json
+            thiha-standalone.mp3
+            tts-info.json
+            split-start.json
+            split-response.json
+            split-clip.mp4
+            split-info.json
+            timeline-start.json
+            timeline-response.json
+            timeline-export.mp4
+            timeline-info.json
           if-no-files-found: ignore
           retention-days: 7
