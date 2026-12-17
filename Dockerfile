@@ -5,9 +5,9 @@ RUN python3 -m pip install --break-system-packages --no-cache-dir edge-tts
 RUN git clone --depth 1 https://github.com/ggml-org/whisper.cpp.git /opt/whisper.cpp \
     && cmake -S /opt/whisper.cpp -B /opt/whisper.cpp/build -DCMAKE_BUILD_TYPE=Release \
     && cmake --build /opt/whisper.cpp/build --config Release -j2 \
-    && sh /opt/whisper.cpp/models/download-ggml-model.sh tiny
+    && sh /opt/whisper.cpp/models/download-ggml-model.sh tiny-q5_1
 ENV WHISPER_BIN=/opt/whisper.cpp/build/bin/whisper-cli
-ENV WHISPER_MODEL=/opt/whisper.cpp/models/ggml-tiny.bin
+ENV WHISPER_MODEL=/opt/whisper.cpp/models/ggml-tiny-q5_1.bin
 COPY package*.json ./
 RUN npm install
 COPY . .
