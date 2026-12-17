@@ -86,8 +86,8 @@ export async function transcribeClearSpeech(videoPath) {
     for (const segment of rawSegments) {
       const text = normalizeSpeech(segment.text);
       const tokens = Array.isArray(segment.tokens) ? segment.tokens : [];
-      const probabilities = tokens.map(token => Number(token.p)).filter(Number.isFinite);
-      if (!text || !probabilities.length) {
+      const probabilities = tokens.map(token => Number(token?.p));
+      if (!text || !tokens.length || probabilities.some(value => !Number.isFinite(value) || value < 0 || value > 1)) {
         rejectedLowConfidence += 1;
         continue;
       }
