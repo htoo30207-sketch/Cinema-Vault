@@ -1493,17 +1493,10 @@ app.get("/media/:filename", async (req, res) => {
         throw new Error("Generated media chunk manifest is invalid.");
       }
 
-      let created = false;
+      const tempPath = localPath + "." + randomUUID() + ".tmp";
       try {
-        await writeFile(localPath, Buffer.alloc(0), { flag: "wx" });
-        created = true;
-      } catch (error) {
-        if (error.code === "EEXIST") return res.sendFile(localPath);
-        throw error;
-      }
-
-      let restoredSize = 0;
-      try {
+        await writeFile(tempPath, Buffer.alloc(0), { flag: "wx" });
+        let restoredSize = 0;
         for (const part of manifest.parts) {
           if (typeof part?.objectPath !== "string" || path.basename(part.objectPath) !== part.objectPath ||
               !part.objectPath.startsWith(filename + ".part-") ||
@@ -1512,15 +1505,16 @@ app.get("/media/:filename", async (req, res) => {
           }
           const bytes = await supabaseObjectRequest("GET", manifestRecord.bucket, part.objectPath);
           if (bytes.length !== part.size) throw new Error("Generated media chunk size mismatch.");
-          await appendFile(localPath, bytes);
+          await appendFile(tempPath, bytes);
           restoredSize += bytes.length;
         }
         if (restoredSize !== manifest.size) throw new Error("Restored generated media size mismatch.");
+        await rename(tempPath, localPath);
+        console.info("[storage] Restored requested generated media", filename, restoredSize, "bytes");
       } catch (error) {
-        if (created) await unlink(localPath).catch(() => {});
+        await unlink(tempPath).catch(() => {});
         throw error;
       }
-      console.info("[storage] Restored requested generated media", filename, restoredSize, "bytes");
       return res.sendFile(localPath);
     }
 
@@ -1530,9 +1524,14 @@ app.get("/media/:filename", async (req, res) => {
     if (Number(record.size) > 0 && bytes.length !== Number(record.size)) {
       throw new Error("Generated media file size mismatch.");
     }
-    await writeFile(localPath, bytes, { flag: "wx" }).catch(error => {
-      if (error.code !== "EEXIST") throw error;
-    });
+    const tempPath = localPath + "." + randomUUID() + ".tmp";
+    try {
+      await writeFile(tempPath, bytes, { flag: "wx" });
+      await rename(tempPath, localPath);
+    } catch (error) {
+      await unlink(tempPath).catch(() => {});
+      throw error;
+    }
     console.info("[storage] Restored requested generated media", filename, bytes.length, "bytes");
     return res.sendFile(localPath);
   } catch (error) {
