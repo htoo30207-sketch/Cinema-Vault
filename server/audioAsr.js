@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { getProviderRetryDelayMs } from "./providerRetry.js";
 
 const CHUNK_SECONDS = Math.max(10, Math.min(20, Number(process.env.OPENAI_ASR_CHUNK_SECONDS) || 15));
 const PROVIDER = process.env.GROQ_API_KEY ? "Groq" : "OpenAI";
@@ -65,7 +66,7 @@ export function evaluateOpenAITranscript(text, startMs, endMs) {
 
 async function transcribeChunk(bytes, filename, apiKey) {
   let lastError;
-  for (let attempt = 1; attempt <= 3; attempt += 1) {
+  for (let attempt = 1; attempt <= 5; attempt += 1) {
     try {
       const form = new FormData();
       form.set("file", new Blob([bytes], { type: "audio/wav" }), filename);
@@ -91,11 +92,7 @@ async function transcribeChunk(bytes, filename, apiKey) {
         error.status = response.status;
         if ((response.status === 429 || response.status >= 500) && attempt < 5) {
           lastError = error;
-          const retryText = String(detail).match(/try again in ([0-9.]+)s/i);
-          const retryHeader = Number(response.headers.get("retry-after"));
-          const waitMs = response.status === 429
-            ? Math.min(120000, Math.max(5000, retryHeader > 0 ? retryHeader * 1000 : retryText ? Number(retryText[1]) * 1000 + 1000 : attempt * 15000))
-            : attempt * 2000;
+          const waitMs = getProviderRetryDelayMs(response.status, detail, response.headers.get("retry-after"), attempt);
           console.warn("[ASR] Provider rate limit; retrying after", Math.ceil(waitMs / 1000), "seconds.");
           await new Promise(resolve => setTimeout(resolve, waitMs));
           continue;
@@ -107,10 +104,7 @@ async function transcribeChunk(bytes, filename, apiKey) {
     } catch (error) {
       lastError = error;
       if (attempt < 5 && (!error.status || error.status >= 500 || error.status === 429)) {
-        const retryText = String(error.message || "").match(/try again in ([0-9.]+)s/i);
-        const waitMs = error.status === 429
-          ? Math.min(120000, Math.max(5000, retryText ? Number(retryText[1]) * 1000 + 1000 : attempt * 15000))
-          : attempt * 2000;
+        const waitMs = getProviderRetryDelayMs(error.status, error.message || "", "", attempt);
         await new Promise(resolve => setTimeout(resolve, waitMs));
         continue;
       }

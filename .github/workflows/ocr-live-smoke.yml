@@ -94,8 +94,10 @@ jobs:
           jq -e '.job.extraction.sampledFrames >= 25' ocr-response.json
           jq -e '.job.extraction.minimumConfirmations == 2' ocr-response.json
           jq -e '(.job.extraction.cues | type) == "array"' ocr-response.json
-          jq -e '(.job.extraction.cues | length) == 0' ocr-response.json
-          echo "PASS: Vision OCR completed asynchronously and returned zero confirmed cues for this known no-subtitle fixture; uncertain one-frame text was not promoted."
+          jq -e '(.job.extraction.cues | length) > 0' ocr-response.json
+          jq -e 'any(.job.extraction.cues[]; .text | test("紫霄混元经"))' ocr-response.json
+          jq -e 'all(.job.extraction.cues[]; .verification == "vision-confirmed-consecutive-frames")' ocr-response.json
+          echo "PASS: Vision OCR extracted visible Chinese subtitles and only returned text confirmed across adjacent sampled frames."
 
       - name: Save OCR results and visual evidence
         if: always()
