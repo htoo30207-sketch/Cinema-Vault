@@ -1,0 +1,106 @@
+name: Local Tesseract Audit on Real 59s Source Video
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/local-tesseract-audit.yml"
+  pull_request:
+    paths:
+      - ".github/workflows/local-tesseract-audit.yml"
+      - "server/videoOcr.js"
+      - "Dockerfile"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tesseract-real-source-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Install FFmpeg and Chinese Tesseract
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng
+          tesseract --list-langs
+
+      - name: Download the exact live 59.988-second source video
+        run: |
+          set -euo pipefail
+          curl -fSL --retry 3 --retry-delay 2 \
+            "https://cinema-vault-production-a671eece.up.railway.app/source/e6dc720f-a329-4473-b96d-1be2fa75da69.mp4" \
+            -o source-59s.mp4
+          actual_size=$(stat -c '%s' source-59s.mp4)
+          test "$actual_size" = "26512561"
+          ffprobe -v error -show_entries format=duration,size -of json source-59s.mp4 | tee source-info.json
+          mkdir -p frames results
+
+      - name: Extract real subtitle frames and compare Tesseract preprocessing modes
+        run: |
+          set -euo pipefail
+          for ts in 26 28 30 32; do
+            ffmpeg -hide_banner -loglevel error -ss "$ts" -i source-59s.mp4 -frames:v 1 "frames/frame-${ts}-original.png"
+            ffmpeg -hide_banner -loglevel error -y -i "frames/frame-${ts}-original.png" \
+              -vf "crop=iw:ih*0.5:0:ih*0.5,scale=w=1024:h=-2:flags=lanczos,format=gray,eq=contrast=1.12:brightness=0.01" \
+              -frames:v 1 "frames/frame-${ts}-production.png"
+            ffmpeg -hide_banner -loglevel error -y -i "frames/frame-${ts}-original.png" \
+              -vf "crop=iw:ih*0.45:0:ih*0.55,scale=w=1600:h=-2:flags=lanczos,format=gray,eq=contrast=1.35:brightness=0.02,unsharp=5:5:1.0:5:5:0.0" \
+              -frames:v 1 "frames/frame-${ts}-upscale.png"
+            ffmpeg -hide_banner -loglevel error -y -i "frames/frame-${ts}-original.png" \
+              -vf "scale=w=1600:h=-2:flags=lanczos,format=gray,eq=contrast=1.2:brightness=0.01,unsharp=5:5:1.0:5:5:0.0" \
+              -frames:v 1 "frames/frame-${ts}-full.png"
+          done
+
+          for image in frames/*.png; do
+            base=$(basename "$image" .png)
+            for psm in 6 7 11 13; do
+              tesseract "$image" "results/${base}-psm${psm}" -l chi_sim+eng --psm "$psm" 2>/dev/null
+            done
+          done
+
+          echo "=== OCR results ==="
+          for result in results/*.txt; do
+            echo "--- $result"
+            cat "$result"
+            echo
+          done
+
+      - name: Test RapidOCR Chinese model on real subtitle frames
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet rapidocr onnxruntime
+          cat > /tmp/run_rapidocr.py <<'PY'
+          import json
+          import sys
+          from rapidocr import RapidOCR
+
+          engine = RapidOCR()
+          results = []
+          for image_path in sys.argv[1:]:
+              result = engine(image_path)
+              item = {
+                  "image": image_path,
+                  "texts": list(result.txts or ()),
+                  "scores": [float(x) for x in (result.scores or ())],
+              }
+              results.append(item)
+              print(json.dumps(item, ensure_ascii=False))
+          with open("results/rapidocr-results.json", "w", encoding="utf-8") as f:
+              json.dump(results, f, ensure_ascii=False, indent=2)
+          PY
+          python3 /tmp/run_rapidocr.py frames/frame-26-original.png frames/frame-26-production.png frames/frame-28-original.png frames/frame-28-production.png frames/frame-28-upscale.png frames/frame-30-original.png frames/frame-30-production.png frames/frame-30-upscale.png frames/frame-32-original.png frames/frame-32-production.png frames/frame-32-upscale.png
+
+      - name: Save real source frames and OCR comparison results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tesseract-real-source-audit
+          path: |
+            source-59s.mp4
+            source-info.json
+            frames/
+            results/
+          if-no-files-found: warn
+          retention-days: 7

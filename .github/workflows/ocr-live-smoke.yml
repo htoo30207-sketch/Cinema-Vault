@@ -3,6 +3,10 @@ name: Live OCR and Clear Subtitle Extraction Test
 on:
   push:
     branches: [main]
+    paths:
+      - "server/videoOcr.js"
+      - "server.js"
+      - "Dockerfile"
 
 permissions:
   contents: read
