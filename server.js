@@ -564,7 +564,7 @@ function requireSameOrigin(req, res, next) {
   const origin = req.get("origin");
   if (!origin) return res.status(403).json({ error: "Admin changes require a same-origin browser request." });
   try {
-    if (new URL(origin).origin !== req.protocol + "://" + req.get("host")) return res.status(403).json({ error: "Cross-origin admin request blocked." });
+    const parsedOrigin = new URL(origin);\n    if (parsedOrigin.protocol !== "https:" || parsedOrigin.host !== req.get("host")) return res.status(403).json({ error: "Cross-origin admin request blocked." });
   } catch { return res.status(403).json({ error: "Invalid request origin." }); }
   next();
 }
