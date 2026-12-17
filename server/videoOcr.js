@@ -7,7 +7,7 @@ import { getProviderRetryDelayMs } from "./providerRetry.js";
 const PROVIDERS = [
   ...(process.env.GROQ_API_KEY ? [{ name: "Groq", model: process.env.GROQ_OCR_MODEL || "qwen/qwen3.8-27b", apiKey: process.env.GROQ_API_KEY, kind: "groq" }] : []),
   ...(process.env.GEMINI_API_KEY ? [{ name: "Google Gemini", model: process.env.GEMINI_OCR_MODEL || process.env.GEMINI_TRANSLATION_MODEL || "gemini-2.5-flash", apiKey: process.env.GEMINI_API_KEY, kind: "gemini" }] : []),
-  ...(process.env.OPENAI_API_KEY ? [{ name: "OpenAI", model: process.env.OPENAI_OCR_MODEL || "gpt-4o", apiKey: process.env.OPENAI_API_KEY, kind: "openai" }] : [])
+  ...(process.env.OPENAI_API_KEY && ((!process.env.GROQ_API_KEY && !process.env.GEMINI_API_KEY) || process.env.OCR_ALLOW_PAID_FALLBACK === "true") ? [{ name: "OpenAI", model: process.env.OPENAI_OCR_MODEL || "gpt-4o", apiKey: process.env.OPENAI_API_KEY, kind: "openai" }] : [])
 ];
 const MAX_FRAMES = 600;
 const FRAMES_PER_REQUEST = 1;
