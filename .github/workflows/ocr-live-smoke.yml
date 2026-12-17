@@ -94,13 +94,13 @@ jobs:
           done
           test "$completed" -eq 1
           jq '.job.extraction' ocr-response.json
-          jq -e '.job.extraction.engine | test("^(Vision OCR|Tesseract OCR|Hybrid OCR)$")' ocr-response.json
+          jq -e '.job.extraction.engine | test("^(Vision OCR|Tesseract OCR|RapidOCR|Hybrid OCR)$")' ocr-response.json
           jq -e '.job.extraction.sampledFrames >= 25' ocr-response.json
           jq -e '.job.extraction.minimumConfirmations == 2' ocr-response.json
           jq -e '(.job.extraction.cues | type) == "array"' ocr-response.json
           jq -e '(.job.extraction.cues | length) > 0' ocr-response.json
           jq -e 'any(.job.extraction.cues[]; .text | test("紫霄混元经"))' ocr-response.json
-          jq -e 'all(.job.extraction.cues[]; .verification | test("^(vision|tesseract|hybrid)-confirmed-consecutive-frames$"))' ocr-response.json
+          jq -e 'all(.job.extraction.cues[]; .verification | test("^(vision|tesseract|rapidocr|hybrid)-confirmed-consecutive-frames$"))' ocr-response.json
           echo "PASS: OCR extracted visible Chinese subtitles using Vision or local Tesseract and confirmed text across adjacent frames."
 
       - name: Save OCR results and visual evidence
