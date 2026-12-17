@@ -805,9 +805,19 @@ app.post("/api/translate", async (req, res) => {
     }
     const byId = new Map();
     for (const item of translations) {
-      if (!Number.isInteger(item?.id) || item.id < 1 || item.id > lines.length ||
-          typeof item.text !== "string" || !item.text.trim() || byId.has(item.id)) {
-        const error = new Error("Gemini ဘာသာပြန်ရလဒ်တွင် စာကြောင်း ID သို့မဟုတ် စာသား မမှန်ကန်ပါ။");
+      // Gemini sometimes serializes JSON number IDs as strings (for example, "1").
+      // Normalize only digit-only IDs; never infer or reassign a missing ID by order.
+      const rawId = item?.id;
+      const id = Number.isInteger(rawId) ? rawId
+        : (typeof rawId === "string" && /^\\d+$/.test(rawId.trim()) ? Number(rawId.trim()) : NaN);
+      if (!Number.isSafeInteger(id) || id < 1 || id > lines.length ||
+          typeof item?.text !== "string" || !item.text.trim() || byId.has(id)) {
+        console.error("[translation] Invalid Gemini item shape", {
+          expectedIds: lines.length,
+          receivedIds: translations.map(value => value?.id),
+          itemKeys: translations.map(value => value && typeof value === "object" ? Object.keys(value) : typeof value)
+        });
+        const error = new Error("Gemini က စာကြောင်း ID/စာသားပုံစံကို မမှန်ကန်စွာ ပြန်ပေးထားပါသည်။ မူရင်းစာသားကို မပြောင်းထားပါ။ ပြန်စမ်းပါ။");
         error.status = 502;
         throw error;
       }
@@ -817,7 +827,16 @@ app.post("/api/translate", async (req, res) => {
         error.status = 502;
         throw error;
       }
-      byId.set(item.id, value);
+      byId.set(id, value);
+    }
+    if (byId.size !== lines.length || lines.some((_, index) => !byId.has(index + 1))) {
+      console.error("[translation] Gemini response has missing IDs", {
+        expectedIds: lines.length,
+        receivedIds: [...byId.keys()]
+      });
+      const error = new Error("Gemini က မူရင်းစာကြောင်း ID အားလုံးကို မပြည့်စုံစွာ ပြန်မပေးနိုင်ပါ။ မူရင်းစာသားကို မပြောင်းထားပါ။ ပြန်စမ်းပါ။");
+      error.status = 502;
+      throw error;
     }
     return lines.map((_, index) => byId.get(index + 1));
   }
