@@ -21,7 +21,7 @@ export default function WatchPage() {
   useEffect(() => {
     setSelected(undefined);
     if (movie?.id) addRecent(movie.id);
-  }, [movie?.id, addRecent]);
+  }, [movie?.id]);
 
   if (loading) return <Loader label="Preparing recap..." />;
   if (error) return <ErrorMessage message={error} />;
