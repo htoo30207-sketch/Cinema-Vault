@@ -3,6 +3,10 @@ name: Live ASR Speech Extraction Test
 on:
   push:
     branches: [main]
+    paths:
+      - "server/audioAsr.js"
+      - "server.js"
+      - "Dockerfile"
   workflow_dispatch:
 
 permissions:
