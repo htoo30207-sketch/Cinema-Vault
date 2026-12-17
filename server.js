@@ -15,7 +15,7 @@ const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = process.env.DATA_DIR || "/tmp/cinema-vault";
 const UPLOAD_DIR = path.join(DATA_DIR, "uploads");
 const OUTPUT_DIR = path.join(DATA_DIR, "outputs");
-const MAX_UPLOAD_MB = Math.max(50, Math.min(1000, Number(process.env.MAX_UPLOAD_MB) || 500));
+const MAX_UPLOAD_MB = Math.max(50, Math.min(1000, Number(process.env.MAX_UPLOAD_MB) || 200));
 const MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024;
 const MAX_STORAGE_OBJECT_BYTES = 40 * 1024 * 1024;
 
@@ -451,7 +451,7 @@ async function restoreVideoIndex() {
     for (const item of records) {
       if (!item || typeof item.id !== "string" || typeof item.stored_name !== "string" ||
         typeof item.object_path !== "string" || path.basename(item.stored_name) !== item.stored_name ||
-        !/^[0-9a-f-]{36}$/i.test(item.id) || item.object_path !== item.stored_name) continue;
+        !/^[0-9a-f-]{36}$/i.test(item.id) || (item.object_path !== item.stored_name && item.object_path !== item.stored_name + ".manifest.json")) continue;
       videos.set(item.id, {
         id: item.id,
         filename: String(item.original_filename || item.stored_name),
