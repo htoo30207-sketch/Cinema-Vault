@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowDown, ArrowUp, Clapperboard, Download, Film, Plus, Scissors, Trash2, Upload } from "lucide-react";
+import { ArrowDown, ArrowUp, Clapperboard, Download, Film, Plus, Subtitles, Scissors, Trash2, Upload } from "lucide-react";
 import { parseSubtitleFile, type SubtitleCue } from "../../utils/subtitleParser";
 
 type VideoRecord = { id: string; filename: string; duration: number; size: number; format: string };
