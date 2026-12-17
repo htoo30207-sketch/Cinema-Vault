@@ -9,6 +9,20 @@ create table if not exists public.app_state (
 
 alter table public.app_state enable row level security;
 
+create table if not exists public.video_assets (
+  id uuid primary key,
+  original_filename text not null,
+  stored_name text not null unique,
+  object_path text not null unique,
+  duration double precision not null check (duration > 0),
+  size bigint not null check (size >= 0),
+  format text not null default '',
+  uploaded_at bigint not null,
+  created_at timestamptz not null default now()
+);
+alter table public.video_assets enable row level security;
+
+
 -- The server uses the Supabase service-role key, which bypasses RLS.
 -- Do not add public/anon write policies for this table.
 
