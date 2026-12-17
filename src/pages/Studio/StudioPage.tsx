@@ -57,6 +57,7 @@ export default function StudioPage() {
   const [backendMessage, setBackendMessage] = useState("");
   const [sourceText, setSourceText] = useState("");
   const [translationBusy, setTranslationBusy] = useState(false);
+  const [translationProgress, setTranslationProgress] = useState(0);
   const [translationMessage, setTranslationMessage] = useState("");
   const [ttsGenerating, setTtsGenerating] = useState(false);
   const [ttsUrl, setTtsUrl] = useState("");
@@ -309,7 +310,12 @@ export default function StudioPage() {
   async function translateSourceText() {
     if (!sourceText.trim()) { setTranslationMessage("ဘာသာပြန်မည့် မူရင်းစာသားကို အရင်ထည့်ပါ။"); return; }
     setTranslationBusy(true);
+    setTranslationProgress(3);
     setTranslationMessage("");
+    // Gemini does not expose token-level progress here, so show estimated progress while waiting.
+    const progressTimer = window.setInterval(() => {
+      setTranslationProgress(current => current >= 92 ? 92 : Math.min(92, current + Math.max(1, Math.ceil((92 - current) * 0.08))));
+    }, 700);
     try {
       const response = await fetch("/api/translate", {
         method: "POST",
@@ -321,10 +327,13 @@ export default function StudioPage() {
       if (typeof data.translatedText !== "string" || !data.translatedText.trim()) throw new Error("ဘာသာပြန်စာသား မရရှိပါ။");
       setScript(data.translatedText.trim());
       setSubtitleCues([]);
+      setTranslationProgress(100);
       setTranslationMessage("Gemini ဘာသာပြန်ပြီးပါပြီ။ မူရင်းစာသားနဲ့ တစ်ကြောင်းချင်း ပြန်တိုက်စစ်ပြီးမှ Thiha အသံထုတ်ပါ။");
     } catch (error) {
+      setTranslationProgress(0);
       setTranslationMessage(error instanceof Error ? error.message : "Gemini ဘာသာပြန်မှု မအောင်မြင်ပါ။");
     } finally {
+      window.clearInterval(progressTimer);
       setTranslationBusy(false);
     }
   }
@@ -484,6 +493,8 @@ export default function StudioPage() {
           {translationBusy ? "Gemini ဘာသာပြန်နေသည်..." : "Gemini ဖြင့် မြန်မာဘာသာပြန်မည်"}
         </button>
       </div>
+      {translationBusy && <div className="cv-transfer-progress" role="status" aria-live="polite"><div><span>Gemini မြန်မာဘာသာပြန်နေသည် · ခန့်မှန်းတိုးတက်မှု</span><strong>{translationProgress}%</strong></div><progress max="100" value={translationProgress}/></div>}
+      {!translationBusy && translationProgress === 100 && <div className="cv-transfer-progress" role="status"><div><span>Gemini ဘာသာပြန်ပြီးပါပြီ</span><strong>100%</strong></div><progress max="100" value={100}/></div>}
       {translationMessage && <p className="cv-import-message" role="status">{translationMessage}</p>}
       <label className="cv-field-label" htmlFor="cv-burmese-script">မြန်မာဇာတ်ကြောင်း / Thiha အသံထုတ်မည့်စာသား</label>
       <textarea id="cv-burmese-script" className="cv-script-editor" value={script} onChange={e => { setScript(e.target.value); setSubtitleCues([]); }} placeholder="မြန်မာဇာတ်ကြောင်းကို ဒီနေရာမှာ ရေးပါ သို့မဟုတ် ဘာသာပြန်ပြီး ထည့်သွင်းပါ..."/>
