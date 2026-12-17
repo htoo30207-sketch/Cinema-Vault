@@ -1,6 +1,13 @@
-FROM node:20-alpine
+FROM node:20-bookworm-slim
 WORKDIR /app
-RUN apk add --no-cache ffmpeg python3 py3-pip tesseract-ocr tesseract-ocr-data-chi_sim tesseract-ocr-data-eng && python3 -m pip install --break-system-packages --no-cache-dir edge-tts
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg python3 python3-pip cmake build-essential git curl ca-certificates tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng && rm -rf /var/lib/apt/lists/*
+RUN python3 -m pip install --break-system-packages --no-cache-dir edge-tts
+RUN git clone --depth 1 https://github.com/ggml-org/whisper.cpp.git /opt/whisper.cpp \
+    && cmake -S /opt/whisper.cpp -B /opt/whisper.cpp/build -DCMAKE_BUILD_TYPE=Release \
+    && cmake --build /opt/whisper.cpp/build --config Release -j2 \
+    && sh /opt/whisper.cpp/models/download-ggml-model.sh tiny
+ENV WHISPER_BIN=/opt/whisper.cpp/build/bin/whisper-cli
+ENV WHISPER_MODEL=/opt/whisper.cpp/models/ggml-tiny.bin
 COPY package*.json ./
 RUN npm install
 COPY . .
