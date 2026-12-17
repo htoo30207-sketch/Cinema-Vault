@@ -42,8 +42,22 @@ const upload = multer({
 const videos = new Map();
 const jobs = new Map();
 let processingQueue = Promise.resolve();
-function enqueueProcessing(task) {
-  const result = processingQueue.then(task, task);
+let processingTaskSequence = 0;
+function enqueueProcessing(task, label = "media task") {
+  const taskId = ++processingTaskSequence;
+  const queuedAt = Date.now();
+  console.info("[media-queue] Queued", taskId, label);
+  const execute = async () => {
+    const waitMs = Date.now() - queuedAt;
+    console.info("[media-queue] Started", taskId, label, "after", Math.round(waitMs / 1000), "seconds waiting");
+    const startedAt = Date.now();
+    try {
+      return await task();
+    } finally {
+      console.info("[media-queue] Finished", taskId, label, "in", Math.round((Date.now() - startedAt) / 1000), "seconds");
+    }
+  };
+  const result = processingQueue.then(execute, execute);
   processingQueue = result.catch(() => {});
   return result;
 }
@@ -433,7 +447,23 @@ function run(command, args, options = {}) {
       child.kill("SIGTERM");
       killHandle = setTimeout(() => child.kill("SIGKILL"), 5000);
     }, timeoutMs);
-    child.stdout.on("data", chunk => { stdout = appendTail(stdout, chunk); });
+    let progressBuffer = "";
+    child.stdout.on("data", chunk => {
+      stdout = appendTail(stdout, chunk);
+      if (typeof options.onProgress === "function") {
+        progressBuffer += chunk.toString();
+        const lines = progressBuffer.split(/\r?\n/);
+        progressBuffer = lines.pop() || "";
+        const progress = {};
+        for (const line of lines) {
+          const separator = line.indexOf("=");
+          if (separator > 0) progress[line.slice(0, separator)] = line.slice(separator + 1);
+          if (line.startsWith("progress=")) {
+            try { options.onProgress(progress); } catch (error) { console.error("[media-process] Progress callback failed:", error.message || error); }
+          }
+        }
+      }
+    });
     child.stderr.on("data", chunk => { stderr = appendTail(stderr, chunk, 16 * 1024); });
     child.on("error", error => finish(error));
     child.on("close", code => {
@@ -785,13 +815,36 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       tempFiles.push(cueMp3, cueWav);
       console.info("[recap-export] Generating Thiha speech cue", jobId, index + 1, "of", subtitles.length);
       await enqueueProcessing(() => new Promise((resolve, reject) => {
+        const timeoutMs = Math.max(30000, Number(process.env.TTS_COMMAND_TIMEOUT_MS) || 120000);
         const child = spawn("python3", [path.join(ROOT, "server", "tts.py")], { stdio: ["pipe", "ignore", "pipe"] });
         let stderr = "";
-        child.stderr.on("data", chunk => { stderr += chunk.toString(); });
-        child.on("error", reject);
-        child.on("close", code => code === 0 ? resolve() : reject(new Error(stderr.slice(-2500) || "Thiha speech generation failed for subtitle " + (index + 1) + ".")));
+        let settled = false;
+        let timedOut = false;
+        let killTimer;
+        const timeout = setTimeout(() => {
+          timedOut = true;
+          console.error("[recap-export] Thiha TTS timed out", jobId, "cue", index + 1, "after", timeoutMs, "ms");
+          child.kill("SIGTERM");
+          killTimer = setTimeout(() => child.kill("SIGKILL"), 5000);
+        }, timeoutMs);
+        const finish = error => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timeout);
+          clearTimeout(killTimer);
+          if (error) reject(error);
+          else resolve();
+        };
+        child.stderr.on("data", chunk => { stderr = appendTail(stderr, chunk, 16 * 1024); });
+        child.on("error", error => finish(error));
+        child.on("close", code => {
+          if (timedOut) finish(new Error("Thiha speech generation timed out after " + Math.round(timeoutMs / 1000) + " seconds for subtitle " + (index + 1) + ". " + stderr.slice(-2000)));
+          else if (code === 0) finish();
+          else finish(new Error(stderr.slice(-2500) || "Thiha speech generation failed for subtitle " + (index + 1) + "."));
+        });
+        child.stdin.on("error", error => finish(error));
         child.stdin.end(JSON.stringify({ text: cue.text, voice: "my-MM-ThihaNeural", output: cueMp3 }));
-      }));
+      }), "Thiha TTS cue " + (index + 1));
       const mp3Info = await stat(cueMp3);
       if (!mp3Info.size) throw new Error("Thiha returned empty audio for subtitle " + (index + 1) + ".");
       await enqueueProcessing(() => run("ffmpeg", [
@@ -846,16 +899,21 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       const segment = segments[index];
       const segmentPath = path.join(OUTPUT_DIR, jobId + "-segment-" + String(index + 1).padStart(3, "0") + ".mp4");
       segmentPaths.push(segmentPath); tempFiles.push(segmentPath);
-      console.info("[recap-export] Encoding source segment", jobId, index + 1);
+      console.info("[recap-export] Preparing source segment", jobId, index + 1, "input", path.basename(video.path), "range", segment.start, segment.end);
       await enqueueProcessing(() => run("ffmpeg", [
         "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+        "-progress", "pipe:1", "-stats_period", "5",
         "-filter_threads", "1", "-threads", "1",
         "-ss", String(segment.start), "-i", video.path, "-t", String(segment.end - segment.start),
         "-map", "0:v:0", "-an",
         "-vf", "scale=w='min(1280,iw)':h='min(1280,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,fps=30",
         "-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-crf", "23",
         "-pix_fmt", "yuv420p", segmentPath
-      ]));
+      ], { onProgress: progress => {
+        if (progress.progress === "continue" || progress.progress === "end") {
+          console.info("[recap-export] FFmpeg segment progress", jobId, index + 1, "out_time", progress.out_time || "unknown", "speed", progress.speed || "unknown", "state", progress.progress);
+        }
+      } }), "FFmpeg source segment " + (index + 1));
       job.completedClips = subtitles.length + index + 1;
       job.progress = Math.round((job.completedClips / job.totalClips) * 75);
       await updateJob(job);
