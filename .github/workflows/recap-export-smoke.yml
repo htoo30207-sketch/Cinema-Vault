@@ -3,6 +3,11 @@ name: Live Final MP4 Export Smoke Test
 on:
   push:
     branches: [main]
+    paths:
+      - "server/**"
+      - "src/**"
+      - "Dockerfile"
+      - "package.json"
 
 permissions:
   contents: read
