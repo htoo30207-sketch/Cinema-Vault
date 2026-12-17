@@ -152,6 +152,31 @@ async function supabaseObjectRequest(method, bucket, objectPath, body, contentTy
 async function supabaseStorageRequest(method, objectPath, body, contentType = "application/octet-stream") {
   return supabaseObjectRequest(method, "source-videos", objectPath, body, contentType);
 }
+async function persistSourceVideoAsset(filePath, storedName, contentType) {
+  const info = await stat(filePath);
+  const parts = [];
+  const uploadedPaths = [];
+  try {
+    let partIndex = 0;
+    for await (const chunk of createReadStream(filePath, { highWaterMark: MAX_STORAGE_OBJECT_BYTES })) {
+      const partName = storedName + ".part-" + String(partIndex).padStart(4, "0");
+      await supabaseStorageRequest("POST", partName, chunk, contentType);
+      uploadedPaths.push(partName);
+      parts.push({ objectPath: partName, size: chunk.length });
+      partIndex += 1;
+    }
+    if (!parts.length) throw new Error("Uploaded source video was empty.");
+    const manifestName = storedName + ".manifest.json";
+    const manifest = Buffer.from(JSON.stringify({ version: 1, filename: storedName, contentType, size: info.size, parts }), "utf8");
+    await supabaseStorageRequest("POST", manifestName, manifest, "application/json");
+    uploadedPaths.push(manifestName);
+    return { objectPath: manifestName };
+  } catch (error) {
+    await Promise.all(uploadedPaths.map(objectPath => supabaseStorageRequest("DELETE", objectPath).catch(() => {})));
+    throw error;
+  }
+}
+
 
 async function supabaseMediaAssetsRequest(method, body) {
   const response = await fetch(SUPABASE_MEDIA_ASSETS_URL + (method === "GET" ? "?select=id,bucket,object_path,filename,content_type,size&order=created_at.desc" : "?on_conflict=bucket,object_path"), {
