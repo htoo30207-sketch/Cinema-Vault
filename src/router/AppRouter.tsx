@@ -5,6 +5,7 @@ import SearchPage from "../pages/Search/SearchPage";
 import WatchPage from "../pages/Watch/WatchPage";
 import ProfilePage from "../pages/Profile/ProfilePage";
 import StudioPage from "../pages/Studio/StudioPage";
+import TimelineEditorPage from "../pages/Studio/TimelineEditorPage";
 
 export default function AppRouter() {
   return (
@@ -12,6 +13,7 @@ export default function AppRouter() {
       <Routes>
         <Route path="/" element={<StudioPage />} />
         <Route path="/studio" element={<StudioPage />} />
+        <Route path="/studio/timeline" element={<TimelineEditorPage />} />
         <Route path="/library" element={<Navigate to="/search" replace />} />
         <Route path="/movie/:slug" element={<MovieDetailPage />} />
         <Route path="/search" element={<SearchPage />} />
