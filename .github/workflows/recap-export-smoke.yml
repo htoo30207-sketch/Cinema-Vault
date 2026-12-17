@@ -106,7 +106,7 @@ jobs:
           curl -fSL --max-time 300 "$BASE_URL/media/$filename" -o final-recap-smoke-test.mp4
           test -s final-recap-smoke-test.mp4
 
-          ffprobe -v error -show_entries format=duration,size:stream=codec_type,codec_name \
+          ffprobe -v error -show_entries format=duration,size:stream=codec_type,codec_name,duration \
             -of json final-recap-smoke-test.mp4 > ffprobe.json
           jq . ffprobe.json
           duration="$(jq -r '.format.duration' ffprobe.json)"
