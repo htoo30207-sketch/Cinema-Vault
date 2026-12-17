@@ -54,6 +54,9 @@ export default function StudioPage() {
   const [ttsGenerating, setTtsGenerating] = useState(false);
   const [ttsUrl, setTtsUrl] = useState("");
   const [ttsMessage, setTtsMessage] = useState("");
+  const [ocrBusy, setOcrBusy] = useState(false);
+  const [ocrResults, setOcrResults] = useState<{ text: string; timestampSeconds: number; lastSeenSeconds: number; confidence: number }[]>([]);
+  const [ocrMessage, setOcrMessage] = useState("");
 
   useEffect(() => {
     try {
@@ -156,6 +159,34 @@ export default function StudioPage() {
     } catch (error) {
       setBackendMessage(error instanceof Error ? error.message : "Could not start video processing.");
     } finally { setSplitting(false); }
+  }
+
+
+  async function extractVideoOcr() {
+    if (!uploadedVideo) { setOcrMessage("Upload a video to the server first."); return; }
+    setOcrBusy(true); setOcrMessage(""); setOcrResults([]);
+    try {
+      const response = await fetch(`/api/videos/${uploadedVideo.id}/ocr`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ intervalSeconds: 2 })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Subtitle OCR failed.");
+      setOcrResults(data.extraction.cues || []);
+      setOcrMessage(data.extraction.cues?.length
+        ? `Found ${data.extraction.cues.length} clear subtitle lines from ${data.extraction.sampledFrames} sampled frames. Only OCR lines with confidence of at least 80% are shown; check them before adding to your script.`
+        : "No subtitle lines passed the 80% OCR confidence filter. Nothing was added to your script.");
+    } catch (error) {
+      setOcrMessage(error instanceof Error ? error.message : "Could not extract subtitles from this video.");
+    } finally { setOcrBusy(false); }
+  }
+
+  function addOcrTextToScript() {
+    const extracted = ocrResults.map(item => item.text).join("\\n");
+    if (!extracted) return;
+    setScript(current => [current.trim(), extracted].filter(Boolean).join("\\n"));
+    setSubtitleCues([]);
+    setOcrMessage("Selected clear OCR text was added to the script. Please proofread it against the video.");
   }
 
   async function generateThihaTts() {
@@ -281,6 +312,14 @@ export default function StudioPage() {
         <input type="file" accept=".srt,.vtt,text/vtt,application/x-subrip" onChange={e => handleSubtitleFile(e.target.files?.[0])}/>
       </label>
       {subtitleMessage && <p className="cv-import-message" role="status">{subtitleMessage}</p>}
+
+      <div className="cv-tool-actions">
+        <button className="cv-button cv-button--secondary" onClick={extractVideoOcr} disabled={!uploadedVideo || ocrBusy}><FileText size={15}/>{ocrBusy ? "Reading video subtitles..." : "Extract clear subtitles from video"}</button>
+        {ocrResults.length > 0 && <button className="cv-button cv-button--primary" onClick={addOcrTextToScript}>Add OCR text to script</button>}
+      </div>
+      {ocrMessage && <p className="cv-import-message" role="status">{ocrMessage}</p>}
+      {ocrResults.length > 0 && <div className="cv-chunk-list"><strong>OCR review · {ocrResults.length} clear lines</strong>{ocrResults.map((item, index) => <div className="cv-chunk-row" key={index}><span>{formatDuration(item.timestampSeconds)}</span><strong>{item.confidence}% confidence</strong><small>{item.text}</small></div>)}</div>}
+
       {subtitleCues.length > 0 && <div className="cv-cue-summary"><Clock3 size={15}/><strong>{subtitleCues.length} verified timed cues imported</strong><span>{formatDuration(subtitleCues[subtitleCues.length - 1].endMs / 1000)}</span><button aria-label="Clear imported subtitle timing" onClick={() => { setSubtitleCues([]); setSubtitleMessage("Subtitle timing cleared. The script text remains."); }}><Trash2 size={15}/></button></div>}
     </section>
 
