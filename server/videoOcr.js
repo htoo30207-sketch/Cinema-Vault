@@ -4,9 +4,11 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { getProviderRetryDelayMs } from "./providerRetry.js";
 
+const GEMINI_MODELS = (process.env.GEMINI_OCR_MODELS || process.env.GEMINI_OCR_MODEL || process.env.GEMINI_TRANSLATION_MODEL || "gemini-2.5-flash,gemini-2.0-flash")
+  .split(",").map(value => value.trim()).filter(Boolean);
 const PROVIDERS = [
+  ...(process.env.GEMINI_API_KEY ? GEMINI_MODELS.map(model => ({ name: "Google Gemini", model, apiKey: process.env.GEMINI_API_KEY, kind: "gemini" })) : []),
   ...(process.env.GROQ_API_KEY ? [{ name: "Groq", model: process.env.GROQ_OCR_MODEL || "qwen/qwen3.8-27b", apiKey: process.env.GROQ_API_KEY, kind: "groq" }] : []),
-  ...(process.env.GEMINI_API_KEY ? [{ name: "Google Gemini", model: process.env.GEMINI_OCR_MODEL || process.env.GEMINI_TRANSLATION_MODEL || "gemini-2.5-flash", apiKey: process.env.GEMINI_API_KEY, kind: "gemini" }] : []),
   ...(process.env.OPENAI_API_KEY && ((!process.env.GROQ_API_KEY && !process.env.GEMINI_API_KEY) || process.env.OCR_ALLOW_PAID_FALLBACK === "true") ? [{ name: "OpenAI", model: process.env.OPENAI_OCR_MODEL || "gpt-4o", apiKey: process.env.OPENAI_API_KEY, kind: "openai" }] : [])
 ];
 const MAX_FRAMES = 600;
@@ -189,7 +191,7 @@ async function recognizeFramesWithFallback(frames) {
   throw lastError || new Error("All configured OCR providers failed.");
 }
 
-export async function extractClearSubtitleText(videoPath, intervalSeconds = 1, onProgress = () => {}) {
+export async function extractClearSubtitleText(videoPath, intervalSeconds = 1, onProgress = () => {}, resumeState = {}) {
   if (!PROVIDERS.length) throw new Error("Set GROQ_API_KEY, GEMINI_API_KEY, or OPENAI_API_KEY to enable subtitle OCR.");
   const startedAt = Date.now();
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "cinema-vault-ocr-"));
@@ -202,11 +204,12 @@ export async function extractClearSubtitleText(videoPath, intervalSeconds = 1, o
     ], 240000);
     const files = (await readdir(tempDir)).filter(name => name.endsWith(".jpg")).sort();
     if (!files.length) throw new Error("No video frames could be extracted for OCR.");
-    const observations = [];
-    const providersUsed = new Set();
-    const modelsUsed = new Set();
-    console.info("[OCR] Vision processing", files.length, "frames at", intervalSeconds, "second intervals.");
-    for (let offset = 0; offset < files.length; offset += FRAMES_PER_REQUEST) {
+    const observations = Array.isArray(resumeState.observations) ? resumeState.observations.slice() : [];
+    const providersUsed = new Set(Array.isArray(resumeState.providersUsed) ? resumeState.providersUsed : []);
+    const modelsUsed = new Set(Array.isArray(resumeState.modelsUsed) ? resumeState.modelsUsed : []);
+    const completedFrames = Math.max(0, Math.min(files.length, Number(resumeState.completedFrames) || 0));
+    console.info("[OCR] Vision processing", files.length, "frames at", intervalSeconds, "second intervals; resuming at", completedFrames + 1);
+    for (let offset = completedFrames; offset < files.length; offset += FRAMES_PER_REQUEST) {
       const batchFiles = files.slice(offset, offset + FRAMES_PER_REQUEST);
       const frames = batchFiles.map((name, localIndex) => ({
         id: offset + localIndex + 1,
@@ -214,20 +217,25 @@ export async function extractClearSubtitleText(videoPath, intervalSeconds = 1, o
         path: path.join(tempDir, name)
       }));
       const result = await recognizeFramesWithFallback(frames);
-      result.texts.forEach((text, index) => {
-        providersUsed.add(result.provider);
-        modelsUsed.add(result.model);
-      });
+      providersUsed.add(result.provider);
+      modelsUsed.add(result.model);
       const texts = result.texts;
       for (let index = 0; index < frames.length; index += 1) {
         const text = texts[index];
         if (text.length > 1) observations.push({ text, timestampSeconds: frames[index].timestampSeconds, frameIndex: frames[index].id });
       }
-      onProgress({
+      const checkpoint = {
+        completedFrames: offset + batchFiles.length,
+        observations,
+        providersUsed: Array.from(providersUsed),
+        modelsUsed: Array.from(modelsUsed)
+      };
+      await onProgress({
         stage: "recognizing",
         progress: Math.min(99, 5 + Math.floor(((offset + batchFiles.length) / files.length) * 94)),
         processedFrames: offset + batchFiles.length,
-        totalFrames: files.length
+        totalFrames: files.length,
+        checkpoint
       });
     }
 
@@ -267,7 +275,7 @@ export async function extractClearSubtitleText(videoPath, intervalSeconds = 1, o
         };
       }
     }
-    onProgress({ stage: "completed", progress: 100, processedFrames: files.length, totalFrames: files.length });
+    await onProgress({ stage: "completed", progress: 100, processedFrames: files.length, totalFrames: files.length, checkpoint: { completedFrames: files.length, observations, providersUsed: Array.from(providersUsed), modelsUsed: Array.from(modelsUsed) } });
     return {
       engine: "Vision OCR",
       model: Array.from(modelsUsed).join(" -> "),
