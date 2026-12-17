@@ -49,10 +49,11 @@ const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
 const hasRemoteCatalog = Boolean(SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY);
 const SUPABASE_STATE_URL = hasRemoteCatalog ? SUPABASE_URL + "/rest/v1/app_state" : "";
 const SUPABASE_VIDEO_ASSETS_URL = hasRemoteCatalog ? SUPABASE_URL + "/rest/v1/video_assets" : "";
+const SUPABASE_MEDIA_ASSETS_URL = hasRemoteCatalog ? SUPABASE_URL + "/rest/v1/media_assets" : "";
 const SUPABASE_STORAGE_OBJECT_URL = hasRemoteCatalog ? SUPABASE_URL + "/storage/v1/object" : "";
 
-async function supabaseStorageRequest(method, objectPath, body, contentType = "application/octet-stream") {
-  const response = await fetch(SUPABASE_STORAGE_OBJECT_URL + "/source-videos/" + objectPath, {
+async function supabaseObjectRequest(method, bucket, objectPath, body, contentType = "application/octet-stream") {
+  const response = await fetch(SUPABASE_STORAGE_OBJECT_URL + "/" + bucket + "/" + objectPath, {
     method,
     headers: {
       apikey: SUPABASE_SERVICE_ROLE_KEY,
@@ -66,6 +67,61 @@ async function supabaseStorageRequest(method, objectPath, body, contentType = "a
     throw new Error("Supabase video storage failed (" + response.status + "): " + detail);
   }
   return method === "GET" ? Buffer.from(await response.arrayBuffer()) : null;
+}
+
+async function supabaseStorageRequest(method, objectPath, body, contentType = "application/octet-stream") {
+  return supabaseObjectRequest(method, "source-videos", objectPath, body, contentType);
+}
+
+async function supabaseMediaAssetsRequest(method, body) {
+  const response = await fetch(SUPABASE_MEDIA_ASSETS_URL + (method === "GET" ? "?select=id,bucket,object_path,filename,content_type,size&order=created_at.desc" : "?on_conflict=bucket,object_path"), {
+    method,
+    headers: {
+      apikey: SUPABASE_SERVICE_ROLE_KEY,
+      "Content-Type": "application/json",
+      ...(method === "POST" ? { Prefer: "resolution=merge-duplicates,return=minimal" } : {})
+    },
+    ...(body ? { body: JSON.stringify(body) } : {})
+  });
+  if (!response.ok) {
+    const detail = (await response.text()).slice(0, 1000);
+    throw new Error("Supabase media library failed (" + response.status + "): " + detail);
+  }
+  return method === "GET" ? response.json() : null;
+}
+
+async function persistGeneratedAsset(filename, bucket, contentType) {
+  if (!hasRemoteCatalog) return;
+  const filePath = path.join(OUTPUT_DIR, filename);
+  const info = await stat(filePath);
+  const objectPath = filename;
+  await supabaseObjectRequest("POST", bucket, objectPath, await readFile(filePath), contentType);
+  try {
+    await supabaseMediaAssetsRequest("POST", [{
+      id: randomUUID(), bucket, object_path: objectPath, filename,
+      content_type: contentType, size: info.size
+    }]);
+  } catch (error) {
+    await supabaseObjectRequest("DELETE", bucket, objectPath).catch(() => {});
+    throw error;
+  }
+}
+
+async function restoreGeneratedAssets() {
+  if (!hasRemoteCatalog) return;
+  const records = await supabaseMediaAssetsRequest("GET");
+  if (!Array.isArray(records)) throw new Error("Supabase media library returned an invalid response.");
+  for (const item of records) {
+    if (!item || !["generated-clips", "tts-audio"].includes(item.bucket) ||
+      typeof item.object_path !== "string" || path.basename(item.object_path) !== item.object_path ||
+      typeof item.filename !== "string" || path.basename(item.filename) !== item.filename) continue;
+    const localPath = path.join(OUTPUT_DIR, item.filename);
+    if (existsSync(localPath)) continue;
+    const bytes = await supabaseObjectRequest("GET", item.bucket, item.object_path);
+    await writeFile(localPath, bytes, { flag: "wx" }).catch(error => {
+      if (error.code !== "EEXIST") throw error;
+    });
+  }
 }
 
 async function supabaseVideoAssetsRequest(method, body) {
@@ -325,6 +381,7 @@ app.post("/api/tts", async (req, res) => {
     });
     const fileInfo = await stat(outputPath);
     if (!fileInfo.size) throw new Error("TTS returned an empty audio file.");
+    await persistGeneratedAsset(filename, "tts-audio", "audio/mpeg");
     return res.status(201).json({ audio: { filename, voice, size: fileInfo.size, url: "/media/" + filename } });
   } catch (error) {
     await unlink(outputPath).catch(() => {});
@@ -453,6 +510,7 @@ app.post("/api/videos/:videoId/split", async (req, res) => {
         outputPath
       ]);
       const fileInfo = await stat(outputPath);
+      await persistGeneratedAsset(filename, "generated-clips", "video/mp4");
       job.clips.push({ index: index + 1, filename, duration, size: fileInfo.size, url: "/media/" + filename });
       job.completedClips = index + 1;
       job.progress = Math.round(((index + 1) / count) * 100);
@@ -519,6 +577,7 @@ app.post("/api/videos/:videoId/timeline-export", async (req, res) => {
       "-c", "copy", "-movflags", "+faststart", outputPath
     ]);
     const info = await stat(outputPath);
+    await persistGeneratedAsset(outputFilename, "generated-clips", "video/mp4");
     job.clips = [{ index: 1, filename: outputFilename, duration: totalDuration, size: info.size, url: "/media/" + outputFilename }];
     job.completedClips = 1;
     job.progress = 100;
@@ -562,6 +621,9 @@ app.use((error, _req, res, _next) => {
 
 await restoreVideoIndex().catch(error => {
   console.error("Could not restore uploaded video index:", error.message || error);
+});
+await restoreGeneratedAssets().catch(error => {
+  console.error("Could not restore generated media assets:", error.message || error);
 });
 
 app.listen(PORT, "0.0.0.0", () => {
