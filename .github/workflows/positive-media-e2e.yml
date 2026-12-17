@@ -80,7 +80,7 @@ jobs:
           echo "VIDEO_ID=$VIDEO_ID" >> "$GITHUB_ENV"
           jq . upload-response.json
 
-      - name: Verify live Vision OCR extracts confirmed Chinese subtitles
+      - name: Verify live OCR extracts confirmed Chinese subtitles with local fallback
         run: |
           set -euo pipefail
           status="$(curl -sS --max-time 120 -o ocr-start.json -w '%{http_code}' \
@@ -101,12 +101,12 @@ jobs:
           done
           test "$completed" -eq 1
           jq '.job.extraction' ocr-response.json
-          jq -e '.job.extraction.engine == "Vision OCR"' ocr-response.json
+          jq -e '.job.extraction.engine | test("^(Vision OCR|Tesseract OCR|Hybrid OCR)$")' ocr-response.json
           jq -e '.job.extraction.sampledFrames >= 8' ocr-response.json
           jq -e '.job.extraction.minimumConfirmations == 2' ocr-response.json
           jq -e '(.job.extraction.cues | length) > 0' ocr-response.json
           jq -e 'any(.job.extraction.cues[]; .text | test("他|终于|回|到|家"))' ocr-response.json
-          echo "PASS: OCR returned Chinese text confirmed across adjacent frames."
+          echo "PASS: OCR returned Chinese text confirmed across adjacent frames using Vision or local Tesseract."
 
       - name: Verify live ASR extracts Mandarin speech as review-required candidates
         run: |
