@@ -4,8 +4,9 @@ import os from "node:os";
 import path from "node:path";
 
 const CHUNK_SECONDS = Math.max(10, Math.min(20, Number(process.env.OPENAI_ASR_CHUNK_SECONDS) || 15));
-const MODEL = process.env.OPENAI_ASR_MODEL || "gpt-transcribe";
-const API_URL = "https://api.openai.com/v1/audio/transcriptions";
+const PROVIDER = process.env.GROQ_API_KEY ? "Groq" : "OpenAI";
+const MODEL = PROVIDER === "Groq" ? (process.env.GROQ_ASR_MODEL || "whisper-large-v3") : (process.env.OPENAI_ASR_MODEL || "gpt-4o-mini-transcribe");
+const API_URL = PROVIDER === "Groq" ? "https://api.groq.com/openai/v1/audio/transcriptions" : "https://api.openai.com/v1/audio/transcriptions";
 
 function run(command, args, timeoutMs = 180000) {
   return new Promise((resolve, reject) => {
@@ -70,8 +71,12 @@ async function transcribeChunk(bytes, filename, apiKey) {
       form.set("model", MODEL);
       form.set("response_format", "json");
       form.set("prompt", "Transcribe the audible speech exactly in its original language and writing system. This is likely dialogue from a Chinese-language film. Preserve names, numbers, titles, and wording. Do not translate, summarize, explain, infer missing words, or add sound descriptions. If speech is not intelligible, omit it.");
-      const languages = (process.env.OPENAI_ASR_LANGUAGES || "zh-cn").split(",").map(value => value.trim()).filter(Boolean);
-      for (const language of languages) form.append("languages[]", language);
+      if (PROVIDER === "Groq") {
+        form.set("language", process.env.GROQ_ASR_LANGUAGE || "zh");
+      } else {
+        const languages = (process.env.OPENAI_ASR_LANGUAGES || "zh-cn").split(",").map(value => value.trim()).filter(Boolean);
+        for (const language of languages) form.append("languages[]", language);
+      }
       const response = await fetch(API_URL, {
         method: "POST",
         headers: { Authorization: "Bearer " + apiKey },
@@ -80,8 +85,8 @@ async function transcribeChunk(bytes, filename, apiKey) {
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) {
-        const detail = payload?.error?.message || "OpenAI transcription request failed.";
-        const error = new Error("OpenAI ASR (" + response.status + "): " + detail.slice(0, 500));
+        const detail = payload?.error?.message || "speech transcription request failed.";
+        const error = new Error("ASR (" + response.status + "): " + detail.slice(0, 500));
         error.status = response.status;
         if ((response.status === 429 || response.status >= 500) && attempt < 3) {
           lastError = error;
@@ -90,7 +95,7 @@ async function transcribeChunk(bytes, filename, apiKey) {
         }
         throw error;
       }
-      if (typeof payload.text !== "string") throw new Error("OpenAI transcription response did not contain text.");
+      if (typeof payload.text !== "string") throw new Error("speech transcription response did not contain text.");
       return normalizeSpeech(payload.text);
     } catch (error) {
       lastError = error;
@@ -101,16 +106,16 @@ async function transcribeChunk(bytes, filename, apiKey) {
       throw error;
     }
   }
-  throw lastError || new Error("OpenAI ASR failed.");
+  throw lastError || new Error("ASR failed.");
 }
 
 export async function transcribeClearSpeech(videoPath, onProgress = () => {}) {
-  const apiKey = process.env.OPENAI_API_KEY || "";
-  if (!apiKey) throw new Error("OPENAI_API_KEY is required for OpenAI speech transcription.");
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "cinema-vault-openai-asr-"));
+  const apiKey = PROVIDER === "Groq" ? process.env.GROQ_API_KEY : process.env.OPENAI_API_KEY;
+  if (!apiKey) throw new Error("Set GROQ_API_KEY or OPENAI_API_KEY to enable speech transcription.");
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "cinema-vault-" + PROVIDER.toLowerCase() + "-asr-"));
   try {
     const wavPattern = path.join(tempDir, "chunk-%04d.wav");
-    console.info("[ASR] Extracting mono 16 kHz audio for OpenAI transcription.");
+    console.info("[ASR] Extracting mono 16 kHz audio for speech transcription.");
     await run("ffmpeg", [
       "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", videoPath,
       "-vn", "-af", "highpass=f=70,lowpass=f=7600,loudnorm=I=-18:TP=-2:LRA=11",
@@ -135,13 +140,13 @@ export async function transcribeClearSpeech(videoPath, onProgress = () => {}) {
         continue;
       }
       segments.push(evaluated.candidate);
-      console.info("[ASR] OpenAI chunk", index + 1, "/", files.length, "transcribed; manual verification required.");
+      console.info("[ASR] ASR chunk", index + 1, "/", files.length, "transcribed; manual verification required.");
     }
     onProgress({ stage: "completed", progress: 100, completedClips: files.length, totalClips: files.length });
     return {
-      engine: "OpenAI GPT-Transcribe",
+      engine: "Groq Whisper / OpenAI Transcription",
       model: MODEL,
-      languageMode: process.env.OPENAI_ASR_LANGUAGES || "automatic",
+      languageMode: PROVIDER === "Groq" ? (process.env.GROQ_ASR_LANGUAGE || "zh") : (process.env.OPENAI_ASR_LANGUAGES || "automatic"),
       chunkSeconds: CHUNK_SECONDS,
       reviewRequired: segments.length > 0,
       segments,
@@ -154,7 +159,7 @@ export async function transcribeClearSpeech(videoPath, onProgress = () => {}) {
       note: "OpenAI transcript chunks have approximate chunk-level timing and no token confidence scores. Every candidate is marked needs-review and must be checked against the original audio before it can be used as verified original script."
     };
   } catch (error) {
-    console.error("[ASR] OpenAI transcription failed:", error.message || error);
+    console.error("[ASR] speech transcription failed:", error.message || error);
     throw error;
   } finally {
     await rm(tempDir, { recursive: true, force: true });
