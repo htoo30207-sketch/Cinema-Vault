@@ -26,7 +26,7 @@ function run(command, args, options = {}) {
     const cleanup = () => { clearTimeout(timeout); clearTimeout(killTimer); };
     const reportProgress = chunk => {
       const matches = [...chunk.toString().matchAll(/progress\s*=\s*(\d{1,3})%/gi)];
-      if (matches.length && typeof options.onProgress === "function") options.onProgress(Math.max(0, Math.min(99, Number(matches[matches.length - 1][1])));
+      if (matches.length && typeof options.onProgress === "function") options.onProgress(Math.max(0, Math.min(99, Number(matches[matches.length - 1][1]))));
     };
     child.stdout.on("data", chunk => { stdout = appendTail(stdout, chunk); reportProgress(chunk); });
     child.stderr.on("data", chunk => { stderr = appendTail(stderr, chunk, 16 * 1024); reportProgress(chunk); });
@@ -126,7 +126,7 @@ export async function transcribeClearSpeech(videoPath, onProgress = () => {}) {
     const whisperStartedAt = Date.now();
     await run(whisperBin, ["-m", modelPath, "-f", wavPath, "-ojf", "-of", jsonPrefix, "-pp", "-t", "1", "-bs", "3", "-bo", "3"], {
       env: { WHISPER_COMMON_MINIAUDIO_SKIP: "1" },
-      onProgress: value => onProgress({ stage: "transcribing", progress: Math.max(5, Math.min(99, 5 + Math.round(value * 0.94))) }
+      onProgress: value => onProgress({ stage: "transcribing", progress: Math.max(5, Math.min(99, 5 + Math.round(value * 0.94))) })
     });
     console.info("[ASR] Whisper finished in", Math.round((Date.now() - whisperStartedAt) / 1000), "seconds; validating confidence and timestamps.");
     onProgress({ stage: "validating", progress: 99 });
