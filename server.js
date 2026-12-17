@@ -707,85 +707,107 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   if (segments.some(item => !Number.isFinite(item.start) || !Number.isFinite(item.end) || item.start < 0 || item.end <= item.start || item.end > video.duration)) {
     return res.status(400).json({ error: "Each clip must have a valid start and end time within the source video." });
   }
-  if (!Array.isArray(cues) || cues.length < 1 || cues.length > 1000) return res.status(400).json({ error: "Import timed Burmese subtitles (SRT/VTT) before final export." });
-  const totalDuration = segments.reduce((sum, item) => sum + item.end - item.start, 0);
-  if (totalDuration > 3600) return res.status(413).json({ error: "A single recap export is limited to 60 minutes." });
+  if (!Array.isArray(cues) || cues.length < 1 || cues.length > 200) return res.status(400).json({ error: "Import 1 to 200 timed Burmese narration subtitle lines before final export." });
   const subtitles = cues.map((cue, index) => ({
-    id: index + 1, startMs: Number(cue?.startMs), endMs: Number(cue?.endMs),
+    id: index + 1,
     text: typeof cue?.text === "string" ? cue.text.replace(/\r?\n/g, " ").trim() : ""
   }));
-  if (subtitles.some(cue => !Number.isFinite(cue.startMs) || !Number.isFinite(cue.endMs) || cue.startMs < 0 || cue.endMs <= cue.startMs || cue.endMs > video.duration * 1000 || !cue.text || cue.text.length > 500)) {
-    return res.status(400).json({ error: "Every subtitle needs readable text and valid timing within the original source video duration." });
+  if (subtitles.some(cue => !cue.text || cue.text.length > 500)) {
+    return res.status(400).json({ error: "Every Burmese subtitle line must contain readable text (maximum 500 characters)." });
   }
-  // Convert original-source subtitle timestamps into the assembled timeline.
-  // This also handles reordered clips, trimmed cue overlaps, and repeated source ranges.
-  const mappedSubtitles = [];
-  let timelineOffsetMs = 0;
-  for (const segment of segments) {
-    const segmentStartMs = segment.start * 1000;
-    const segmentEndMs = segment.end * 1000;
-    for (const cue of subtitles) {
-      const overlapStart = Math.max(cue.startMs, segmentStartMs);
-      const overlapEnd = Math.min(cue.endMs, segmentEndMs);
-      if (overlapEnd <= overlapStart) continue;
-      mappedSubtitles.push({
-        startMs: timelineOffsetMs + overlapStart - segmentStartMs,
-        endMs: timelineOffsetMs + overlapEnd - segmentStartMs,
-        text: cue.text
-      });
-    }
-    timelineOffsetMs += segmentEndMs - segmentStartMs;
+  const normalizeSpeechText = value => String(value || "").normalize("NFC").replace(/[\s\p{P}\p{S}]/gu, "");
+  const scriptText = normalizeSpeechText(narrationText);
+  const captionText = normalizeSpeechText(subtitles.map(cue => cue.text).join(""));
+  if (!scriptText || scriptText !== captionText) {
+    return res.status(400).json({
+      error: "Thiha narration and Burmese subtitle text do not match. Make the subtitle lines contain the same narration words, in the same order, before exporting. This prevents captions from appearing ahead of or behind the spoken words."
+    });
   }
-  mappedSubtitles.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
-  if (!mappedSubtitles.length) return res.status(400).json({ error: "No imported subtitle cues overlap the selected video clips. Check that the SRT/VTT timestamps match the original source video." });
+  const totalDuration = segments.reduce((sum, item) => sum + item.end - item.start, 0);
+  if (totalDuration > 3600) return res.status(413).json({ error: "A single recap export is limited to 60 minutes." });
   try { await ensureVideoAvailable(video); }
   catch (error) { return res.status(503).json({ error: error.message || "Source video could not be restored." }); }
+
   const jobId = randomUUID();
-  const job = { id: jobId, videoId: video.id, status: "processing", progress: 0, completedClips: 0, totalClips: segments.length + 2, clips: [], createdAt: Date.now(), task: "recap-export" };
-  console.info("[recap-export] Accepted job", jobId, "video", video.id, "duration", video.duration);
+  const job = { id: jobId, videoId: video.id, status: "processing", progress: 0, completedClips: 0, totalClips: segments.length + subtitles.length + 2, clips: [], createdAt: Date.now(), task: "recap-export" };
+  console.info("[recap-export] Accepted speech-aligned job", jobId, "video", video.id, "subtitle cues", subtitles.length);
   try { await saveJob(job); } catch (error) { return res.status(503).json({ error: error.message || "Could not save recap job." }); }
   res.status(202).json({ job: { id: jobId, status: job.status, totalClips: job.totalClips, progress: 0 } });
 
   const tempFiles = [];
   const outputFilename = jobId + "-recap.mp4";
   const outputPath = path.join(OUTPUT_DIR, outputFilename);
-  const narrationFilename = jobId + "-thiha.mp3";
-  const narrationPath = path.join(OUTPUT_DIR, narrationFilename);
   const subtitlePath = path.join(OUTPUT_DIR, jobId + "-burmese.srt");
   const concatPath = path.join(OUTPUT_DIR, jobId + "-concat.txt");
+  const narrationConcatPath = path.join(OUTPUT_DIR, jobId + "-thiha-concat.txt");
+  const narrationPath = path.join(OUTPUT_DIR, jobId + "-thiha.wav");
   try {
-    console.info("[recap-export] Starting Thiha TTS", jobId);
-    await new Promise((resolve, reject) => {
-      const child = spawn("python3", [path.join(ROOT, "server", "tts.py")], { stdio: ["pipe", "ignore", "pipe"] });
-      let stderr = "";
-      child.stderr.on("data", chunk => { stderr += chunk.toString(); });
-      child.on("error", reject);
-      child.on("close", (code, signal) => {
-        console.info("[recap-export] Thiha TTS process closed", jobId, "code", code, "signal", signal || "none");
-        code === 0 ? resolve() : reject(new Error(stderr.slice(-2500) || "Thiha narration generation failed."));
+    const audioCuePaths = [];
+    const alignedSubtitles = [];
+    let narrationOffsetMs = 0;
+    for (let index = 0; index < subtitles.length; index += 1) {
+      const cue = subtitles[index];
+      const cueMp3 = path.join(OUTPUT_DIR, jobId + "-voice-" + String(index + 1).padStart(3, "0") + ".mp3");
+      const cueWav = path.join(OUTPUT_DIR, jobId + "-voice-" + String(index + 1).padStart(3, "0") + ".wav");
+      tempFiles.push(cueMp3, cueWav);
+      console.info("[recap-export] Generating Thiha speech cue", jobId, index + 1, "of", subtitles.length);
+      await new Promise((resolve, reject) => {
+        const child = spawn("python3", [path.join(ROOT, "server", "tts.py")], { stdio: ["pipe", "ignore", "pipe"] });
+        let stderr = "";
+        child.stderr.on("data", chunk => { stderr += chunk.toString(); });
+        child.on("error", reject);
+        child.on("close", code => code === 0 ? resolve() : reject(new Error(stderr.slice(-2500) || "Thiha speech generation failed for subtitle " + (index + 1) + ".")));
+        child.stdin.end(JSON.stringify({ text: cue.text, voice: "my-MM-ThihaNeural", output: cueMp3 }));
       });
-      child.stdin.end(JSON.stringify({ text: narrationText, voice: "my-MM-ThihaNeural", output: narrationPath }));
-    });
-    console.info("[recap-export] Thiha TTS finished", jobId);
-    const narrationInfo = await stat(narrationPath);
-    if (!narrationInfo.size) throw new Error("Thiha returned an empty narration audio file.");
-    const narrationDuration = Number(await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", narrationPath]));
-    if (!Number.isFinite(narrationDuration) || narrationDuration <= 0) throw new Error("Could not read the generated Thiha narration duration.");
-    if (narrationDuration > totalDuration + 0.25) throw new Error("Thiha narration is " + narrationDuration.toFixed(1) + " seconds, but the selected video timeline is only " + totalDuration.toFixed(1) + " seconds. Add more video duration or shorten the narration so the voice is not cut off.");
-    tempFiles.push(narrationPath);
-    const srt = mappedSubtitles.map((cue, index) => {
-      const stamp = value => {
-        const safe = Math.max(0, Math.floor(value));
-        const hours = Math.floor(safe / 3600000).toString().padStart(2, "0");
-        const minutes = Math.floor((safe % 3600000) / 60000).toString().padStart(2, "0");
-        const seconds = Math.floor((safe % 60000) / 1000).toString().padStart(2, "0");
-        const millis = (safe % 1000).toString().padStart(3, "0");
-        return hours + ":" + minutes + ":" + seconds + "," + millis;
-      };
-      return (index + 1) + "\n" + stamp(cue.startMs) + " --> " + stamp(cue.endMs) + "\n" + cue.text;
-    }).join("\n\n") + "\n";
+      const mp3Info = await stat(cueMp3);
+      if (!mp3Info.size) throw new Error("Thiha returned empty audio for subtitle " + (index + 1) + ".");
+      await enqueueProcessing(() => run("ffmpeg", [
+        "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", cueMp3,
+        "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", cueWav
+      ]));
+      const cueDuration = Number(await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", cueWav]));
+      if (!Number.isFinite(cueDuration) || cueDuration <= 0) throw new Error("Could not measure Thiha audio for subtitle " + (index + 1) + ".");
+      const startMs = Math.round(narrationOffsetMs);
+      narrationOffsetMs += cueDuration * 1000;
+      const endMs = Math.round(narrationOffsetMs);
+      alignedSubtitles.push({ startMs, endMs, text: cue.text });
+      audioCuePaths.push(cueWav);
+      job.completedClips = index + 1;
+      job.progress = Math.round(((index + 1) / job.totalClips) * 35);
+      await updateJob(job);
+    }
+    const narrationDuration = narrationOffsetMs / 1000;
+    if (narrationDuration > totalDuration + 0.25) {
+      throw new Error("Thiha narration is " + narrationDuration.toFixed(1) + " seconds, but the selected video timeline is only " + totalDuration.toFixed(1) + " seconds. Add more video duration or shorten the narration so the voice is not cut off.");
+    }
+
+    const stamp = value => {
+      const safe = Math.max(0, Math.floor(value));
+      const hours = Math.floor(safe / 3600000).toString().padStart(2, "0");
+      const minutes = Math.floor((safe % 3600000) / 60000).toString().padStart(2, "0");
+      const seconds = Math.floor((safe % 60000) / 1000).toString().padStart(2, "0");
+      const millis = (safe % 1000).toString().padStart(3, "0");
+      return hours + ":" + minutes + ":" + seconds + "," + millis;
+    };
+    const srt = alignedSubtitles.map((cue, index) =>
+      (index + 1) + "\n" + stamp(cue.startMs) + " --> " + stamp(cue.endMs) + "\n" + cue.text
+    ).join("\n\n") + "\n";
     await writeFile(subtitlePath, "\uFEFF" + srt, "utf8");
     tempFiles.push(subtitlePath);
+
+    await writeFile(narrationConcatPath, audioCuePaths.map(file => "file '" + file.replace(/'/g, "'\\''") + "'").join("\n") + "\n", "utf8");
+    tempFiles.push(narrationConcatPath);
+    await enqueueProcessing(() => run("ffmpeg", [
+      "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+      "-f", "concat", "-safe", "0", "-i", narrationConcatPath,
+      "-c:a", "pcm_s16le", narrationPath
+    ]));
+    tempFiles.push(narrationPath);
+    const joinedAudioDuration = Number(await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", narrationPath]));
+    if (!Number.isFinite(joinedAudioDuration) || Math.abs(joinedAudioDuration - narrationDuration) > 0.15) {
+      throw new Error("Thiha audio alignment check failed: generated voice duration and subtitle timeline differ.");
+    }
+
     const segmentPaths = [];
     for (let index = 0; index < segments.length; index += 1) {
       const segment = segments[index];
@@ -801,8 +823,8 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
         "-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-crf", "23",
         "-pix_fmt", "yuv420p", segmentPath
       ]));
-      job.completedClips = index + 1;
-      job.progress = Math.round(((index + 1) / (segments.length + 2)) * 75);
+      job.completedClips = subtitles.length + index + 1;
+      job.progress = Math.round((job.completedClips / job.totalClips) * 75);
       await updateJob(job);
     }
     await writeFile(concatPath, segmentPaths.map(file => "file '" + file.replace(/'/g, "'\\''") + "'").join("\n") + "\n", "utf8");
@@ -813,27 +835,29 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-f", "concat", "-safe", "0", "-i", concatPath,
       "-c", "copy", "-movflags", "+faststart", joinedPath
     ]));
-    job.progress = 82; job.completedClips = segments.length + 1; await updateJob(job);
+    job.progress = 82; job.completedClips = subtitles.length + segments.length + 1; await updateJob(job);
     const escapedSubtitlePath = subtitlePath.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
     const subtitleFilter = "subtitles=filename='" + escapedSubtitlePath + "':charenc=UTF-8:force_style='FontName=Noto Sans Myanmar,FontSize=22,Outline=2,Shadow=1,Alignment=2,MarginV=40'";
     const finalVideoFilter = "scale=w='min(1280,iw)':h='min(1280,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,fps=30," + subtitleFilter;
-    console.info("[recap-export] Starting memory-limited 720p/30fps FFmpeg mux and Burmese subtitle burn", jobId);
+    console.info("[recap-export] Muxing measured Thiha audio and speech-aligned Burmese subtitles", jobId, "voice duration", narrationDuration);
     await enqueueProcessing(() => run("ffmpeg", [
       "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
       "-filter_threads", "1", "-threads", "1",
       "-i", joinedPath, "-i", narrationPath,
       "-vf", finalVideoFilter, "-map", "0:v:0", "-map", "1:a:0",
       "-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-crf", "23", "-pix_fmt", "yuv420p",
-      "-c:a", "aac", "-b:a", "160k", "-af", "apad", "-t", String(totalDuration),
+      "-c:a", "aac", "-b:a", "160k", "-t", String(totalDuration),
       "-movflags", "+faststart", outputPath
     ]));
     const info = await stat(outputPath);
     if (!info.size) throw new Error("FFmpeg produced an empty final MP4.");
     await persistGeneratedAsset(outputFilename, "generated-clips", "video/mp4");
     job.clips = [{ index: 1, filename: outputFilename, duration: totalDuration, size: info.size, url: "/media/" + outputFilename }];
+    job.audioDuration = narrationDuration;
+    job.subtitleCueCount = alignedSubtitles.length;
+    job.audioSubtitleTiming = "speech-aligned";
     job.completedClips = job.totalClips; job.progress = 100; job.status = "completed"; job.completedAt = Date.now();
     await updateJob(job);
-    await unlink(narrationPath).catch(() => {});
   } catch (error) {
     console.error("[recap-export] Export failed", jobId, error.stack || error.message || error);
     job.status = "failed"; job.error = error.message || "Final recap export failed."; job.failedAt = Date.now();
