@@ -200,15 +200,15 @@ export default function TimelineEditorPage() {
         </div>)}
       </div>
       <div className="cv-timeline-summary"><span>{segments.length} clips in sequence</span><strong>{formatTime(totalDuration)} total</strong></div>
-      <p className="cv-tool-note">Clip order in this list is the final playback order. Final recap export replaces the source audio with Thiha narration and burns the imported Burmese subtitles into the video.</p>
+      <p className="cv-tool-note">Clip order in this list is the final playback order. Final recap export replaces source audio with Thiha narration and rebuilds subtitle timings from each generated speech cue.</p>
     </section>
 
     <section className="cv-studio-panel">
-      <div className="cv-studio-step"><span>03</span><div><h2>Prepare narration and subtitles</h2><p>Thiha voice is generated on the server; subtitle timing is taken from your SRT/VTT file.</p></div></div>
+      <div className="cv-studio-step"><span>03</span><div><h2>Prepare narration and subtitles</h2><p>Thiha အသံနဲ့ စာတန်းကို စာကြောင်းတစ်ကြောင်းချင်း ကိုက်ညီအောင် အလိုအလျောက် ချိန်ညှိပေးပါတယ်။</p></div></div>
       <label className="cv-field-label" htmlFor="cv-final-narration">မြန်မာဇာတ်ကြောင်းစာသား (Thiha အသံ)</label>
       <textarea id="cv-final-narration" className="cv-field" rows={6} value={narrationText} onChange={event => setNarrationText(event.target.value)} placeholder="ထုတ်မယ့် မြန်မာဇာတ်ကြောင်းစာသားကို ဒီမှာထည့်ပါ။ အများဆုံး စာလုံး ၅,၀၀၀။" />
       <label className="cv-upload-zone cv-subtitle-upload">
-        <Subtitles size={22}/><strong>Import Burmese subtitles (SRT/VTT)</strong><span>Times should match the original source video. Subtitle cues are automatically adjusted for trimmed and reordered clips.</span>
+        <Subtitles size={22}/><strong>Import Burmese narration subtitles (SRT/VTT)</strong><span>SRT ထဲက စာကြောင်းတွေဟာ Thiha ဖတ်မယ့် ဇာတ်ကြောင်းစာသားနဲ့ အစီအစဉ်တူရပါမယ်။ မူရင်း SRT အချိန်တွေကို မသုံးဘဲ Thiha အသံကြာချိန်အတိုင်း အသစ်ချိန်ပေးပါမယ်။</span>
         <input type="file" accept=".srt,.vtt,text/vtt,application/x-subrip" onChange={event => {
           const file = event.target.files?.[0];
           if (!file) return;
@@ -217,14 +217,15 @@ export default function TimelineEditorPage() {
           reader.onload = () => {
             const cues = parseSubtitleFile(String(reader.result || ""));
             setSubtitleCues(cues);
-            setSubtitleMessage(cues.length ? cues.length + " timed subtitle cues imported. Source-video timings will be mapped to your selected clips automatically." : "No valid timed SRT/VTT cues found.");
+            if (cues.length && !narrationText.trim()) setNarrationText(cues.map(cue => cue.text).join(" "));
+            setSubtitleMessage(cues.length ? cues.length + " စာကြောင်း ထည့်ပြီးပါပြီ။ Thiha အသံတစ်ကြောင်းချင်းစီရဲ့ တကယ့်ကြာချိန်အတိုင်း စာတန်း Timing ကို ပြန်တွက်ပါမယ်။" : "No valid timed SRT/VTT cues found.");
           };
           reader.onerror = () => setSubtitleMessage("Could not read subtitle file.");
           reader.readAsText(file);
         }}/>
       </label>
       {subtitleMessage && <p className="cv-import-message" role="status">{subtitleMessage}</p>}
-      {subtitleCues.length > 0 && <p className="cv-tool-note">{subtitleCues.length} subtitle cues ready · last cue ends at {formatTime(subtitleCues[subtitleCues.length - 1].endMs / 1000)}.</p>}
+      {subtitleCues.length > 0 && <p className="cv-tool-note">{subtitleCues.length} subtitle cues ready · original SRT အချိန်တွေကို ဖယ်ပြီး Thiha အသံနဲ့ တစ်ထပ်တည်းကျအောင် ပြန်ချိန်ပါမယ်။</p>}
     </section>
     <section className="cv-studio-panel">
       <div className="cv-studio-step"><span>04</span><div><h2>Export final Movie Recap MP4</h2><p>Render selected video clips, Thiha narration, and burned-in Burmese subtitles into one MP4.</p></div></div>
@@ -233,7 +234,7 @@ export default function TimelineEditorPage() {
       {jobMessage && <p className="cv-import-message" role="status">{jobMessage}</p>}
       {exported && <a className="cv-button cv-button--secondary cv-timeline-download" href={exported.url} download={exported.filename}><Download size={16}/> Download final MP4 · {(exported.size / (1024 * 1024)).toFixed(1)} MB</a>}
     </section>
-    <div className="cv-studio-next"><Clapperboard size={22}/><div><strong>Next production tools</strong><p>Thiha narration plays continuously; imported Burmese SRT/VTT controls subtitle timing. Use matching narration and subtitle text for accurate alignment.</p></div></div>
+    <div className="cv-studio-next"><Clapperboard size={22}/><div><strong>Next production tools</strong><p>Thiha က SRT ထဲက စာကြောင်းတစ်ကြောင်းချင်း ဖတ်ပါမယ်။ စာတန်းနဲ့ အသံစာသား မတူရင် Export ကို ရပ်ပြီး ပြင်ဆင်ရန် သတိပေးပါမယ်.</p></div></div>
     <Link className="cv-back" to="/studio">← Back to Recap Studio</Link>
   </div>;
 }
