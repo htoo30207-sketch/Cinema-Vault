@@ -11,6 +11,9 @@ A mobile-first Movie Recap App built with React, TypeScript, Vite, and Tailwind 
 - GitHub Raw JSON data source with local JSON fallback
 - Docker and Docker Compose deployment
 
+## Deployment
+The production Render service tracks the `main` branch. Pushes to `main` should trigger an automatic deployment.
+
 ## Data source
 Development data lives in `data/movies.json` and `data/recaps.json`.
 To use a separate public GitHub JSON repository, copy `.env.example` to `.env` and set:
