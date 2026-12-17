@@ -1,5 +1,6 @@
-import { useEffect, useRef } from "react";
-import { PlayCircle, ExternalLink } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { PlayCircle, ExternalLink, RefreshCw, AlertTriangle } from "lucide-react";
+import type { SyntheticEvent } from "react";
 import type { RecapEpisode } from "../../types/recap";
 import { resolveVideoSource } from "../../utils/videoSource";
 
@@ -11,11 +12,21 @@ interface Props {
 
 export default function RecapPlayer({ episode, progressSeconds = 0, onProgress }: Props) {
   const lastSavedBucket = useRef(-1);
+  const [playbackError, setPlaybackError] = useState(false);
+  const [retryKey, setRetryKey] = useState(0);
   const source = episode?.videoUrl ? resolveVideoSource(episode.videoUrl) : null;
 
   useEffect(() => {
     lastSavedBucket.current = -1;
+    setPlaybackError(false);
+    setRetryKey(0);
   }, [episode?.id]);
+
+  const handleVideoError = (_event: SyntheticEvent<HTMLVideoElement>) => setPlaybackError(true);
+  const retryPlayback = () => {
+    setPlaybackError(false);
+    setRetryKey(value => value + 1);
+  };
 
   if (!episode) return <div className="cv-player cv-player-empty">Choose an episode to watch.</div>;
   if (!episode.videoUrl || !source) {
@@ -53,13 +64,24 @@ export default function RecapPlayer({ episode, progressSeconds = 0, onProgress }
     </div>;
   }
 
+  if (playbackError) {
+    return <div className="cv-player cv-player-empty cv-player-error">
+      <AlertTriangle size={38}/>
+      <strong>Video could not be played</strong>
+      <span>The source may be unavailable, blocked, or not a supported video format. Your saved watch position has been kept.</span>
+      <button type="button" className="cv-button cv-button--secondary" onClick={retryPlayback}><RefreshCw size={14}/> Try again</button>
+      <a href={source.url} target="_blank" rel="noreferrer"><ExternalLink size={15}/> Open video source</a>
+    </div>;
+  }
+
   return <div className="cv-player">
     <video
-      key={episode.id}
+      key={episode.id + "-" + retryKey}
       controls
       playsInline
       preload="metadata"
       poster={episode.thumbnailUrl}
+      onError={handleVideoError}
       onLoadedMetadata={event => {
         const video = event.currentTarget;
         if (progressSeconds > 5 && Number.isFinite(video.duration) && progressSeconds < video.duration - 5) {
