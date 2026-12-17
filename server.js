@@ -7,6 +7,7 @@ import { stat, unlink } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { extractClearSubtitleText } from "./server/videoOcr.js";
+import { transcribeClearSpeech } from "./server/audioAsr.js";
 
 const app = express();
 const PORT = Number(process.env.PORT || 10000);
@@ -132,6 +133,20 @@ app.post("/api/videos/:videoId/ocr", async (req, res) => {
     const message = error.message || "Subtitle OCR failed.";
     const missingEngine = /spawn tesseract ENOENT/i.test(message);
     return res.status(502).json({ error: missingEngine ? "OCR engine is not installed on this server yet." : message });
+  }
+});
+
+
+app.post("/api/videos/:videoId/asr", async (req, res) => {
+  const video = videos.get(req.params.videoId);
+  if (!video || !existsSync(video.path)) return res.status(404).json({ error: "Uploaded video not found. Upload it again after a server restart." });
+  try {
+    const result = await transcribeClearSpeech(video.path);
+    return res.json({ transcription: result });
+  } catch (error) {
+    const message = error.message || "Speech transcription failed.";
+    const missingEngine = /ENOENT|not found/i.test(message) && /whisper/i.test(message);
+    return res.status(502).json({ error: missingEngine ? "ASR engine is not installed on this server yet." : message });
   }
 });
 
