@@ -109,7 +109,7 @@ jobs:
           test "$completed" -eq 1
           jq '.job.transcription' asr-response.json
           jq -e '.job.transcription.candidateSegments > 0' asr-response.json
-          jq -e 'any(.job.transcription.segments[]; test("[A-Za-z]{3}"))' asr-response.json
+          jq -e 'any(.job.transcription.segments[]; .text | test("[A-Za-z]{3}"))' asr-response.json
           echo "PASS: live ASR returned readable spoken dialogue."
 
       - name: Save positive OCR and ASR evidence
