@@ -236,8 +236,8 @@ export default function StudioPage() {
       if (!response.ok) throw new Error(data.error || "Subtitle OCR failed.");
       setOcrResults(data.extraction.cues || []);
       setOcrMessage(data.extraction.cues?.length
-        ? `Found ${data.extraction.cues.length} verified-repeat subtitle lines from ${data.extraction.sampledFrames} sampled frames at 1-second intervals. The OCR filter requires at least 90% confidence and matching text in two consecutive frames.`
-        : "No subtitle lines passed the strict OCR clarity and repeat-frame checks. Nothing was added to your script.");
+        ? `Found ${data.extraction.cues.length} verified subtitle lines from ${data.extraction.sampledFrames} sampled frames. Each line passed ${data.extraction.confidenceThreshold}% OCR confidence and appeared in ${data.extraction.minimumConfirmations} consecutive samples.`
+        : `No text passed the OCR verification: ${data.extraction.sampledFrames} frames checked, minimum ${data.extraction.confidenceThreshold}% confidence and ${data.extraction.minimumConfirmations} consecutive samples. Unclear text was excluded.`);
     } catch (error) {
       setOcrMessage(error instanceof Error ? error.message : "Could not extract subtitles from this video.");
     } finally { setOcrBusy(false); }
