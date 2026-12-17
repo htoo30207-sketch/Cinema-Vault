@@ -16,6 +16,7 @@ const DATA_DIR = process.env.DATA_DIR || "/tmp/cinema-vault";
 const UPLOAD_DIR = path.join(DATA_DIR, "uploads");
 const OUTPUT_DIR = path.join(DATA_DIR, "outputs");
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+const MAX_STORAGE_OBJECT_BYTES = 40 * 1024 * 1024;
 
 for (const dir of [DATA_DIR, UPLOAD_DIR, OUTPUT_DIR]) mkdirSync(dir, { recursive: true });
 app.disable("x-powered-by");
@@ -172,41 +173,133 @@ async function persistGeneratedAsset(filename, bucket, contentType) {
   if (!hasRemoteCatalog) return;
   const filePath = path.join(OUTPUT_DIR, filename);
   const info = await stat(filePath);
-  const objectPath = filename;
-  await supabaseObjectRequest("POST", bucket, objectPath, await readFile(filePath), contentType);
+  const uploadedPaths = [];
+  const metadataRows = [];
   try {
-    await supabaseMediaAssetsRequest("POST", [{
-      id: randomUUID(), bucket, object_path: objectPath, filename,
-      content_type: contentType, size: info.size
-    }]);
+    if (info.size <= MAX_STORAGE_OBJECT_BYTES) {
+      await supabaseObjectRequest("POST", bucket, filename, await readFile(filePath), contentType);
+      uploadedPaths.push(filename);
+      metadataRows.push({
+        id: randomUUID(), bucket, object_path: filename, filename,
+        content_type: contentType, size: info.size
+      });
+    } else {
+      const parts = [];
+      let partIndex = 0;
+      for await (const chunk of createReadStream(filePath, { highWaterMark: MAX_STORAGE_OBJECT_BYTES })) {
+        const partName = filename + ".part-" + String(partIndex).padStart(4, "0");
+        await supabaseObjectRequest("POST", bucket, partName, chunk, contentType);
+        uploadedPaths.push(partName);
+        parts.push({ objectPath: partName, size: chunk.length });
+        metadataRows.push({
+          id: randomUUID(), bucket, object_path: partName, filename: partName,
+          content_type: contentType, size: chunk.length
+        });
+        console.info("[storage] Stored generated media part", bucket, partName, chunk.length, "bytes");
+        partIndex += 1;
+      }
+      if (!parts.length) throw new Error("Generated media file was empty during chunked storage.");
+      const manifestName = filename + ".manifest.json";
+      const manifest = Buffer.from(JSON.stringify({
+        version: 1, filename, contentType, size: info.size, parts
+      }), "utf8");
+      await supabaseObjectRequest("POST", bucket, manifestName, manifest, "application/json");
+      uploadedPaths.push(manifestName);
+      metadataRows.push({
+        id: randomUUID(), bucket, object_path: manifestName, filename: manifestName,
+        content_type: "application/json", size: manifest.length
+      });
+      console.info("[storage] Stored generated media manifest", bucket, manifestName, "parts", parts.length, "total bytes", info.size);
+    }
+    await supabaseMediaAssetsRequest("POST", metadataRows);
   } catch (error) {
-    await supabaseObjectRequest("DELETE", bucket, objectPath).catch(() => {});
+    await Promise.all(uploadedPaths.map(objectPath =>
+      supabaseObjectRequest("DELETE", bucket, objectPath).catch(cleanupError =>
+        console.error("Generated media upload cleanup failed:", objectPath, cleanupError.message || cleanupError)
+      )
+    ));
     throw error;
   }
 }
 
 async function deleteGeneratedAsset(filename, bucket) {
   if (!hasRemoteCatalog) return;
-  const objectPath = encodeURIComponent(filename);
-  const rowUrl = SUPABASE_MEDIA_ASSETS_URL + "?bucket=eq." + encodeURIComponent(bucket) + "&object_path=eq." + objectPath;
-  const response = await fetch(rowUrl, {
-    method: "DELETE",
-    headers: { apikey: SUPABASE_SERVICE_ROLE_KEY, Prefer: "return=minimal" }
-  });
-  if (!response.ok) throw new Error("Supabase media metadata cleanup failed (" + response.status + ").");
-  await supabaseObjectRequest("DELETE", bucket, filename).catch(error => {
-    if (!/404|not found/i.test(error.message || "")) throw error;
-  });
+  const records = await supabaseMediaAssetsRequest("GET");
+  const matches = Array.isArray(records) ? records.filter(item =>
+    item?.bucket === bucket && typeof item.filename === "string" &&
+    (item.filename === filename || item.filename === filename + ".manifest.json" || item.filename.startsWith(filename + ".part-"))
+  ) : [];
+  if (!matches.length) {
+    await supabaseObjectRequest("DELETE", bucket, filename).catch(error => {
+      if (!/404|not found/i.test(error.message || "")) throw error;
+    });
+    return;
+  }
+  for (const item of matches) {
+    const rowUrl = SUPABASE_MEDIA_ASSETS_URL + "?bucket=eq." + encodeURIComponent(bucket) + "&object_path=eq." + encodeURIComponent(item.object_path);
+    const response = await fetch(rowUrl, {
+      method: "DELETE",
+      headers: { apikey: SUPABASE_SERVICE_ROLE_KEY, Prefer: "return=minimal" }
+    });
+    if (!response.ok) throw new Error("Supabase media metadata cleanup failed (" + response.status + ").");
+    await supabaseObjectRequest("DELETE", bucket, item.object_path).catch(error => {
+      if (!/404|not found/i.test(error.message || "")) throw error;
+    });
+  }
 }
 
 async function restoreGeneratedAssets() {
   if (!hasRemoteCatalog) return;
   const records = await supabaseMediaAssetsRequest("GET");
   if (!Array.isArray(records)) throw new Error("Supabase media library returned an invalid response.");
+  const chunkedPaths = new Set();
+  const manifests = records.filter(item =>
+    item && ["generated-clips", "tts-audio"].includes(item.bucket) &&
+    typeof item.filename === "string" && item.filename.endsWith(".manifest.json") &&
+    typeof item.object_path === "string" && path.basename(item.object_path) === item.object_path
+  );
+  for (const item of manifests) {
+    try {
+      const manifestBytes = await supabaseObjectRequest("GET", item.bucket, item.object_path);
+      const manifest = JSON.parse(manifestBytes.toString("utf8"));
+      if (manifest?.version !== 1 || typeof manifest.filename !== "string" ||
+        path.basename(manifest.filename) !== manifest.filename || !Array.isArray(manifest.parts) ||
+        !Number.isSafeInteger(manifest.size) || manifest.size < 1) {
+        throw new Error("Invalid generated media chunk manifest.");
+      }
+      const localPath = path.join(OUTPUT_DIR, manifest.filename);
+      for (const part of manifest.parts) {
+        if (typeof part?.objectPath !== "string" || path.basename(part.objectPath) !== part.objectPath ||
+          !part.objectPath.startsWith(manifest.filename + ".part-")) {
+          throw new Error("Invalid generated media chunk path in manifest.");
+        }
+        chunkedPaths.add(part.objectPath);
+      }
+      chunkedPaths.add(item.filename);
+      if (existsSync(localPath)) continue;
+      const buffers = [];
+      let restoredSize = 0;
+      for (const part of manifest.parts) {
+        const bytes = await supabaseObjectRequest("GET", item.bucket, part.objectPath);
+        if (bytes.length !== part.size) throw new Error("Generated media chunk size mismatch: " + part.objectPath);
+        buffers.push(bytes);
+        restoredSize += bytes.length;
+      }
+      if (restoredSize !== manifest.size) throw new Error("Generated media restored size mismatch.");
+      const complete = Buffer.concat(buffers, restoredSize);
+      await writeFile(localPath, complete, { flag: "wx" }).catch(error => {
+        if (error.code !== "EEXIST") throw error;
+      });
+      console.info("[storage] Restored chunked generated media", manifest.filename, restoredSize, "bytes");
+    } catch (error) {
+      console.error("Could not restore chunked generated media:", item.filename, error.message || error);
+    }
+  }
   for (const item of records) {
     if (!item || !["generated-clips", "tts-audio"].includes(item.bucket) ||
       typeof item.object_path !== "string" || path.basename(item.object_path) !== item.object_path ||
-      typeof item.filename !== "string" || path.basename(item.filename) !== item.filename) continue;
+      typeof item.filename !== "string" || path.basename(item.filename) !== item.filename ||
+      chunkedPaths.has(item.filename) || item.filename.includes(".part-") || item.filename.endsWith(".manifest.json")) continue;
     try {
       const localPath = path.join(OUTPUT_DIR, item.filename);
       if (existsSync(localPath)) continue;
@@ -219,7 +312,6 @@ async function restoreGeneratedAssets() {
     }
   }
 }
-
 async function supabaseVideoAssetsRequest(method, body) {
   const response = await fetch(SUPABASE_VIDEO_ASSETS_URL + (method === "GET" ? "?select=id,original_filename,stored_name,object_path,duration,size,format,uploaded_at&order=uploaded_at.desc" : "?on_conflict=id"), {
     method,
