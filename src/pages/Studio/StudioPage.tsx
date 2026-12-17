@@ -182,9 +182,9 @@ export default function StudioPage() {
   }
 
   function addOcrTextToScript() {
-    const extracted = ocrResults.map(item => item.text).join("\\n");
+    const extracted = ocrResults.map(item => item.text).join("\n");
     if (!extracted) return;
-    setScript(current => [current.trim(), extracted].filter(Boolean).join("\\n"));
+    setScript(current => [current.trim(), extracted].filter(Boolean).join("\n"));
     setSubtitleCues([]);
     setOcrMessage("Selected clear OCR text was added to the script. Please proofread it against the video.");
   }
