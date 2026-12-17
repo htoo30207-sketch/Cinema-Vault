@@ -34,7 +34,7 @@ export function parseTesseractTsv(tsv, timestampSeconds) {
     const confidence = Number(columns[10]);
     const word = normalizeCue(columns[11]);
     if (!word || !Number.isFinite(confidence) || confidence < 0) continue;
-    const key = columns.slice(2, 6).join(":");
+    const key = columns.slice(1, 5).join(":");
     const entry = lines.get(key) || { words: [], confidenceTotal: 0, count: 0 };
     entry.words.push(word);
     entry.confidenceTotal += confidence;
