@@ -746,77 +746,113 @@ app.post("/api/translate", async (req, res) => {
   const sourceText = typeof req.body?.text === "string" ? req.body.text.trim() : "";
   if (!sourceText) return res.status(400).json({ error: "ဘာသာပြန်မည့် မူရင်းစာသားကို ထည့်ပါ။" });
   if (sourceText.length > 20000) return res.status(413).json({ error: "စာသားအရှည်သည် စာလုံး ၂၀,၀၀၀ ထက် မကျော်ရပါ။ အပိုင်းခွဲပြီး ဘာသာပြန်ပါ။" });
+  const sourceLines = sourceText.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  if (!sourceLines.length) return res.status(400).json({ error: "ဘာသာပြန်မည့် စာကြောင်းများ မတွေ့ပါ။" });
   const apiKey = process.env.GEMINI_API_KEY || "";
   if (!apiKey) return res.status(503).json({ error: "Gemini API Key မတွေ့ပါ။ Railway Variables တွင် GEMINI_API_KEY ကို ထည့်ပါ။" });
 
-  const baseRules = [
-    "You are a translation engine. Your ONLY target language is Myanmar Burmese (မြန်မာဘာသာ).",
-    "Translate the source faithfully into natural spoken Myanmar Burmese for a professional movie recap narrator.",
-    "The source is primarily Chinese. Translate its meaning into Burmese; do NOT copy, repeat, summarize, or answer in Chinese.",
-    "Every sentence in the output must be written in Myanmar script. Do not output Chinese Han characters, Chinese subtitles, pinyin, English, or any other source-language text.",
-    "Transliterate names and titles into Myanmar script. Never leave a Chinese name in Han characters.",
-    "Preserve every fact, event, name, relationship, number, cause-and-effect detail, and original order. Do not invent or omit information.",
-    "Use clear conversational Burmese, natural Myanmar sentence order, and varied sentence endings. Avoid stiff literary forms and repetitive filler.",
-    "Do not add explanations, headings, speaker labels, quotation marks, emoji, or commentary.",
-    "Return ONLY the Myanmar Burmese translation, preserving paragraph breaks."
-  ];
   const hasMyanmar = value => /[\u1000-\u109F\uAA60-\uAA7F\uA9E0-\uA9FF]/.test(value);
   const hasHan = value => /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/.test(value);
   const isBurmeseOutput = value => hasMyanmar(value) && !hasHan(value);
 
-  async function requestTranslation(prompt) {
+  async function requestTranslation(lines, attempt = 1) {
+    const numbered = lines.map((line, index) => ({ id: index + 1, source: line }));
+    const prompt = [
+      "You are a professional Chinese-to-Myanmar-Burmese movie recap translator.",
+      "Translate EVERY source item into natural spoken Myanmar Burmese for narration.",
+      "STRICT ONE-TO-ONE RULE: return exactly one translation object for every input id. Never omit, merge, summarize, reorder, or combine lines.",
+      "Keep the exact id for each item. Keep all names, facts, numbers, relationships, actions and cause/effect faithful to the source.",
+      "Write every translated sentence in Myanmar script. Transliterate Chinese names into Burmese. Do not leave Han characters, pinyin, English, or source-language text in translations.",
+      "If a source item is genuinely unintelligible, do NOT guess or invent its meaning. Set its text to 'မူရင်းစာသားကို ရှင်းလင်းစွာ မဖတ်နိုင်ပါ' for that item only.",
+      "Use concise but complete spoken Burmese. Do not shorten a meaningful source sentence or add information.",
+      "Return valid JSON only in this exact shape: {\"translations\":[{\"id\":1,\"text\":\"...\"}]}",
+      "INPUT ITEMS:",
+      JSON.stringify(numbered)
+    ].join("\n\n");
     const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" + encodeURIComponent(apiKey), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         contents: [{ role: "user", parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.15, topP: 0.8, maxOutputTokens: 8192 }
+        generationConfig: { temperature: 0.1, topP: 0.8, maxOutputTokens: 8192, responseMimeType: "application/json" }
       }),
       signal: AbortSignal.timeout(90000)
     });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
       const message = payload?.error?.message || "Gemini API request failed.";
-      const status = response.status === 429 ? 429 : 502;
       console.error("[translation] Gemini API error", response.status, message.slice(0, 500));
       const error = new Error(response.status === 429
         ? "Gemini quota ပြည့်နေပါသည်။ ခဏစောင့်ပြီး ပြန်စမ်းပါ။"
         : "Gemini ဘာသာပြန် API ချိတ်ဆက်မှု မအောင်မြင်ပါ။ " + message.slice(0, 300));
-      error.status = status;
+      error.status = response.status === 429 ? 429 : 502;
       throw error;
     }
-    return (payload?.candidates?.[0]?.content?.parts || [])
+    const raw = (payload?.candidates?.[0]?.content?.parts || [])
       .map(part => typeof part.text === "string" ? part.text : "").join("").trim();
+    let parsed;
+    try { parsed = JSON.parse(raw.replace(/^\uFEFF/, "")); }
+    catch {
+      const error = new Error("Gemini က စာကြောင်းတစ်ကြောင်းချင်း JSON ပုံစံ မပြန်ပေးနိုင်ပါ။ ထပ်မံစမ်းသပ်ပါ။");
+      error.status = 502;
+      throw error;
+    }
+    const translations = parsed?.translations;
+    if (!Array.isArray(translations) || translations.length !== lines.length) {
+      const error = new Error("Gemini ဘာသာပြန်စာကြောင်းအရေအတွက် မကိုက်ညီပါ။ မူရင်းစာသားကို မပြောင်းဘဲ ထားပြီး ပြန်စမ်းပါ။");
+      error.status = 502;
+      throw error;
+    }
+    const byId = new Map();
+    for (const item of translations) {
+      if (!Number.isInteger(item?.id) || item.id < 1 || item.id > lines.length ||
+          typeof item.text !== "string" || !item.text.trim() || byId.has(item.id)) {
+        const error = new Error("Gemini ဘာသာပြန်ရလဒ်တွင် စာကြောင်း ID သို့မဟုတ် စာသား မမှန်ကန်ပါ။");
+        error.status = 502;
+        throw error;
+      }
+      const value = item.text.trim();
+      if (!isBurmeseOutput(value)) {
+        const error = new Error("Gemini ဘာသာပြန်ရလဒ်တွင် မြန်မာစာမဟုတ်သော စာသား ပါဝင်နေပါသည်။");
+        error.status = 502;
+        throw error;
+      }
+      byId.set(item.id, value);
+    }
+    return lines.map((_, index) => byId.get(index + 1));
   }
 
   try {
-    const sourcePrompt = baseRules.concat(["SOURCE TEXT:", sourceText]).join("\n\n");
-    let translatedText = await requestTranslation(sourcePrompt);
-
-    // Never let untranslated Chinese or other non-Burmese output overwrite the user's script.
-    if (!isBurmeseOutput(translatedText)) {
-      console.warn("[translation] First Gemini response failed Burmese-script validation; retrying once.");
-      const retryPrompt = [
-        ...baseRules,
-        "IMPORTANT CORRECTION: Your previous response was not in Myanmar Burmese. You must translate every line into Myanmar script now.",
-        "A response containing Chinese characters is INVALID. Do not return the source text.",
-        "Before responding, check that the entire translation contains Myanmar script and contains ZERO Chinese Han characters.",
-        "SOURCE TEXT:",
-        sourceText
-      ].join("\n\n");
-      translatedText = await requestTranslation(retryPrompt);
+    // Small batches prevent long source scripts from being truncated by the model.
+    // Every batch is validated for exact one-to-one line coverage before returning.
+    const batchSize = 8;
+    const translatedLines = [];
+    for (let offset = 0; offset < sourceLines.length; offset += batchSize) {
+      const batch = sourceLines.slice(offset, offset + batchSize);
+      let result;
+      try {
+        result = await requestTranslation(batch);
+      } catch (firstError) {
+        if (firstError.status === 429) throw firstError;
+        console.warn("[translation] Batch failed validation; retrying once", offset + 1, firstError.message);
+        result = await requestTranslation(batch, 2);
+      }
+      translatedLines.push(...result);
+      console.info("[translation] Batch completed", Math.min(offset + batch.length, sourceLines.length), "/", sourceLines.length);
     }
-
-    if (!translatedText || !isBurmeseOutput(translatedText)) {
-      console.error("[translation] Gemini output rejected: not valid Myanmar-script translation.");
-      return res.status(502).json({ error: "Gemini က မြန်မာဘာသာပြန်မထုတ်ပေးနိုင်သေးပါ။ တရုတ်စာကို Script ထဲ မထည့်ထားပါ။ ပြန်စမ်းပါ။" });
+    if (translatedLines.length !== sourceLines.length) {
+      return res.status(502).json({ error: "မူရင်းစာကြောင်းအားလုံးကို ဘာသာမပြန်နိုင်သေးပါ။ Script ကို မပြောင်းထားပါ။ ပြန်စမ်းပါ။" });
     }
-    console.info("[translation] Burmese-script validation passed", sourceText.length, "source characters", translatedText.length, "translated characters");
-    res.set("Cache-Control", "no-store").json({ translatedText, model: "gemini-3.5-flash-lite" });
+    const translatedText = translatedLines.join("\n");
+    console.info("[translation] Complete one-to-one Burmese translation", sourceLines.length, "lines");
+    return res.set("Cache-Control", "no-store").json({
+      translatedText, model: "gemini-3.5-flash-lite",
+      sourceLineCount: sourceLines.length, translatedLineCount: translatedLines.length
+    });
   } catch (error) {
     if (error.status) return res.status(error.status).json({ error: error.message });
     console.error("[translation] Gemini request failed", error.message || error);
-    res.status(504).json({ error: "Gemini ဘာသာပြန်တောင်းဆိုမှု အချိန်ကျော်သွားပါသည်။ ပြန်စမ်းပါ။" });
+    return res.status(504).json({ error: "Gemini ဘာသာပြန်တောင်းဆိုမှု အချိန်ကျော်သွားပါသည်။ ပြန်စမ်းပါ။" });
   }
 });
 
