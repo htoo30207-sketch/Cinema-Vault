@@ -5,7 +5,7 @@ import path from "node:path";
 import { getProviderRetryDelayMs } from "./providerRetry.js";
 
 const CHUNK_SECONDS = Math.max(10, Math.min(20, Number(process.env.OPENAI_ASR_CHUNK_SECONDS) || 15));
-const GEMINI_MODELS = (process.env.GEMINI_ASR_MODELS || process.env.GEMINI_ASR_MODEL || "gemini-2.5-flash,gemini-2.0-flash")
+const GEMINI_MODELS = (process.env.GEMINI_ASR_MODELS || process.env.GEMINI_ASR_MODEL || "gemini-3.8-flash,gemini-3.7-flash,gemini-3.6-flash")
   .split(",").map(value => value.trim()).filter(Boolean);
 const PROVIDERS = [
   ...(process.env.GEMINI_API_KEY ? GEMINI_MODELS.map(model => ({ name: "Google Gemini", model, kind: "gemini", apiKey: process.env.GEMINI_API_KEY })) : []),
