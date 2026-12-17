@@ -44,6 +44,13 @@ export default function StudioPage() {
   const [copied, setCopied] = useState(false);
   const [savedProjects, setSavedProjects] = useState<SavedProject[]>([]);
   const [projectMessage, setProjectMessage] = useState("");
+  const [uploadedVideo, setUploadedVideo] = useState<{ id: string; filename: string; duration: number; size: number; format: string } | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [splitting, setSplitting] = useState(false);
+  const [jobId, setJobId] = useState("");
+  const [jobStatus, setJobStatus] = useState("");
+  const [jobClips, setJobClips] = useState<{ index: number; filename: string; duration: number; size: number; url: string }[]>([]);
+  const [backendMessage, setBackendMessage] = useState("");
 
   useEffect(() => {
     try {
@@ -87,12 +94,66 @@ export default function StudioPage() {
   }, [videoFile]);
 
   const lines = useMemo(() => script.split("\n").map(line => line.trim()).filter(Boolean), [script]);
+  useEffect(() => {
+    if (!jobId || jobStatus === "completed" || jobStatus === "failed") return;
+    let active = true;
+    const poll = async () => {
+      try {
+        const response = await fetch(`/api/jobs/${jobId}`);
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Could not check processing status.");
+        if (!active) return;
+        setJobStatus(data.job.status);
+        if (data.job.clips) setJobClips(data.job.clips);
+        if (data.job.status === "failed") setBackendMessage(data.job.error || "FFmpeg processing failed.");
+        if (data.job.status === "completed") setBackendMessage("Video splitting completed. Download your clips below.");
+      } catch (error) {
+        if (active) setBackendMessage(error instanceof Error ? error.message : "Could not check processing status.");
+      }
+    };
+    const timer = window.setInterval(poll, 2000);
+    poll();
+    return () => { active = false; window.clearInterval(timer); };
+  }, [jobId, jobStatus]);
+
   const chunks = useMemo(() => {
     const perChunk = Math.max(1, Number(splitMinutes) * 12);
     const result: string[][] = [];
     for (let i = 0; i < lines.length; i += perChunk) result.push(lines.slice(i, i + perChunk));
     return result;
   }, [lines, splitMinutes]);
+
+  async function uploadVideo() {
+    if (!videoFile) { setBackendMessage("Choose a video file first."); return; }
+    setUploading(true); setBackendMessage(""); setUploadedVideo(null); setJobId(""); setJobStatus(""); setJobClips([]);
+    try {
+      const form = new FormData();
+      form.append("video", videoFile);
+      const response = await fetch("/api/upload", { method: "POST", body: form });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Video upload failed.");
+      setUploadedVideo(data.video);
+      setBackendMessage(`Uploaded to processing server. Duration: ${formatDuration(data.video.duration)}.`);
+    } catch (error) {
+      setBackendMessage(error instanceof Error ? error.message : "Video upload failed. Check the server connection.");
+    } finally { setUploading(false); }
+  }
+
+  async function splitUploadedVideo() {
+    if (!uploadedVideo) return;
+    setSplitting(true); setBackendMessage(""); setJobClips([]);
+    try {
+      const response = await fetch(`/api/videos/${uploadedVideo.id}/split`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ splitMinutes: Number(splitMinutes) })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not start FFmpeg processing.");
+      setJobId(data.job.id); setJobStatus("processing");
+      setBackendMessage("FFmpeg is splitting the uploaded video. Keep this page open while processing runs.");
+    } catch (error) {
+      setBackendMessage(error instanceof Error ? error.message : "Could not start video processing.");
+    } finally { setSplitting(false); }
+  }
 
   function saveProject() {
     const name = project.trim();
@@ -176,12 +237,20 @@ export default function StudioPage() {
       <div className="cv-field-with-icon"><Link2 size={17}/><input id="cv-source-url" value={sourceUrl} onChange={e => setSourceUrl(e.target.value)} placeholder="Paste a direct MP4/WebM URL or video page link"/></div>
       {sourceUrl && <p className="cv-tool-note">{isDirectVideoUrl(sourceUrl) ? "Direct video URL detected. It can be previewed below." : "This looks like a video page link. YouTube/Bilibili page downloading is not enabled yet; use a permitted local video file instead."}</p>}
       <label className="cv-upload-zone">
-        <Upload size={22}/><strong>{videoFile?.name || "Choose a video file"}</strong><span>Local preview · MP4, MOV, WebM · up to browser memory limits</span>
+        <Upload size={22}/><strong>{videoFile?.name || "Choose a video file"}</strong><span>Upload to server · MP4, MOV, M4V, WebM, MKV · maximum 500 MB</span>
         <input type="file" accept="video/mp4,video/quicktime,video/webm,video/*" onChange={e => { setVideoFile(e.target.files?.[0] || null); setVideoDuration(0); }}/>
       </label>
       {videoPreview && <div className="cv-video-import"><video src={videoPreview} controls playsInline preload="metadata" onLoadedMetadata={e => setVideoDuration(e.currentTarget.duration)}/><div><Video size={15}/><span>{videoFile?.name}</span><strong>{formatDuration(videoDuration)}</strong></div></div>}
       {!videoPreview && isDirectVideoUrl(sourceUrl) && <div className="cv-video-import"><video src={sourceUrl} controls playsInline preload="metadata" onError={() => setSubtitleMessage("The direct video URL could not be played. The host may block browser playback.")}/></div>}
-      <p className="cv-tool-note">Video preview runs locally in this browser. The file is not uploaded or stored on a server.</p>
+      <div className="cv-tool-actions">
+        <button className="cv-button cv-button--primary" onClick={uploadVideo} disabled={!videoFile || uploading}><Upload size={15}/>{uploading ? "Uploading..." : "Upload video to server"}</button>
+        <button className="cv-button cv-button--secondary" onClick={splitUploadedVideo} disabled={!uploadedVideo || splitting || jobStatus === "processing"}><Scissors size={15}/>{splitting ? "Starting..." : "Split with FFmpeg"}</button>
+      </div>
+      {uploadedVideo && <p className="cv-tool-note">Server copy ready: {uploadedVideo.filename} · {formatDuration(uploadedVideo.duration)} · {(uploadedVideo.size / (1024 * 1024)).toFixed(1)} MB</p>}
+      {backendMessage && <p className="cv-import-message" role="status">{backendMessage}</p>}
+      {jobStatus === "processing" && <div className="cv-processing-state"><span className="cv-spinner"/><strong>FFmpeg processing…</strong></div>}
+      {jobClips.length > 0 && <div className="cv-server-clips"><strong>Processed video clips ({jobClips.length})</strong>{jobClips.map(clip => <div className="cv-server-clip" key={clip.filename}><span>Part {clip.index}</span><small>{formatDuration(clip.duration)} · {(clip.size / (1024 * 1024)).toFixed(1)} MB</small><a href={clip.url} download={clip.filename}><Download size={14}/> Download</a></div>)}</div>}
+      <p className="cv-tool-note">Server uploads and generated clips use temporary container storage. They may be removed when the free server restarts or redeploys.</p>
     </section>
 
     <section className="cv-studio-panel">
@@ -213,7 +282,7 @@ export default function StudioPage() {
       </select>
       <div className="cv-chunk-summary"><Scissors size={17}/><strong>{chunks.length}</strong><span>script chunks · approximately {splitMinutes} minute target each</span></div>
       {chunks.length > 0 && <div className="cv-chunk-list">{chunks.map((chunk, index) => <div className="cv-chunk-row" key={index}><span>CHUNK {index + 1}</span><strong>{chunk.length} lines</strong><small>{chunk[0].slice(0, 72)}</small><button className="cv-chunk-export" onClick={() => saveTextFile(`${project.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-chunk-${index + 1}.txt`, chunk.join("\n"), "text/plain;charset=utf-8")} aria-label={`Export chunk ${index + 1}`}><Download size={14}/></button></div>)}</div>}
-      <p className="cv-tool-note">Chunk planning groups 12 narration lines per minute. It does not physically cut the video file.</p>
+      <p className="cv-tool-note">Script chunks are planning only. Use the FFmpeg button in Step 01 to physically split the uploaded video into real MP4 files.</p>
     </section>
 
     <section className="cv-studio-next"><Film size={22}/><div><strong>Next production modules</strong><p>Verified OCR/ASR extraction, Burmese translation, Thiha TTS, timeline editing, and FFmpeg rendering require backend processing services.</p></div></section>
