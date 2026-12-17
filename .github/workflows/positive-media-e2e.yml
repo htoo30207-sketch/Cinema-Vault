@@ -80,7 +80,7 @@ jobs:
           jq -e '.extraction.engine == "Tesseract OCR"' ocr-response.json
           jq -e '.extraction.sampledFrames >= 8' ocr-response.json
           jq -e '(.extraction.cues | length) > 0' ocr-response.json
-          jq -e 'any(.extraction.cues[]; test("他|终于|回|到|家"))' ocr-response.json
+          jq -e 'any(.extraction.cues[]; .text | test("他|终于|回|到|家"))' ocr-response.json
           echo "PASS: live OCR returned confirmed Chinese subtitle text."
 
       - name: Verify live ASR extracts clear spoken dialogue
