@@ -57,6 +57,9 @@ export default function StudioPage() {
   const [ocrBusy, setOcrBusy] = useState(false);
   const [ocrResults, setOcrResults] = useState<{ text: string; timestampSeconds: number; lastSeenSeconds: number; confidence: number }[]>([]);
   const [ocrMessage, setOcrMessage] = useState("");
+  const [asrBusy, setAsrBusy] = useState(false);
+  const [asrResults, setAsrResults] = useState<{ text: string; startMs: number; endMs: number; confidence: number }[]>([]);
+  const [asrMessage, setAsrMessage] = useState("");
 
   useEffect(() => {
     try {
@@ -187,6 +190,32 @@ export default function StudioPage() {
     setScript(current => [current.trim(), extracted].filter(Boolean).join("\n"));
     setSubtitleCues([]);
     setOcrMessage("Selected clear OCR text was added to the script. Please proofread it against the video.");
+  }
+
+
+  async function transcribeVideoAudio() {
+    if (!uploadedVideo) { setAsrMessage("Upload a video to the server first."); return; }
+    setAsrBusy(true); setAsrMessage(""); setAsrResults([]);
+    try {
+      const response = await fetch(`/api/videos/${uploadedVideo.id}/asr`, { method: "POST" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Speech transcription failed.");
+      const segments = data.transcription.segments || [];
+      setAsrResults(segments);
+      setAsrMessage(segments.length
+        ? `Found ${segments.length} speech segments. Low-confidence or unscored segments were excluded. Review every line before adding it to the script.`
+        : "No speech segments passed the clarity filter. Nothing was added to your script.");
+    } catch (error) {
+      setAsrMessage(error instanceof Error ? error.message : "Could not transcribe the video audio.");
+    } finally { setAsrBusy(false); }
+  }
+
+  function addAsrTextToScript() {
+    const extracted = asrResults.map(item => item.text).join("\\n");
+    if (!extracted) return;
+    setScript(current => [current.trim(), extracted].filter(Boolean).join("\\n"));
+    setSubtitleCues([]);
+    setAsrMessage("Reviewed ASR text was added to the script. Please verify it against the original audio.");
   }
 
   async function generateThihaTts() {
@@ -320,6 +349,15 @@ export default function StudioPage() {
       {ocrMessage && <p className="cv-import-message" role="status">{ocrMessage}</p>}
       {ocrResults.length > 0 && <div className="cv-chunk-list"><strong>OCR review · {ocrResults.length} clear lines</strong>{ocrResults.map((item, index) => <div className="cv-chunk-row" key={index}><span>{formatDuration(item.timestampSeconds)}</span><strong>{item.confidence}% confidence</strong><small>{item.text}</small></div>)}</div>}
 
+
+      <div className="cv-tool-actions">
+        <button className="cv-button cv-button--secondary" onClick={transcribeVideoAudio} disabled={!uploadedVideo || asrBusy}><Video size={15}/>{asrBusy ? "Listening and transcribing..." : "Transcribe clear speech (ASR)"}</button>
+        {asrResults.length > 0 && <button className="cv-button cv-button--primary" onClick={addAsrTextToScript}>Add reviewed ASR text to script</button>}
+      </div>
+      {asrMessage && <p className="cv-import-message" role="status">{asrMessage}</p>}
+      {asrResults.length > 0 && <div className="cv-chunk-list"><strong>ASR review · {asrResults.length} accepted speech segments</strong>{asrResults.map((item, index) => <div className="cv-chunk-row" key={index}><span>{formatDuration(item.startMs / 1000)} – {formatDuration(item.endMs / 1000)}</span><strong>{item.confidence}% token confidence</strong><small>{item.text}</small></div>)}</div>}
+      <p className="cv-tool-note">ASR uses the multilingual Whisper tiny model. Segments with average token confidence below 60%, missing confidence data, or invalid timestamps are excluded. Unclear speech is not inserted automatically; review accepted text before adding it.</p>
+
       {subtitleCues.length > 0 && <div className="cv-cue-summary"><Clock3 size={15}/><strong>{subtitleCues.length} verified timed cues imported</strong><span>{formatDuration(subtitleCues[subtitleCues.length - 1].endMs / 1000)}</span><button aria-label="Clear imported subtitle timing" onClick={() => { setSubtitleCues([]); setSubtitleMessage("Subtitle timing cleared. The script text remains."); }}><Trash2 size={15}/></button></div>}
     </section>
 
@@ -357,7 +395,7 @@ export default function StudioPage() {
       {ttsMessage && <p className="cv-import-message" role="status">{ttsMessage}</p>}
     </section>
 
-    <section className="cv-studio-next"><Film size={22}/><div><strong>Next production modules</strong><p>Verified OCR/ASR extraction, Burmese translation, timeline editing, and final recap rendering are the remaining production modules.</p></div></section>
+    <section className="cv-studio-next"><Film size={22}/><div><strong>Next production modules</strong><p>Burmese translation, timeline editing, and final recap rendering are the remaining production modules.</p></div></section>
     <Link className="cv-back" to="/">← Back to Cinema Vault</Link>
   </div>;
 }
