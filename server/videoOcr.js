@@ -57,7 +57,10 @@ export async function extractClearSubtitleText(videoPath, intervalSeconds = 2) {
     const pattern = path.join(tempDir, "frame-%04d.jpg");
     await run("ffmpeg", [
       "-hide_banner", "-loglevel", "error", "-i", videoPath,
-      "-vf", "fps=1/" + intervalSeconds, "-frames:v", "300", "-q:v", "3", pattern
+      // Burned-in subtitles are usually placed in the lower half of the frame.
+      // Crop and upscale that region before OCR so small Chinese glyphs remain legible.
+      "-vf", "crop=iw:ih*0.5:0:ih*0.5,scale=iw*2:ih*2:flags=lanczos,format=gray,eq=contrast=1.2:brightness=0.02,fps=1/" + intervalSeconds,
+      "-frames:v", "300", "-q:v", "3", pattern
     ]);
     const files = (await readdir(tempDir)).filter(name => name.endsWith(".jpg")).sort();
     const candidates = new Map();
