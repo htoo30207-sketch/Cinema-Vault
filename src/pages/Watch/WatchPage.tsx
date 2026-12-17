@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useParams, Link } from "react-router-dom";
+import { ArrowRightCircle } from "lucide-react";
 import { useMovies } from "../../hooks/useMovies";
 import { useMovieDetail } from "../../hooks/useMovieDetail";
 import { useAppContext } from "../../context/AppContext";
@@ -15,7 +16,7 @@ export default function WatchPage() {
   const movie = movies.find(item => item.slug === slug);
   const { episodes, loading: episodesLoading, error: episodesError } = useMovieDetail(movie?.id);
   const [selected, setSelected] = useState<RecapEpisode>();
-  const { addRecent } = useAppContext();
+  const { addRecent, watchProgress, saveWatchProgress } = useAppContext();
 
   useEffect(() => {
     if (movie?.id) addRecent(movie.id);
@@ -27,6 +28,8 @@ export default function WatchPage() {
   if (episodesLoading) return <Loader label="Loading recap episodes..." />;
 
   const active = selected || episodes[0];
+  const activeIndex = active ? episodes.findIndex(item => item.id === active.id) : -1;
+  const nextEpisode = activeIndex >= 0 ? episodes[activeIndex + 1] : undefined;
   return (
     <div className="cv-page">
       <Link className="cv-back" to={`/movie/${movie.slug}`}>← {movie.title}</Link>
@@ -37,7 +40,8 @@ export default function WatchPage() {
       </div>
       {episodesError ? <ErrorMessage message={episodesError} /> : (
         <>
-          <RecapPlayer episode={active} />
+          <RecapPlayer episode={active} progressSeconds={active ? watchProgress[active.id] || 0 : 0} onProgress={seconds => active && saveWatchProgress(active.id, seconds)} />
+          {nextEpisode && <button className="cv-next-episode" onClick={() => setSelected(nextEpisode)}><span><small>UP NEXT</small><strong>Episode {nextEpisode.episodeNumber}: {nextEpisode.title}</strong></span><ArrowRightCircle size={21}/></button>}
           <section className="cv-section">
             <div className="cv-section-heading"><h2>Episodes</h2><span className="cv-muted">{episodes.length} available</span></div>
             <EpisodeList episodes={episodes} selectedId={active?.id} onSelect={setSelected} />
