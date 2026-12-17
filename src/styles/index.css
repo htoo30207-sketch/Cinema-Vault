@@ -59,3 +59,5 @@
 .cv-timeline-summary strong{color:#ff7180;font-variant-numeric:tabular-nums}
 .cv-timeline-download{display:inline-flex;align-items:center;gap:8px;margin-top:14px;color:#fff;font-size:11px}
 @media(max-width:520px){.cv-timeline-range{grid-template-columns:1fr 1fr}.cv-timeline-range .cv-button{grid-column:1/-1}.cv-timeline-item-fields{grid-template-columns:1fr 1fr}.cv-timeline-controls{grid-column:1/-1;justify-content:flex-end}.cv-timeline-controls button{width:38px}.cv-timeline-summary{align-items:flex-start;flex-direction:column}.cv-timeline-source{width:100%}}
+
+.cv-studio-timeline-link{display:inline-flex;align-items:center;gap:7px;margin-top:12px;font-size:11px}
