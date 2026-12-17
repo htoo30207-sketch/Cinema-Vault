@@ -66,6 +66,7 @@ const upload = multer({
 
 const videos = new Map();
 const jobs = new Map();
+const videoRestoreTasks = new Map();
 let processingQueue = Promise.resolve();
 let processingTaskSequence = 0;
 function enqueueProcessing(task, label = "media task") {
@@ -510,28 +511,53 @@ async function restoreVideoIndex() {
 }
 
 async function ensureVideoAvailable(video) {
-  if (existsSync(video.path)) return video.path;
-  if (!hasRemoteCatalog || !video.objectPath) throw new Error("Uploaded video file is not available. Upload it again.");
-  if (video.objectPath.endsWith(".manifest.json")) {
-    const manifest = JSON.parse((await supabaseStorageRequest("GET", video.objectPath)).toString("utf8"));
-    if (manifest?.version !== 1 || !Array.isArray(manifest.parts) || !Number.isSafeInteger(manifest.size) || manifest.size !== video.size || manifest.parts.length < 1 || manifest.parts.length > 100) throw new Error("Source video storage manifest is invalid.");
-    await writeFile(video.path, Buffer.alloc(0), { flag: "wx" }).catch(error => { if (error.code !== "EEXIST") throw error; });
-    let restoredSize = 0;
-    try {
-      for (const part of manifest.parts) {
-        if (typeof part?.objectPath !== "string" || path.basename(part.objectPath) !== part.objectPath || !part.objectPath.startsWith(video.storedName + ".part-") || !Number.isSafeInteger(part.size) || part.size < 1 || part.size > MAX_STORAGE_OBJECT_BYTES) throw new Error("Source video manifest contains an invalid part.");
-        const bytes = await supabaseStorageRequest("GET", part.objectPath);
-        if (bytes.length !== part.size) throw new Error("Source video part size mismatch: " + part.objectPath);
-        await appendFile(video.path, bytes);
-        restoredSize += bytes.length;
+  const inFlight = videoRestoreTasks.get(video.id);
+  if (inFlight) return inFlight;
+
+  const restoreTask = (async () => {
+    if (existsSync(video.path)) {
+      const localInfo = await stat(video.path);
+      if (!Number.isSafeInteger(video.size) || video.size <= 0 || localInfo.size === video.size) {
+        return video.path;
       }
-      if (restoredSize !== manifest.size) throw new Error("Restored source video size does not match its manifest.");
-    } catch (error) { await unlink(video.path).catch(() => {}); throw error; }
+      console.warn("[storage] Removing incomplete source video cache", video.storedName, localInfo.size, "/", video.size, "bytes");
+      await unlink(video.path).catch(error => { if (error.code !== "ENOENT") throw error; });
+    }
+
+    if (!hasRemoteCatalog || !video.objectPath) throw new Error("Uploaded video file is not available. Upload it again.");
+    if (video.objectPath.endsWith(".manifest.json")) {
+      const manifest = JSON.parse((await supabaseStorageRequest("GET", video.objectPath)).toString("utf8"));
+      if (manifest?.version !== 1 || !Array.isArray(manifest.parts) || !Number.isSafeInteger(manifest.size) || manifest.size !== video.size || manifest.parts.length < 1 || manifest.parts.length > 100) throw new Error("Source video storage manifest is invalid.");
+      await writeFile(video.path, Buffer.alloc(0), { flag: "wx" }).catch(error => { if (error.code !== "EEXIST") throw error; });
+      let restoredSize = 0;
+      try {
+        for (const part of manifest.parts) {
+          if (typeof part?.objectPath !== "string" || path.basename(part.objectPath) !== part.objectPath || !part.objectPath.startsWith(video.storedName + ".part-") || !Number.isSafeInteger(part.size) || part.size < 1 || part.size > MAX_STORAGE_OBJECT_BYTES) throw new Error("Source video manifest contains an invalid part.");
+          const bytes = await supabaseStorageRequest("GET", part.objectPath);
+          if (bytes.length !== part.size) throw new Error("Source video part size mismatch: " + part.objectPath);
+          await appendFile(video.path, bytes);
+          restoredSize += bytes.length;
+        }
+        if (restoredSize !== manifest.size) throw new Error("Restored source video size does not match its manifest.");
+      } catch (error) { await unlink(video.path).catch(() => {}); throw error; }
+      return video.path;
+    }
+
+    const bytes = await supabaseStorageRequest("GET", video.objectPath);
+    if (Number(video.size) > 0 && bytes.length !== Number(video.size)) {
+      throw new Error("Restored source video size mismatch: expected " + video.size + " bytes, received " + bytes.length + " bytes.");
+    }
+    await writeFile(video.path, bytes, { flag: "wx" });
+    console.info("[storage] Restored legacy source video", video.storedName, bytes.length, "bytes");
     return video.path;
+  })();
+
+  videoRestoreTasks.set(video.id, restoreTask);
+  try {
+    return await restoreTask;
+  } finally {
+    if (videoRestoreTasks.get(video.id) === restoreTask) videoRestoreTasks.delete(video.id);
   }
-  const bytes = await supabaseStorageRequest("GET", video.objectPath);
-  await writeFile(video.path, bytes, { flag: "wx" }).catch(error => { if (error.code !== "EEXIST") throw error; });
-  return video.path;
 }
 
 async function readCatalog() {
