@@ -3,7 +3,7 @@ import multer from "multer";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createReadStream, existsSync, mkdirSync } from "node:fs";
-import { stat, unlink } from "node:fs/promises";
+import { stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { extractClearSubtitleText } from "./server/videoOcr.js";
@@ -194,6 +194,71 @@ app.post("/api/videos/:videoId/split", async (req, res) => {
     await Promise.all(job.clips.map(clip => unlink(path.join(OUTPUT_DIR, clip.filename)).catch(() => {})));
     job.clips = [];
     job.progress = 0;
+  }
+});
+
+app.post("/api/videos/:videoId/timeline-export", async (req, res) => {
+  const video = videos.get(req.params.videoId);
+  if (!video || !existsSync(video.path)) return res.status(404).json({ error: "Uploaded video not found. Upload it again after a server restart." });
+  const requested = req.body?.segments;
+  if (!Array.isArray(requested) || requested.length < 1 || requested.length > 40) {
+    return res.status(400).json({ error: "Add between 1 and 40 timeline clips before exporting." });
+  }
+  const segments = requested.map(item => ({ start: Number(item?.start), end: Number(item?.end) }));
+  if (segments.some(item => !Number.isFinite(item.start) || !Number.isFinite(item.end) || item.start < 0 || item.end <= item.start || item.end > video.duration)) {
+    return res.status(400).json({ error: "Each clip must have a valid start and end time within the source video." });
+  }
+  const totalDuration = segments.reduce((sum, item) => sum + item.end - item.start, 0);
+  if (totalDuration > 3600) return res.status(413).json({ error: "A single timeline export is limited to 60 minutes." });
+
+  const jobId = randomUUID();
+  const job = { id: jobId, videoId: video.id, status: "processing", progress: 0, completedClips: 0, totalClips: 1, clips: [], createdAt: Date.now(), task: "timeline-export" };
+  jobs.set(jobId, job);
+  res.status(202).json({ job: { id: jobId, status: job.status, totalClips: 1, progress: 0 } });
+
+  const segmentPaths = [];
+  const listPath = path.join(OUTPUT_DIR, jobId + "-concat.txt");
+  const outputFilename = jobId + "-timeline.mp4";
+  const outputPath = path.join(OUTPUT_DIR, outputFilename);
+  try {
+    for (let index = 0; index < segments.length; index += 1) {
+      const segment = segments[index];
+      const filename = jobId + "-segment-" + String(index + 1).padStart(3, "0") + ".mp4";
+      const segmentPath = path.join(OUTPUT_DIR, filename);
+      segmentPaths.push(segmentPath);
+      await run("ffmpeg", [
+        "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+        "-ss", String(segment.start), "-i", video.path, "-t", String(segment.end - segment.start),
+        "-map", "0:v:0", "-map", "0:a:0?",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+        "-c:a", "aac", "-b:a", "128k", "-avoid_negative_ts", "make_zero",
+        "-movflags", "+faststart", segmentPath
+      ]);
+      job.completedClips = index + 1;
+      job.progress = Math.round(((index + 1) / (segments.length + 1)) * 90);
+    }
+    const concatList = segmentPaths.map(file => "file '" + file.replace(/'/g, "'\\''") + "'").join("\\n") + "\\n";
+    await writeFile(listPath, concatList, "utf8");
+    await run("ffmpeg", [
+      "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+      "-f", "concat", "-safe", "0", "-i", listPath,
+      "-c", "copy", "-movflags", "+faststart", outputPath
+    ]);
+    const info = await stat(outputPath);
+    job.clips = [{ index: 1, filename: outputFilename, duration: totalDuration, size: info.size, url: "/media/" + outputFilename }];
+    job.completedClips = 1;
+    job.progress = 100;
+    job.status = "completed";
+    job.completedAt = Date.now();
+  } catch (error) {
+    job.status = "failed";
+    job.error = error.message || "Timeline export failed.";
+    job.failedAt = Date.now();
+    await unlink(outputPath).catch(() => {});
+    job.clips = [];
+    job.progress = 0;
+  } finally {
+    await Promise.all([...segmentPaths, listPath].map(file => unlink(file).catch(() => {})));
   }
 });
 
