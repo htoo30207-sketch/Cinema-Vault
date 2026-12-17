@@ -77,7 +77,32 @@ export default function StudioPage() {
     return result;
   }, [lines, splitMinutes]);
 
-  function saveProject() {\n    const name = project.trim();\n    if (!name) { setProjectMessage("Please enter a project name before saving."); return; }\n    const existing = savedProjects.find(item => item.name.toLowerCase() === name.toLowerCase());\n    const entry: SavedProject = { id: existing?.id || `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, name, sourceUrl, script, splitMinutes, updatedAt: Date.now() };\n    const next = [entry, ...savedProjects.filter(item => item.id !== entry.id)];\n    try {\n      localStorage.setItem(PROJECTS_KEY, JSON.stringify(next));\n      setSavedProjects(next);\n      setProjectMessage(existing ? "Project updated on this device." : "Project saved on this device.");\n    } catch { setProjectMessage("Could not save. This device may be out of local storage space."); }\n  }\n\n  function openProject(item: SavedProject) {\n    setProject(item.name); setSourceUrl(item.sourceUrl); setScript(item.script); setSplitMinutes(item.splitMinutes);\n    setSubtitleCues([]); setProjectMessage(`Opened ${item.name}. Video files are not stored in saved projects.`);\n  }\n\n  function deleteProject(id: string) {\n    const next = savedProjects.filter(item => item.id !== id);\n    setSavedProjects(next);\n    try { localStorage.setItem(PROJECTS_KEY, JSON.stringify(next)); setProjectMessage("Saved project deleted from this device."); }\n    catch { setProjectMessage("Could not update saved projects."); }\n  }\n\n  function handleSubtitleFile(file?: File) {
+  function saveProject() {
+    const name = project.trim();
+    if (!name) { setProjectMessage("Please enter a project name before saving."); return; }
+    const existing = savedProjects.find(item => item.name.toLowerCase() === name.toLowerCase());
+    const entry: SavedProject = { id: existing?.id || `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, name, sourceUrl, script, splitMinutes, updatedAt: Date.now() };
+    const next = [entry, ...savedProjects.filter(item => item.id !== entry.id)];
+    try {
+      localStorage.setItem(PROJECTS_KEY, JSON.stringify(next));
+      setSavedProjects(next);
+      setProjectMessage(existing ? "Project updated on this device." : "Project saved on this device.");
+    } catch { setProjectMessage("Could not save. This device may be out of local storage space."); }
+  }
+
+  function openProject(item: SavedProject) {
+    setProject(item.name); setSourceUrl(item.sourceUrl); setScript(item.script); setSplitMinutes(item.splitMinutes);
+    setSubtitleCues([]); setProjectMessage(`Opened ${item.name}. Video files are not stored in saved projects.`);
+  }
+
+  function deleteProject(id: string) {
+    const next = savedProjects.filter(item => item.id !== id);
+    setSavedProjects(next);
+    try { localStorage.setItem(PROJECTS_KEY, JSON.stringify(next)); setProjectMessage("Saved project deleted from this device."); }
+    catch { setProjectMessage("Could not update saved projects."); }
+  }
+
+  function handleSubtitleFile(file?: File) {
     if (!file) return;
     if (file.size > 5 * 1024 * 1024) {
       setSubtitleMessage("Subtitle file is too large. Please use a file under 5 MB.");
