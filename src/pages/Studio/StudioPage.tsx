@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Clapperboard, FileText, Film, Download, Link2, Upload, Scissors, Copy, Check } from "lucide-react";
+import { Clapperboard, FileText, Film, Download, Link2, Upload, Scissors, Copy, Check, Video, Subtitles, Clock3, Trash2 } from "lucide-react";
+import { cuesToSrt, parseSubtitleFile, type SubtitleCue } from "../../utils/subtitleParser";
 
-type ExportFormat = "txt" | "srt";
 const STORAGE_KEY = "cinema-vault-studio-draft-v1";
 
 function saveTextFile(name: string, content: string, type: string) {
@@ -12,21 +12,21 @@ function saveTextFile(name: string, content: string, type: string) {
   anchor.href = url;
   anchor.download = name;
   anchor.click();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function toSrt(lines: string) {
-  return lines.split("\n").map(line => line.trim()).filter(Boolean).map((line, index) => {
-    const start = index * 5;
-    const end = start + 5;
-    const stamp = (seconds: number) => {
-      const h = Math.floor(seconds / 3600).toString().padStart(2, "0");
-      const m = Math.floor((seconds % 3600) / 60).toString().padStart(2, "0");
-      const s = (seconds % 60).toString().padStart(2, "0");
-      return `${h}:${m}:${s},000`;
-    };
-    return `${index + 1}\n${stamp(start)} --> ${stamp(end)}\n${line}`;
-  }).join("\n\n");
+function isDirectVideoUrl(value: string) {
+  try {
+    const url = new URL(value);
+    return /^https?:$/.test(url.protocol) && /\.(mp4|webm|mov|m4v)(?:$|\?)/i.test(url.pathname + url.search);
+  } catch { return false; }
+}
+
+function formatDuration(seconds: number) {
+  if (!Number.isFinite(seconds) || seconds <= 0) return "Duration unavailable";
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.floor(seconds % 60);
+  return mins ? `${mins}m ${secs}s` : `${secs}s`;
 }
 
 export default function StudioPage() {
@@ -34,7 +34,11 @@ export default function StudioPage() {
   const [sourceUrl, setSourceUrl] = useState("");
   const [script, setScript] = useState("");
   const [splitMinutes, setSplitMinutes] = useState("3");
-  const [videoName, setVideoName] = useState("");
+  const [videoFile, setVideoFile] = useState<File | null>(null);
+  const [videoPreview, setVideoPreview] = useState("");
+  const [videoDuration, setVideoDuration] = useState(0);
+  const [subtitleCues, setSubtitleCues] = useState<SubtitleCue[]>([]);
+  const [subtitleMessage, setSubtitleMessage] = useState("");
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -54,6 +58,13 @@ export default function StudioPage() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ project, sourceUrl, script, splitMinutes }));
   }, [project, sourceUrl, script, splitMinutes]);
 
+  useEffect(() => {
+    if (!videoFile) { setVideoPreview(""); setVideoDuration(0); return; }
+    const objectUrl = URL.createObjectURL(videoFile);
+    setVideoPreview(objectUrl);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [videoFile]);
+
   const lines = useMemo(() => script.split("\n").map(line => line.trim()).filter(Boolean), [script]);
   const chunks = useMemo(() => {
     const perChunk = Math.max(1, Number(splitMinutes) * 12);
@@ -62,9 +73,26 @@ export default function StudioPage() {
     return result;
   }, [lines, splitMinutes]);
 
-  function handleFile(file?: File) {
+  function handleSubtitleFile(file?: File) {
     if (!file) return;
-    setVideoName(file.name);
+    if (file.size > 5 * 1024 * 1024) {
+      setSubtitleMessage("Subtitle file is too large. Please use a file under 5 MB.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const content = String(reader.result || "");
+      const cues = parseSubtitleFile(content);
+      if (!cues.length) {
+        setSubtitleMessage("No valid timed subtitle cues found. Please choose an SRT or WebVTT file.");
+        return;
+      }
+      setSubtitleCues(cues);
+      setScript(cues.map(cue => cue.text).join("\n"));
+      setSubtitleMessage(`Imported ${cues.length} timed subtitle lines. Original cue timing is preserved for SRT export.`);
+    };
+    reader.onerror = () => setSubtitleMessage("Could not read this subtitle file.");
+    reader.readAsText(file);
   }
 
   async function copyScript() {
@@ -75,11 +103,20 @@ export default function StudioPage() {
     } catch { setCopied(false); }
   }
 
+  function exportSrt() {
+    if (subtitleCues.length && subtitleCues.length === lines.length) {
+      saveTextFile("recap-subtitles.srt", cuesToSrt(subtitleCues), "text/plain;charset=utf-8");
+      return;
+    }
+    const estimated = lines.map((text, index) => ({ id: index + 1, startMs: index * 5000, endMs: (index + 1) * 5000, text }));
+    saveTextFile("recap-subtitles-estimated.srt", cuesToSrt(estimated), "text/plain;charset=utf-8");
+  }
+
   return <div className="cv-page cv-studio">
     <div className="cv-page-heading">
       <span className="cv-kicker"><Clapperboard size={14}/> MOVIE RECAP WORKSPACE</span>
       <h1>Recap Studio</h1>
-      <p className="cv-muted">Import your source, prepare the narration script, and export working files.</p>
+      <p className="cv-muted">Bring in a video and subtitle source, then prepare your narration and export files.</p>
     </div>
 
     <section className="cv-studio-panel">
@@ -87,27 +124,40 @@ export default function StudioPage() {
       <label className="cv-field-label" htmlFor="cv-project-name">Project name</label>
       <input id="cv-project-name" className="cv-field" value={project} onChange={e => setProject(e.target.value)} placeholder="Enter project name"/>
       <label className="cv-field-label" htmlFor="cv-source-url">Video source URL</label>
-      <div className="cv-field-with-icon"><Link2 size={17}/><input id="cv-source-url" value={sourceUrl} onChange={e => setSourceUrl(e.target.value)} placeholder="Paste a YouTube, Bilibili or direct video link"/></div>
+      <div className="cv-field-with-icon"><Link2 size={17}/><input id="cv-source-url" value={sourceUrl} onChange={e => setSourceUrl(e.target.value)} placeholder="Paste a direct MP4/WebM URL or video page link"/></div>
+      {sourceUrl && <p className="cv-tool-note">{isDirectVideoUrl(sourceUrl) ? "Direct video URL detected. It can be previewed below." : "This looks like a video page link. YouTube/Bilibili page downloading is not enabled yet; use a permitted local video file instead."}</p>}
       <label className="cv-upload-zone">
-        <Upload size={22}/><strong>{videoName || "Choose a video file"}</strong><span>Local file selection · MP4, MOV, WebM</span>
-        <input type="file" accept="video/mp4,video/quicktime,video/webm,video/*" onChange={e => handleFile(e.target.files?.[0])}/>
+        <Upload size={22}/><strong>{videoFile?.name || "Choose a video file"}</strong><span>Local preview · MP4, MOV, WebM · up to browser memory limits</span>
+        <input type="file" accept="video/mp4,video/quicktime,video/webm,video/*" onChange={e => { setVideoFile(e.target.files?.[0] || null); setVideoDuration(0); }}/>
       </label>
-      <p className="cv-tool-note">Source links are saved in this browser. Automatic downloading and video extraction are not connected yet; a selected file is not uploaded to a server.</p>
+      {videoPreview && <div className="cv-video-import"><video src={videoPreview} controls playsInline preload="metadata" onLoadedMetadata={e => setVideoDuration(e.currentTarget.duration)}/><div><Video size={15}/><span>{videoFile?.name}</span><strong>{formatDuration(videoDuration)}</strong></div></div>}
+      {!videoPreview && isDirectVideoUrl(sourceUrl) && <div className="cv-video-import"><video src={sourceUrl} controls playsInline preload="metadata" onError={() => setSubtitleMessage("The direct video URL could not be played. The host may block browser playback.")}/></div>}
+      <p className="cv-tool-note">Video preview runs locally in this browser. The file is not uploaded or stored on a server.</p>
     </section>
 
     <section className="cv-studio-panel">
-      <div className="cv-studio-step"><span>02</span><div><h2>Prepare your script</h2><p>Paste or write narration, one subtitle line per row</p></div></div>
-      <textarea className="cv-script-editor" value={script} onChange={e => setScript(e.target.value)} placeholder="ဒီနေရာမှာ Movie Recap ဇာတ်ကြောင်းကို ရေးပါ သို့မဟုတ် ကူးထည့်ပါ..."/>
-      <div className="cv-studio-meta"><span>{lines.length} script lines</span><button className="cv-outline-button" onClick={copyScript}><Copy size={14}/>{copied ? "Copied" : "Copy script"}</button></div>
+      <div className="cv-studio-step"><span>02</span><div><h2>Import original subtitles</h2><p>Read timed subtitle text from an SRT or WebVTT file</p></div></div>
+      <label className="cv-upload-zone cv-subtitle-upload">
+        <Subtitles size={22}/><strong>Choose subtitle file</strong><span>.srt or .vtt · maximum 5 MB</span>
+        <input type="file" accept=".srt,.vtt,text/vtt,application/x-subrip" onChange={e => handleSubtitleFile(e.target.files?.[0])}/>
+      </label>
+      {subtitleMessage && <p className="cv-import-message" role="status">{subtitleMessage}</p>}
+      {subtitleCues.length > 0 && <div className="cv-cue-summary"><Clock3 size={15}/><strong>{subtitleCues.length} verified timed cues imported</strong><span>{formatDuration(subtitleCues[subtitleCues.length - 1].endMs / 1000)}</span><button aria-label="Clear imported subtitle timing" onClick={() => { setSubtitleCues([]); setSubtitleMessage("Subtitle timing cleared. The script text remains."); }}><Trash2 size={15}/></button></div>}
+    </section>
+
+    <section className="cv-studio-panel">
+      <div className="cv-studio-step"><span>03</span><div><h2>Prepare your script</h2><p>Paste or write narration, one subtitle line per row</p></div></div>
+      <textarea className="cv-script-editor" value={script} onChange={e => { setScript(e.target.value); setSubtitleCues([]); }} placeholder="ဒီနေရာမှာ Movie Recap ဇာတ်ကြောင်းကို ရေးပါ သို့မဟုတ် SRT/VTT ကနေ ထည့်သွင်းပါ..."/>
+      <div className="cv-studio-meta"><span>{lines.length} script lines {subtitleCues.length ? "· original timing preserved" : ""}</span><button className="cv-outline-button" onClick={copyScript}><Copy size={14}/>{copied ? "Copied" : "Copy script"}</button></div>
       <div className="cv-tool-actions">
         <button className="cv-button cv-button--secondary" onClick={() => saveTextFile("recap-script.txt", script, "text/plain;charset=utf-8")} disabled={!script.trim()}><FileText size={15}/> Export TXT</button>
-        <button className="cv-button cv-button--primary" onClick={() => saveTextFile("recap-subtitles.srt", toSrt(script), "text/plain;charset=utf-8")} disabled={!script.trim()}><Download size={15}/> Export SRT</button>
+        <button className="cv-button cv-button--primary" onClick={exportSrt} disabled={!script.trim()}><Download size={15}/> Export SRT</button>
       </div>
-      <p className="cv-tool-note">SRT export assigns a temporary 5-second duration to each line. Adjust subtitle timing in a video editor before publishing.</p>
+      <p className="cv-tool-note">{subtitleCues.length ? "SRT export keeps imported subtitle timestamps." : "No original subtitle timing is available. SRT export uses estimated 5-second intervals; adjust before publishing."}</p>
     </section>
 
     <section className="cv-studio-panel">
-      <div className="cv-studio-step"><span>03</span><div><h2>Split planning</h2><p>Organize script lines into recap-sized chunks</p></div></div>
+      <div className="cv-studio-step"><span>04</span><div><h2>Split planning</h2><p>Organize script lines into recap-sized chunks</p></div></div>
       <label className="cv-field-label" htmlFor="cv-split">Target chunk length</label>
       <select id="cv-split" className="cv-field" value={splitMinutes} onChange={e => setSplitMinutes(e.target.value)}>
         <option value="1">1 minute</option><option value="3">3 minutes</option><option value="5">5 minutes</option><option value="10">10 minutes</option>
@@ -117,9 +167,7 @@ export default function StudioPage() {
       <p className="cv-tool-note">Chunk planning groups 12 narration lines per minute. It does not physically cut the video file.</p>
     </section>
 
-    <section className="cv-studio-next">
-      <Film size={22}/><div><strong>Next production modules</strong><p>AI source transcription, Burmese translation, Thiha TTS, timeline editing, and FFmpeg video rendering need backend processing services before they can run.</p></div>
-    </section>
+    <section className="cv-studio-next"><Film size={22}/><div><strong>Next production modules</strong><p>Verified OCR/ASR extraction, Burmese translation, Thiha TTS, timeline editing, and FFmpeg rendering require backend processing services.</p></div></section>
     <Link className="cv-back" to="/">← Back to Cinema Vault</Link>
   </div>;
 }
