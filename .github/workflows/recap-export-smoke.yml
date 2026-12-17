@@ -21,9 +21,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg jq
 
-      - name: Wait for this exact commit to become Render Live
+      - name: Wait for this exact commit to become Railway Live
         env:
-          BASE_URL: https://cinema-vault-dja1.onrender.com
+          BASE_URL: https://cinema-vault-production-a671eece.up.railway.app
           EXPECTED_COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
@@ -32,25 +32,25 @@ jobs:
             body="$(curl -fsS --max-time 20 "$BASE_URL/api/version" 2>/dev/null || true)"
             actual="$(printf '%s' "$body" | jq -r '.commit // empty' 2>/dev/null || true)"
             if [ "$actual" = "$EXPECTED_COMMIT" ]; then
-              echo "Render is Live on expected commit $actual"
+              echo "Railway is Live on expected commit $actual"
               live=1
               break
             fi
-            echo "Waiting for Render deployment ($attempt/180); current commit: ${actual:-not-ready}"
+            echo "Waiting for Railway deployment ($attempt/180); current commit: ${actual:-not-ready}"
             sleep 10
           done
           if [ "$live" -ne 1 ]; then
-            echo "Render did not become Live on $EXPECTED_COMMIT within 30 minutes."
+            echo "Railway did not become Live on $EXPECTED_COMMIT within 30 minutes."
             exit 1
           fi
 
-      - name: Allow Render instance replacement to settle before starting the long export
+      - name: Allow Railway instance replacement to settle before starting the long export
         env:
-          BASE_URL: https://cinema-vault-dja1.onrender.com
+          BASE_URL: https://cinema-vault-production-a671eece.up.railway.app
           EXPECTED_COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
-          echo "Waiting 60 seconds after deployment Live so Render can finish replacing the previous instance."
+          echo "Waiting 60 seconds after deployment Live so Railway can finish replacing the previous instance."
           sleep 60
           body="$(curl -fsS --max-time 30 "$BASE_URL/api/version")"
           actual="$(printf '%s' "$body" | jq -r '.commit // empty')"
@@ -59,17 +59,25 @@ jobs:
 
       - name: Export the stored 59.988-second test video with Thiha and Burmese subtitles
         env:
-          BASE_URL: https://cinema-vault-dja1.onrender.com
+          BASE_URL: https://cinema-vault-production-a671eece.up.railway.app
           VIDEO_ID: a8fe17d0-e24a-45cb-a7ec-b822c0dabeee
         run: |
           set -euo pipefail
           cat > payload.json <<'JSON'
           {
             "segments": [{"start": 0, "end": 59.988}],
-            "narrationText": "ဒီနေ့ သူ့ဘဝကို ပြောင်းလဲစေမယ့် အံ့ဩဖွယ် အဖြစ်အပျက်တစ်ခု စတင်လာခဲ့ပါတယ်။",
+            "narrationText": "တစ်နေ့မှာ အေးချမ်းတဲ့ မြို့ငယ်လေးတစ်မြို့ကို အမည်မသိ လူငယ်တစ်ယောက် ရောက်လာခဲ့တယ်။ သူ့ရဲ့ အိတ်ကပ်ထဲမှာတော့ အတိတ်က ဖြစ်ရပ်တွေနဲ့ ဆက်စပ်နေတဲ့ လျှို့ဝှက်စာတစ်စောင် ပါလာခဲ့တယ်။ အဲဒီစာကို ဖတ်ပြီးတဲ့အခါ သူဟာ မိသားစုရဲ့ ပျောက်ဆုံးနေတဲ့ အမှန်တရားကို ရှာဖွေဖို့ ဆုံးဖြတ်လိုက်တယ်။ လမ်းခရီးတစ်လျှောက်မှာ သူ့ကို တားဆီးဖို့ ကြိုးစားနေတဲ့ လူတွေကိုလည်း တစ်ယောက်ပြီးတစ်ယောက် တွေ့လာရတယ်။ ဒါပေမဲ့ သူဟာ ကြောက်ရွံ့မနေဘဲ ရှေ့ဆက်ပြီး အခက်အခဲတိုင်းကို သတ္တိရှိရှိ ရင်ဆိုင်ခဲ့တယ်။ နောက်ဆုံးမှာတော့ သူ့ကို ကူညီပေးမယ့် မိတ်ဆွေဟောင်းတစ်ယောက်နဲ့ မထင်မှတ်ဘဲ ပြန်ဆုံခဲ့ရတယ်။ သူတို့နှစ်ယောက် ပူးပေါင်းပြီး လျှို့ဝှက်ချက်ရဲ့ အစကို ရှာဖွေလိုက်တဲ့အခါ အံ့ဩစရာ အချက်တွေ ပေါ်လာခဲ့တယ်။ အမှန်တရားကို ဖုံးကွယ်ထားသူဟာ သူယုံကြည်ခဲ့တဲ့ အနီးဆုံးလူတစ်ယောက် ဖြစ်နေမှန်း သိလိုက်ရတယ်။ အဲဒီအချိန်မှာ သူ့အတွက် ရွေးချယ်စရာ နှစ်ခုသာ ကျန်တော့ပြီး မိသားစုကို ကာကွယ်ဖို့ ဆုံးဖြတ်ခဲ့တယ်။ ဒီလိုနဲ့ သူ့ရဲ့ ခရီးစဉ်ဟာ အဆုံးသတ်သွားပေမဲ့ နောက်ထပ် စွန့်စားခန်းတစ်ခုကတော့ စတင်လာခဲ့ပါတယ်။",
             "subtitles": [
-              {"id": 1, "startMs": 0, "endMs": 4200, "text": "ဒီနေ့ သူ့ဘဝကို ပြောင်းလဲစေမယ့်"},
-              {"id": 2, "startMs": 4200, "endMs": 8500, "text": "အံ့ဩဖွယ် အဖြစ်အပျက်တစ်ခု စတင်လာခဲ့ပါတယ်။"}
+              {"id": 1, "text": "တစ်နေ့မှာ အေးချမ်းတဲ့ မြို့ငယ်လေးတစ်မြို့ကို အမည်မသိ လူငယ်တစ်ယောက် ရောက်လာခဲ့တယ်။"},
+              {"id": 2, "text": "သူ့ရဲ့ အိတ်ကပ်ထဲမှာတော့ အတိတ်က ဖြစ်ရပ်တွေနဲ့ ဆက်စပ်နေတဲ့ လျှို့ဝှက်စာတစ်စောင် ပါလာခဲ့တယ်။"},
+              {"id": 3, "text": "အဲဒီစာကို ဖတ်ပြီးတဲ့အခါ သူဟာ မိသားစုရဲ့ ပျောက်ဆုံးနေတဲ့ အမှန်တရားကို ရှာဖွေဖို့ ဆုံးဖြတ်လိုက်တယ်။"},
+              {"id": 4, "text": "လမ်းခရီးတစ်လျှောက်မှာ သူ့ကို တားဆီးဖို့ ကြိုးစားနေတဲ့ လူတွေကိုလည်း တစ်ယောက်ပြီးတစ်ယောက် တွေ့လာရတယ်။"},
+              {"id": 5, "text": "ဒါပေမဲ့ သူဟာ ကြောက်ရွံ့မနေဘဲ ရှေ့ဆက်ပြီး အခက်အခဲတိုင်းကို သတ္တိရှိရှိ ရင်ဆိုင်ခဲ့တယ်။"},
+              {"id": 6, "text": "နောက်ဆုံးမှာတော့ သူ့ကို ကူညီပေးမယ့် မိတ်ဆွေဟောင်းတစ်ယောက်နဲ့ မထင်မှတ်ဘဲ ပြန်ဆုံခဲ့ရတယ်။"},
+              {"id": 7, "text": "သူတို့နှစ်ယောက် ပူးပေါင်းပြီး လျှို့ဝှက်ချက်ရဲ့ အစကို ရှာဖွေလိုက်တဲ့အခါ အံ့ဩစရာ အချက်တွေ ပေါ်လာခဲ့တယ်။"},
+              {"id": 8, "text": "အမှန်တရားကို ဖုံးကွယ်ထားသူဟာ သူယုံကြည်ခဲ့တဲ့ အနီးဆုံးလူတစ်ယောက် ဖြစ်နေမှန်း သိလိုက်ရတယ်။"},
+              {"id": 9, "text": "အဲဒီအချိန်မှာ သူ့အတွက် ရွေးချယ်စရာ နှစ်ခုသာ ကျန်တော့ပြီး မိသားစုကို ကာကွယ်ဖို့ ဆုံးဖြတ်ခဲ့တယ်။"},
+              {"id": 10, "text": "ဒီလိုနဲ့ သူ့ရဲ့ ခရီးစဉ်ဟာ အဆုံးသတ်သွားပေမဲ့ နောက်ထပ် စွန့်စားခန်းတစ်ခုကတော့ စတင်လာခဲ့ပါတယ်။"}
             ]
           }
           JSON
@@ -125,7 +133,7 @@ jobs:
           test "$video_codec" = "h264"
           test "$audio_codec" = "aac"
           test "$aligned" = "speech-aligned"
-          test "$cue_count" -eq 2
+          test "$cue_count" -eq 10
           test "$voice_duration" != "0"
           test "$size" -gt 100000
           echo "PASS: H.264/AAC MP4 duration ${duration}s; Thiha voice ${audio_duration}s; ${cue_count} Burmese cues speech-aligned; ${size} bytes."
