@@ -1,4 +1,5 @@
 import { Link } from "react-router-dom";
+import type { Movie } from "../../types/movie";
 import { Bookmark, Film, History } from "lucide-react";
 import { useMovies } from "../../hooks/useMovies";
 import { useAppContext } from "../../context/AppContext";
@@ -11,7 +12,7 @@ export default function ProfilePage() {
   if (loading) return <Loader />;
 
   const saved = movies.filter(movie => favorites.includes(movie.id));
-  const recentlyWatched = recent.map(id => movies.find(movie => movie.id === id)).filter((movie): movie is NonNullable<typeof movie> => Boolean(movie));
+  const recentlyWatched = recent.map(id => movies.find(movie => movie.id === id)).filter((movie): movie is Movie => Boolean(movie));
 
   return (
     <div className="cv-page">
