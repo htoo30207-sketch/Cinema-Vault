@@ -44,7 +44,8 @@ function normalizeSpeech(value) {
 export function evaluateOpenAITranscript(text, startMs, endMs) {
   const normalized = normalizeSpeech(text);
   if (!normalized) return { candidate: null, reason: "empty" };
-  if (/^(?:music(?: playing| continues| only)?|background music|instrumental music|applause|laughter|silence|inaudible|unintelligible(?: speech)?|no speech)$/iu.test(normalized)) {
+  const speechLabel = normalized.replace(/^[\[(]+|[\])]+$/gu, "").trim();
+  if (/^(?:music(?: playing| continues| only)?|background music|instrumental music|applause|laughter|silence|inaudible|unintelligible(?: speech)?|no speech)$/iu.test(speechLabel)) {
     return { candidate: null, reason: "non-speech" };
   }
   if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
