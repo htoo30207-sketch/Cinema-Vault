@@ -158,7 +158,7 @@ export default function StudioPage() {
           const accepted = Number(data.job.transcription?.acceptedSegments || 0);
           const review = Number(data.job.transcription?.reviewSegments || 0);
           setAsrMessage(count
-            ? `Found ${count} OpenAI speech candidates. All ${review} require manual verification because the transcription model does not provide token-level confidence. Check every line against the original audio before adding it.`
+            ? `Found ${count} OpenAI speech candidates: ${accepted} automatically verified and ${review} requiring manual verification. The transcription model does not provide token-level confidence, so check every line against the original audio before adding it.`
             : "OpenAI returned no speech text for this video. Check whether clear dialogue is audible and try again; no text was added to your script.");
           setAsrBusy(false);
           setAsrJobId("");
