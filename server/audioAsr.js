@@ -61,6 +61,16 @@ function looksLikeRepeatedHallucination(value) {
   return false;
 }
 
+function isNonSpeechAnnotation(value) {
+  const text = normalizeSpeech(value)
+    .toLowerCase()
+    .replace(/^[\\[({\\s]+|[\\])}\\s]+$/gu, "")
+    .replace(/[♪♫🎵🎶]/gu, "")
+    .replace(/[.!?,:;]+$/gu, "")
+    .trim();
+  return /^(?:music|background music|instrumental music|instrumental|soundtrack|applause|clapping|laughter|laughing|crowd noise|silence|inaudible|unintelligible|unintelligible speech|no speech|speaking foreign language)$/u.test(text);
+}
+
 export async function transcribeClearSpeech(videoPath) {
   const workId = randomUUID();
   const wavPath = path.join("/tmp", workId + ".wav");
@@ -83,9 +93,14 @@ export async function transcribeClearSpeech(videoPath) {
     let rejectedLowConfidence = 0;
     let rejectedInvalidTiming = 0;
     let rejectedSuspicious = 0;
+    let rejectedNonSpeech = 0;
 
     for (const segment of rawSegments) {
       const text = normalizeSpeech(segment.text);
+      if (isNonSpeechAnnotation(text)) {
+        rejectedNonSpeech += 1;
+        continue;
+      }
       const tokens = Array.isArray(segment.tokens) ? segment.tokens : [];
       const probabilities = tokens.map(token => Number(token?.p));
       if (!text || !tokens.length || probabilities.some(value => !Number.isFinite(value) || value < 0 || value > 1)) {
@@ -127,7 +142,8 @@ export async function transcribeClearSpeech(videoPath) {
       rejectedLowConfidence,
       rejectedInvalidTiming,
       rejectedSuspicious,
-      note: "Low-confidence, unscored, invalid-timing, and repetitive hallucination-like segments are excluded. Remaining segments still require human review."
+      rejectedNonSpeech,
+      note: "Low-confidence, unscored, invalid-timing, repetitive hallucination-like, and non-speech annotation segments (including music-only labels) are excluded. Remaining speech segments still require human review."
     };
   } catch (error) {
     console.error("[ASR] Transcription failed:", error.message || error);
