@@ -754,7 +754,7 @@ app.post("/api/translate", async (req, res) => {
   const hasMyanmar = value => /[\u1000-\u109F\uAA60-\uAA7F\uA9E0-\uA9FF]/.test(value);
   const hasHan = value => /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/.test(value);
   const isBurmeseOutput = value => hasMyanmar(value) && !hasHan(value);
-  const model = process.env.OPENAI_TRANSLATION_MODEL || "gpt-4o-mini";
+  const model = process.env.OPENAI_TRANSLATION_MODEL || "gpt-6.2-sol";
 
   async function requestTranslation(lines) {
     const numbered = lines.map((line, index) => ({ id: index + 1, source: line }));
@@ -950,6 +950,16 @@ app.post("/api/tts", async (req, res) => {
   }
 });
 
+app.get("/api/extraction/status", (_req, res) => {
+  res.set("Cache-Control", "no-store").json({
+    configured: Boolean(process.env.OPENAI_API_KEY),
+    provider: "OpenAI",
+    ocr: { model: process.env.OPENAI_OCR_MODEL || "gpt-6.1-terra", engine: "OpenAI Vision OCR" },
+    asr: { model: process.env.OPENAI_ASR_MODEL || "gpt-transcribe", engine: "OpenAI GPT-Transcribe" },
+    translation: { model: process.env.OPENAI_TRANSLATION_MODEL || "gpt-6.2-sol" }
+  });
+});
+
 app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
@@ -1003,7 +1013,7 @@ app.post("/api/upload", (req, res) => {
 app.post("/api/videos/:videoId/ocr", async (req, res) => {
   const video = videos.get(req.params.videoId);
   if (!video) return res.status(404).json({ error: "Uploaded video not found." });
-  const interval = Number(req.body?.intervalSeconds ?? 2);
+  const interval = Number(req.body?.intervalSeconds ?? 1);
   if (!Number.isInteger(interval) || interval < 1 || interval > 10) return res.status(400).json({ error: "OCR sampling interval must be between 1 and 10 seconds." });
   try {
     await ensureVideoAvailable(video);
@@ -1025,13 +1035,13 @@ app.post("/api/videos/:videoId/ocr", async (req, res) => {
             lastProgressPersistAt = Date.now();
           }
         });
-        job.extraction = { engine: "Tesseract OCR", languages: (process.env.TESSERACT_LANGUAGES || "mya+chi_sim+eng").split("+"), confidenceThreshold: 80, ...result };
+        job.extraction = { engine: result.engine || "OpenAI Vision OCR", languages: ["auto"], ...result };
         job.status = "completed"; job.stage = "completed"; job.progress = 100; job.completedAt = Date.now(); await updateJob(job);
       } catch (error) {
-        job.status = "failed"; job.error = /spawn tesseract ENOENT/i.test(error.message || "") ? "OCR engine is not installed on this server yet." : (error.message || "Subtitle OCR failed.");
+        job.status = "failed"; job.error = /OPENAI_API_KEY is required/i.test(error.message || "") ? "OPENAI_API_KEY is not configured for OpenAI Vision OCR." : (error.message || "Subtitle OCR failed.");
         job.failedAt = Date.now(); await updateJob(job).catch(e => console.error("[OCR] Failed to persist job error:", e.message || e));
       }
-    }, "Tesseract OCR subtitle extraction");
+    }, "OpenAI Vision OCR subtitle extraction");
   } catch (error) { return res.status(503).json({ error: error.message || "Could not start OCR." }); }
 });
 
