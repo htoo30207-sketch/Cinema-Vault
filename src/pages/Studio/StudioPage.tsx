@@ -326,7 +326,7 @@ export default function StudioPage() {
     <div className="cv-page-heading">
       <span className="cv-kicker"><Clapperboard size={14}/> MOVIE RECAP WORKSPACE</span>
       <h1>Recap Studio</h1>
-      <p className="cv-muted">Bring in a video and subtitle source, then prepare your narration and export files.</p>
+      <p className="cv-muted">Bring in a video and subtitle source, then prepare your narration and export files.</p><Link className="cv-button cv-button--secondary cv-studio-timeline-link" to="/studio/timeline"><Film size={15}/> Open Timeline Editor</Link>
     </div>
 
     <section className="cv-studio-panel">
