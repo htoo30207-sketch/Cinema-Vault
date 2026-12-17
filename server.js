@@ -1,0 +1,140 @@
+import express from "express";
+import multer from "multer";
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { createReadStream, existsSync, mkdirSync } from "node:fs";
+import { stat, unlink } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const app = express();
+const PORT = Number(process.env.PORT || 10000);
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
+const DATA_DIR = process.env.DATA_DIR || "/tmp/cinema-vault";
+const UPLOAD_DIR = path.join(DATA_DIR, "uploads");
+const OUTPUT_DIR = path.join(DATA_DIR, "outputs");
+const MAX_UPLOAD_BYTES = 500 * 1024 * 1024;
+
+for (const dir of [DATA_DIR, UPLOAD_DIR, OUTPUT_DIR]) mkdirSync(dir, { recursive: true });
+app.disable("x-powered-by");
+app.use(express.json({ limit: "1mb" }));
+
+const storage = multer.diskStorage({
+  destination: (_req, _file, cb) => cb(null, UPLOAD_DIR),
+  filename: (_req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase();
+    cb(null, randomUUID() + ext);
+  }
+});
+const upload = multer({
+  storage,
+  limits: { fileSize: MAX_UPLOAD_BYTES, files: 1 },
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase();
+    const allowed = [".mp4", ".mov", ".m4v", ".webm", ".mkv"];
+    if (!allowed.includes(ext)) return cb(new Error("Unsupported video format. Use MP4, MOV, M4V, WebM, or MKV."));
+    cb(null, true);
+  }
+});
+
+const videos = new Map();
+const jobs = new Map();
+
+function run(command, args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", chunk => { stdout += chunk.toString(); });
+    child.stderr.on("data", chunk => { stderr += chunk.toString(); });
+    child.on("error", reject);
+    child.on("close", code => code === 0 ? resolve(stdout.trim()) : reject(new Error(stderr.slice(-3000) || command + " exited with code " + code)));
+  });
+}
+
+async function probe(filePath) {
+  const raw = await run("ffprobe", ["-v", "error", "-show_entries", "format=duration,size,format_name", "-of", "json", filePath]);
+  const info = JSON.parse(raw).format || {};
+  const duration = Number(info.duration);
+  if (!Number.isFinite(duration) || duration <= 0) throw new Error("Could not read video duration. The file may be damaged or unsupported.");
+  return { duration, size: Number(info.size || 0), format: String(info.format_name || "") };
+}
+
+app.get("/api/health", (_req, res) => {
+  res.json({ ok: true, service: "cinema-vault-video-api", ffmpeg: true, maxUploadBytes: MAX_UPLOAD_BYTES });
+});
+
+app.post("/api/upload", (req, res) => {
+  upload.single("video")(req, res, async error => {
+    if (error) {
+      const status = error.code === "LIMIT_FILE_SIZE" ? 413 : 400;
+      return res.status(status).json({ error: error.message || "Video upload failed." });
+    }
+    if (!req.file) return res.status(400).json({ error: "Choose a video file first." });
+    try {
+      const metadata = await probe(req.file.path);
+      const id = randomUUID();
+      const record = { id, filename: req.file.originalname, storedName: req.file.filename, path: req.file.path, ...metadata, uploadedAt: Date.now() };
+      videos.set(id, record);
+      return res.status(201).json({ video: { id, filename: record.filename, duration: record.duration, size: record.size, format: record.format } });
+    } catch (probeError) {
+      await unlink(req.file.path).catch(() => {});
+      return res.status(422).json({ error: probeError.message || "Uploaded file is not a readable video." });
+    }
+  });
+});
+
+app.post("/api/videos/:videoId/split", async (req, res) => {
+  const video = videos.get(req.params.videoId);
+  if (!video || !existsSync(video.path)) return res.status(404).json({ error: "Uploaded video not found. Upload it again after a server restart." });
+  const minutes = Number(req.body?.splitMinutes);
+  if (![1, 3, 5, 10].includes(minutes)) return res.status(400).json({ error: "Split length must be 1, 3, 5, or 10 minutes." });
+  const jobId = randomUUID();
+  const job = { id: jobId, videoId: video.id, status: "processing", splitMinutes: minutes, clips: [], createdAt: Date.now() };
+  jobs.set(jobId, job);
+  res.status(202).json({ job: { id: jobId, status: job.status } });
+
+  try {
+    const clipSeconds = minutes * 60;
+    const count = Math.ceil(video.duration / clipSeconds);
+    for (let index = 0; index < count; index += 1) {
+      const start = index * clipSeconds;
+      const duration = Math.min(clipSeconds, video.duration - start);
+      if (duration <= 0) continue;
+      const filename = jobId + "-part-" + String(index + 1).padStart(3, "0") + ".mp4";
+      const outputPath = path.join(OUTPUT_DIR, filename);
+      await run("ffmpeg", [
+        "-hide_banner", "-loglevel", "error", "-y",
+        "-ss", String(start), "-i", video.path, "-t", String(duration),
+        "-map", "0:v:0?", "-map", "0:a:0?", "-sn",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+        "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
+        outputPath
+      ]);
+      const fileInfo = await stat(outputPath);
+      job.clips.push({ index: index + 1, filename, duration, size: fileInfo.size, url: "/media/" + filename });
+    }
+    job.status = "completed";
+    job.completedAt = Date.now();
+  } catch (error) {
+    job.status = "failed";
+    job.error = error.message || "FFmpeg processing failed.";
+  }
+});
+
+app.get("/api/jobs/:jobId", (req, res) => {
+  const job = jobs.get(req.params.jobId);
+  if (!job) return res.status(404).json({ error: "Processing job not found." });
+  res.json({ job });
+});
+
+app.use("/media", express.static(OUTPUT_DIR, { fallthrough: false, maxAge: "1h" }));
+app.use(express.static(path.join(ROOT, "dist")));
+app.get("*", (_req, res) => res.sendFile(path.join(ROOT, "dist", "index.html")));
+app.use((error, _req, res, _next) => {
+  res.status(500).json({ error: error.message || "Unexpected server error." });
+});
+
+app.listen(PORT, "0.0.0.0", () => {
+  console.log("Cinema Vault API listening on port " + PORT);
+});
