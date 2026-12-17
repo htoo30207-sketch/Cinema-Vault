@@ -62,10 +62,15 @@ export default function StudioPage() {
   const [ttsUrl, setTtsUrl] = useState("");
   const [ttsMessage, setTtsMessage] = useState("");
   const [ocrBusy, setOcrBusy] = useState(false);
+  const [ocrJobId, setOcrJobId] = useState("");
+  const [ocrProgress, setOcrProgress] = useState(0);
+  const [ocrStage, setOcrStage] = useState("");
   const [ocrResults, setOcrResults] = useState<{ text: string; timestampSeconds: number; lastSeenSeconds: number; confidence: number }[]>([]);
   const [ocrMessage, setOcrMessage] = useState("");
   const [asrBusy, setAsrBusy] = useState(false);
   const [asrJobId, setAsrJobId] = useState("");
+  const [asrProgress, setAsrProgress] = useState(0);
+  const [asrStage, setAsrStage] = useState("");
   const [asrResults, setAsrResults] = useState<{ text: string; startMs: number; endMs: number; confidence: number | null; verification?: string }[]>([]);
   const [asrMessage, setAsrMessage] = useState("");
 
@@ -112,6 +117,29 @@ export default function StudioPage() {
 
   const lines = useMemo(() => script.split("\n").map(line => line.trim()).filter(Boolean), [script]);
   useEffect(() => {
+    if (!ocrJobId) return;
+    let active = true;
+    const poll = async () => {
+      try {
+        const response = await fetch(`/api/jobs/${ocrJobId}`, { cache: "no-store" });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Could not check OCR status.");
+        if (!active) return;
+        const job = data.job;
+        setOcrProgress(Number(job.progress || 0)); setOcrStage(job.stage || "processing");
+        if (job.status === "completed") {
+          const extraction = job.extraction || {};
+          setOcrResults(extraction.cues || []);
+          setOcrMessage(extraction.cues?.length ? `Found ${extraction.cues.length} verified subtitle lines from ${extraction.sampledFrames} sampled frames.` : `No text passed OCR verification: ${extraction.sampledFrames || 0} frames checked. Unclear text was excluded.`);
+          setOcrBusy(false); setOcrJobId("");
+        } else if (job.status === "failed") { setOcrMessage(job.error || "Subtitle OCR failed."); setOcrBusy(false); setOcrJobId(""); }
+      } catch (error) { if (active) { setOcrMessage(error instanceof Error ? error.message : "Could not check OCR status."); setOcrBusy(false); setOcrJobId(""); } }
+    };
+    const timer = window.setInterval(poll, 1000); poll();
+    return () => { active = false; window.clearInterval(timer); };
+  }, [ocrJobId]);
+
+  useEffect(() => {
     if (!asrJobId) return;
     let active = true;
     const pollAsr = async () => {
@@ -120,6 +148,7 @@ export default function StudioPage() {
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Could not check ASR status.");
         if (!active) return;
+        setAsrProgress(Number(data.job.progress || 0)); setAsrStage(data.job.stage || "processing");
         if (data.job.status === "completed") {
           setAsrResults(data.job.transcription?.segments || []);
           const count = Number(data.job.transcription?.candidateSegments ?? data.job.transcription?.segments?.length ?? 0);
@@ -231,18 +260,12 @@ export default function StudioPage() {
 
   async function extractVideoOcr() {
     if (!uploadedVideo) { setOcrMessage("Upload a video to the server first."); return; }
-    setOcrBusy(true); setOcrMessage(""); setOcrResults([]);
+    setOcrBusy(true); setOcrProgress(0); setOcrStage("queued"); setOcrMessage(""); setOcrResults([]);
     try {
-      const response = await fetch(`/api/videos/${uploadedVideo.id}/ocr`, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ intervalSeconds: 1 })
-      });
+      const response = await fetch(`/api/videos/${uploadedVideo.id}/ocr`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ intervalSeconds: 1 }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Subtitle OCR failed.");
-      setOcrResults(data.extraction.cues || []);
-      setOcrMessage(data.extraction.cues?.length
-        ? `Found ${data.extraction.cues.length} verified subtitle lines from ${data.extraction.sampledFrames} sampled frames. Each line passed ${data.extraction.confidenceThreshold}% OCR confidence and appeared in ${data.extraction.minimumConfirmations} consecutive samples.`
-        : `No text passed the OCR verification: ${data.extraction.sampledFrames} frames checked, minimum ${data.extraction.confidenceThreshold}% confidence and ${data.extraction.minimumConfirmations} consecutive samples. Unclear text was excluded.`);
+      setOcrJobId(data.job.id); setOcrMessage("OCR started. Live progress is shown below.");
     } catch (error) {
       setOcrMessage(error instanceof Error ? error.message : "Could not extract subtitles from this video.");
     } finally { setOcrBusy(false); }
@@ -259,7 +282,7 @@ export default function StudioPage() {
 
   async function transcribeVideoAudio() {
     if (!uploadedVideo) { setAsrMessage("Upload a video to the server first."); return; }
-    setAsrBusy(true); setAsrMessage("Starting server-side ASR..."); setAsrResults([]);
+    setAsrBusy(true); setAsrProgress(0); setAsrStage("queued"); setAsrMessage("Starting server-side ASR..."); setAsrResults([]);
     try {
       const response = await fetch(`/api/videos/${uploadedVideo.id}/asr`, { method: "POST" });
       const data = await response.json();
@@ -432,6 +455,7 @@ export default function StudioPage() {
         <button className="cv-button cv-button--secondary" onClick={extractVideoOcr} disabled={!uploadedVideo || ocrBusy || asrBusy}><FileText size={15}/>{ocrBusy ? "Reading video subtitles..." : "Extract clear subtitles from video"}</button>
         {ocrResults.length > 0 && <button className="cv-button cv-button--primary" onClick={addOcrTextToScript}>Add OCR text to script</button>}
       </div>
+      {ocrBusy && <div className="cv-transfer-progress" role="status"><div><span>OCR · {ocrStage === "recognizing" ? "Reading subtitle frames" : ocrStage === "extracting-frames" ? "Extracting video frames" : "Starting OCR"}</span><strong>{ocrProgress}%</strong></div><progress max="100" value={ocrProgress}/></div>}
       {ocrMessage && <p className="cv-import-message" role="status">{ocrMessage}</p>}
       {ocrResults.length > 0 && <div className="cv-chunk-list"><strong>OCR review · {ocrResults.length} clear lines</strong>{ocrResults.map((item, index) => <div className="cv-chunk-row" key={index}><span>{formatDuration(item.timestampSeconds)}</span><strong>{item.confidence}% confidence</strong><small>{item.text}</small></div>)}</div>}
 
@@ -440,6 +464,7 @@ export default function StudioPage() {
         <button className="cv-button cv-button--secondary" onClick={transcribeVideoAudio} disabled={!uploadedVideo || asrBusy || ocrBusy}><Video size={15}/>{asrBusy ? "Listening and transcribing..." : "Transcribe clear speech (ASR)"}</button>
         {asrResults.length > 0 && <button className="cv-button cv-button--primary" onClick={addAsrTextToScript}>Add reviewed ASR text to script</button>}
       </div>
+      {asrBusy && <div className="cv-transfer-progress" role="status"><div><span>ASR · {asrStage === "transcribing" ? "Whisper speech recognition" : asrStage === "validating" ? "Checking speech and timestamps" : asrStage === "extracting-audio" ? "Preparing audio" : "Starting ASR"}</span><strong>{asrProgress}%</strong></div><progress max="100" value={asrProgress}/></div>}
       {asrMessage && <p className="cv-import-message" role="status">{asrMessage}</p>}
       {asrResults.length > 0 && <div className="cv-chunk-list"><strong>ASR review · {asrResults.length} speech candidates</strong>{asrResults.map((item, index) => <div className="cv-chunk-row" key={index}><span>{formatDuration(item.startMs / 1000)} – {formatDuration(item.endMs / 1000)}</span><strong>{item.confidence === null ? "Unscored · review required" : item.verification === "needs-review" ? `${item.confidence}% · review required` : `${item.confidence}% token confidence`}</strong><small>{item.text}</small></div>)}</div>}
       <p className="cv-tool-note">ASR uses the multilingual Whisper tiny model with beam search and audio level normalization. Low-confidence or unscored speech is shown as review-required instead of being silently deleted. Music-only labels, invalid timestamps, empty text, and suspicious repetition remain excluded. Verify each line against the original audio before adding it.</p>
