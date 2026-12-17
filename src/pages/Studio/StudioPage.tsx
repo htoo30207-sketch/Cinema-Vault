@@ -62,6 +62,7 @@ export default function StudioPage() {
   const [ocrResults, setOcrResults] = useState<{ text: string; timestampSeconds: number; lastSeenSeconds: number; confidence: number }[]>([]);
   const [ocrMessage, setOcrMessage] = useState("");
   const [asrBusy, setAsrBusy] = useState(false);
+  const [asrJobId, setAsrJobId] = useState("");
   const [asrResults, setAsrResults] = useState<{ text: string; startMs: number; endMs: number; confidence: number }[]>([]);
   const [asrMessage, setAsrMessage] = useState("");
 
@@ -107,6 +108,42 @@ export default function StudioPage() {
   }, [videoFile]);
 
   const lines = useMemo(() => script.split("\n").map(line => line.trim()).filter(Boolean), [script]);
+  useEffect(() => {
+    if (!asrJobId) return;
+    let active = true;
+    const pollAsr = async () => {
+      try {
+        const response = await fetch(`/api/jobs/${asrJobId}`, { cache: "no-store" });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Could not check ASR status.");
+        if (!active) return;
+        if (data.job.status === "completed") {
+          setAsrResults(data.job.transcription?.segments || []);
+          const count = Number(data.job.transcription?.acceptedSegments || 0);
+          setAsrMessage(count
+            ? `Found ${count} filtered speech segments. Low-confidence, unscored, invalid-timing, and suspicious repetitive segments were excluded. Review every remaining line against the original audio before adding it.`
+            : "No speech segments passed the clarity filter. Nothing was added to your script.");
+          setAsrBusy(false);
+          setAsrJobId("");
+        } else if (data.job.status === "failed") {
+          setAsrMessage(data.job.error || "Speech transcription failed.");
+          setAsrBusy(false);
+          setAsrJobId("");
+        } else {
+          setAsrMessage("ASR is processing on the server. You can keep this page open; results will appear here automatically.");
+        }
+      } catch (error) {
+        if (!active) return;
+        setAsrMessage(error instanceof Error ? error.message : "Could not check ASR status.");
+        setAsrBusy(false);
+        setAsrJobId("");
+      }
+    };
+    const timer = window.setInterval(pollAsr, 2500);
+    pollAsr();
+    return () => { active = false; window.clearInterval(timer); };
+  }, [asrJobId]);
+
   useEffect(() => {
     if (!jobId || jobStatus === "completed" || jobStatus === "failed") return;
     let active = true;
@@ -217,19 +254,17 @@ export default function StudioPage() {
 
   async function transcribeVideoAudio() {
     if (!uploadedVideo) { setAsrMessage("Upload a video to the server first."); return; }
-    setAsrBusy(true); setAsrMessage(""); setAsrResults([]);
+    setAsrBusy(true); setAsrMessage("Starting server-side ASR..."); setAsrResults([]);
     try {
       const response = await fetch(`/api/videos/${uploadedVideo.id}/asr`, { method: "POST" });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Speech transcription failed.");
-      const segments = data.transcription.segments || [];
-      setAsrResults(segments);
-      setAsrMessage(segments.length
-        ? `Found ${segments.length} filtered speech segments. Low-confidence, unscored, invalid-timing, and suspicious repetitive segments were excluded. Review every remaining line against the original audio before adding it.`
-        : "No speech segments passed the clarity filter. Nothing was added to your script.");
+      if (!response.ok) throw new Error(data.error || "Could not start speech transcription.");
+      setAsrJobId(data.job.id);
+      setAsrMessage("ASR is processing on the server. Results will appear here automatically.");
     } catch (error) {
-      setAsrMessage(error instanceof Error ? error.message : "Could not transcribe the video audio.");
-    } finally { setAsrBusy(false); }
+      setAsrMessage(error instanceof Error ? error.message : "Could not start speech transcription.");
+      setAsrBusy(false);
+    }
   }
 
   function addAsrTextToScript() {
