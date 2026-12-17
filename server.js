@@ -44,6 +44,29 @@ const jobs = new Map();
 const CATALOG_PATH = path.join(DATA_DIR, "catalog.json");
 const VIDEO_INDEX_PATH = path.join(DATA_DIR, "videos.json");
 
+const SUPABASE_URL = (process.env.SUPABASE_URL || "").replace(/\/$/, "");
+const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+const hasRemoteCatalog = Boolean(SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY);
+const SUPABASE_STATE_URL = hasRemoteCatalog ? SUPABASE_URL + "/rest/v1/app_state" : "";
+
+async function supabaseStateRequest(method, body) {
+  const response = await fetch(SUPABASE_STATE_URL + (method === "GET" ? "?id=eq.1&select=payload" : "?on_conflict=id"), {
+    method,
+    headers: {
+      apikey: SUPABASE_SERVICE_ROLE_KEY,
+      Authorization: "Bearer " + SUPABASE_SERVICE_ROLE_KEY,
+      "Content-Type": "application/json",
+      ...(method === "POST" ? { Prefer: "resolution=merge-duplicates,return=minimal" } : {})
+    },
+    ...(body ? { body: JSON.stringify(body) } : {})
+  });
+  if (!response.ok) {
+    const detail = (await response.text()).slice(0, 1000);
+    throw new Error("Supabase catalog storage failed (" + response.status + "): " + detail);
+  }
+  return method === "GET" ? response.json() : null;
+}
+
 async function persistVideoIndex() {
   const records = [...videos.values()].map(({ id, filename, storedName, duration, size, format, uploadedAt }) => ({
     id, filename, storedName, duration, size, format, uploadedAt
@@ -75,6 +98,19 @@ async function restoreVideoIndex() {
 }
 
 async function readCatalog() {
+  if (hasRemoteCatalog) {
+    const rows = await supabaseStateRequest("GET");
+    if (Array.isArray(rows) && rows[0]?.payload && Array.isArray(rows[0].payload.movies) && Array.isArray(rows[0].payload.recaps)) {
+      return rows[0].payload;
+    }
+    const [movies, recaps] = await Promise.all([
+      readFile(path.join(ROOT, "data", "movies.json"), "utf8").then(JSON.parse),
+      readFile(path.join(ROOT, "data", "recaps.json"), "utf8").then(JSON.parse)
+    ]);
+    const initial = { movies, recaps };
+    await supabaseStateRequest("POST", { id: 1, payload: initial, updated_at: new Date().toISOString() });
+    return initial;
+  }
   try { return JSON.parse(await readFile(CATALOG_PATH, "utf8")); }
   catch (error) {
     if (error.code !== "ENOENT") throw error;
@@ -108,6 +144,10 @@ async function writeCatalog(value) {
       }
       episodeIds.add(episode.id);
     }
+  }
+  if (hasRemoteCatalog) {
+    await supabaseStateRequest("POST", { id: 1, payload: value, updated_at: new Date().toISOString() });
+    return;
   }
   const tempPath = CATALOG_PATH + ".tmp";
   await writeFile(tempPath, JSON.stringify(value, null, 2), "utf8");
@@ -194,7 +234,15 @@ app.post("/api/tts", async (req, res) => {
 });
 
 app.get("/api/health", (_req, res) => {
-  res.json({ ok: true, service: "cinema-vault-video-api", ffmpeg: true, edgeTtsVoice: "my-MM-ThihaNeural", maxUploadBytes: MAX_UPLOAD_BYTES });
+  res.json({
+    ok: true,
+    service: "cinema-vault-video-api",
+    ffmpeg: true,
+    edgeTtsVoice: "my-MM-ThihaNeural",
+    maxUploadBytes: MAX_UPLOAD_BYTES,
+    catalogStorage: hasRemoteCatalog ? "supabase" : "temporary-local",
+    uploadStorage: "local-filesystem"
+  });
 });
 
 app.post("/api/upload", (req, res) => {
