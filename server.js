@@ -982,7 +982,7 @@ app.post("/api/tts", async (req, res) => {
 
 app.get("/api/extraction/status", (_req, res) => {
   const translation = translationProviders();
-  const geminiOcrModels = (process.env.GEMINI_OCR_MODELS || process.env.GEMINI_OCR_MODEL || process.env.GEMINI_TRANSLATION_MODEL || "gemini-3.8-flash,gemini-3.7-flash,gemini-3.6-flash").split(",").map(value => value.trim()).filter(Boolean);
+  const geminiOcrModels = (process.env.GEMINI_OCR_MODELS || process.env.GEMINI_OCR_MODEL || "gemini-3.8-flash,gemini-3.7-flash,gemini-3.6-flash").split(",").map(value => value.trim()).filter(Boolean);
   const geminiAsrModels = (process.env.GEMINI_ASR_MODELS || process.env.GEMINI_ASR_MODEL || "gemini-3.8-flash,gemini-3.7-flash,gemini-3.6-flash").split(",").map(value => value.trim()).filter(Boolean);
   const ocrProviders = [
     ...(process.env.GEMINI_API_KEY ? geminiOcrModels.map(model => ({ name: "Google Gemini Vision OCR", model })) : []),
