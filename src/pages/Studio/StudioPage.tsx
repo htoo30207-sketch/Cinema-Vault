@@ -47,6 +47,23 @@ export default function StudioPage() {
 
   useEffect(() => {
     try {
+      const savedProjectsRaw = localStorage.getItem(PROJECTS_KEY);
+      if (savedProjectsRaw) {
+        const parsed = JSON.parse(savedProjectsRaw);
+        if (Array.isArray(parsed)) {
+          const valid = parsed.filter((item): item is SavedProject =>
+            item && typeof item.id === "string" && typeof item.name === "string" &&
+            typeof item.sourceUrl === "string" && typeof item.script === "string" &&
+            typeof item.splitMinutes === "string" && typeof item.updatedAt === "number"
+          );
+          setSavedProjects(valid);
+        }
+      }
+    } catch { /* Ignore invalid saved-project data on this device. */ }
+  }, []);
+
+  useEffect(() => {
+    try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
         const draft = JSON.parse(saved) as { project?: string; sourceUrl?: string; script?: string; splitMinutes?: string };
