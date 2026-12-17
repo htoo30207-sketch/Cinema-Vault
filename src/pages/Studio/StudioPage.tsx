@@ -119,10 +119,12 @@ export default function StudioPage() {
         if (!active) return;
         if (data.job.status === "completed") {
           setAsrResults(data.job.transcription?.segments || []);
-          const count = Number(data.job.transcription?.acceptedSegments || 0);
+          const count = Number(data.job.transcription?.candidateSegments ?? data.job.transcription?.segments?.length ?? 0);
+          const accepted = Number(data.job.transcription?.acceptedSegments || 0);
+          const review = Number(data.job.transcription?.reviewSegments || 0);
           setAsrMessage(count
-            ? `Found ${count} filtered speech segments. Low-confidence, unscored, invalid-timing, and suspicious repetitive segments were excluded. Review every remaining line against the original audio before adding it.`
-            : "No speech segments passed the clarity filter. Nothing was added to your script.");
+            ? `Found ${count} speech candidates: ${accepted} higher-confidence and ${review} requiring manual review. Music/non-speech labels, invalid timing, and suspicious repetition were excluded. Check every line against the original audio before adding it.`
+            : "Whisper returned no speech-like text. Check whether the source contains audible dialogue and try again; no text was added to your script.");
           setAsrBusy(false);
           setAsrJobId("");
         } else if (data.job.status === "failed") {
@@ -413,8 +415,8 @@ export default function StudioPage() {
         {asrResults.length > 0 && <button className="cv-button cv-button--primary" onClick={addAsrTextToScript}>Add reviewed ASR text to script</button>}
       </div>
       {asrMessage && <p className="cv-import-message" role="status">{asrMessage}</p>}
-      {asrResults.length > 0 && <div className="cv-chunk-list"><strong>ASR review · {asrResults.length} accepted speech segments</strong>{asrResults.map((item, index) => <div className="cv-chunk-row" key={index}><span>{formatDuration(item.startMs / 1000)} – {formatDuration(item.endMs / 1000)}</span><strong>{item.confidence}% token confidence</strong><small>{item.text}</small></div>)}</div>}
-      <p className="cv-tool-note">ASR uses the multilingual Whisper tiny model. Segments with average token confidence below 80%, any token confidence below 45%, missing confidence data, invalid timestamps, or suspicious repetition are excluded. Unclear speech is not inserted automatically; review accepted text before adding it.</p>
+      {asrResults.length > 0 && <div className="cv-chunk-list"><strong>ASR review · {asrResults.length} speech candidates</strong>{asrResults.map((item, index) => <div className="cv-chunk-row" key={index}><span>{formatDuration(item.startMs / 1000)} – {formatDuration(item.endMs / 1000)}</span><strong>{item.confidence === null ? "Unscored · review required" : item.verification === "needs-review" ? `${item.confidence}% · review required` : `${item.confidence}% token confidence`}</strong><small>{item.text}</small></div>)}</div>}
+      <p className="cv-tool-note">ASR uses the multilingual Whisper tiny model with beam search and audio level normalization. Low-confidence or unscored speech is shown as review-required instead of being silently deleted. Music-only labels, invalid timestamps, empty text, and suspicious repetition remain excluded. Verify each line against the original audio before adding it.</p>
 
       {subtitleCues.length > 0 && <div className="cv-cue-summary"><Clock3 size={15}/><strong>{subtitleCues.length} verified timed cues imported</strong><span>{formatDuration(subtitleCues[subtitleCues.length - 1].endMs / 1000)}</span><button aria-label="Clear imported subtitle timing" onClick={() => { setSubtitleCues([]); setSubtitleMessage("Subtitle timing cleared. The script text remains."); }}><Trash2 size={15}/></button></div>}
     </section>
