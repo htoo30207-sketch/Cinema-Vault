@@ -564,7 +564,8 @@ function requireSameOrigin(req, res, next) {
   const origin = req.get("origin");
   if (!origin) return res.status(403).json({ error: "Admin changes require a same-origin browser request." });
   try {
-    const parsedOrigin = new URL(origin);\n    if (parsedOrigin.protocol !== "https:" || parsedOrigin.host !== req.get("host")) return res.status(403).json({ error: "Cross-origin admin request blocked." });
+    const parsedOrigin = new URL(origin);
+    if (parsedOrigin.protocol !== "https:" || parsedOrigin.host !== req.get("host")) return res.status(403).json({ error: "Cross-origin admin request blocked." });
   } catch { return res.status(403).json({ error: "Invalid request origin." }); }
   next();
 }
@@ -607,7 +608,7 @@ app.get("/api/admin/catalog", requireAdmin, async (_req, res) => {
     res.set("Cache-Control", "no-store").json({ ...catalog, uploads });
   } catch (error) { res.status(500).json({ error: error.message || "Could not load admin catalog." }); }
 });
-app.put("/api/admin/catalog", requireAdmin, async (req, res) => {
+app.put("/api/admin/catalog", requireAdmin, requireSameOrigin, async (req, res) => {
   try { await writeCatalog(req.body); res.json({ ok: true, savedAt: new Date().toISOString() }); }
   catch (error) { res.status(400).json({ error: error.message || "Could not save catalog." }); }
 });
