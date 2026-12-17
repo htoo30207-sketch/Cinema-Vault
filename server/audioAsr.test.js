@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { evaluateOpenAITranscript } from "./audioAsr.js";
 
-test("OpenAI transcript candidates always require manual verification", () => {
+test("ASR transcript candidates always require manual verification", () => {
   const result = evaluateOpenAITranscript("  他终于回来了  ", 1000, 15000);
   assert.equal(result.candidate.text, "他终于回来了");
   assert.equal(result.candidate.startMs, 1000);
