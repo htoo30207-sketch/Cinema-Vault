@@ -16,6 +16,30 @@ const formatTime = (value: number) => {
   return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}` : `${minutes}:${String(seconds).padStart(2, "0")}.${tenths}`;
 };
 const makeSegment = (start: number, end: number): Segment => ({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, start, end });
+function buildNarrationCues(source: string): SubtitleCue[] {
+  const normalized = source.replace(/\r/g, "").trim();
+  if (!normalized) return [];
+  const sentences = normalized.split(/(?<=[။!?])\s*|\n+/u).map(value => value.trim()).filter(Boolean);
+  const lines: string[] = [];
+  for (const sentence of sentences) {
+    if (sentence.length <= 450) { lines.push(sentence); continue; }
+    const clauses = sentence.split(/(?<=၊)\s*/u).filter(Boolean);
+    let current = "";
+    for (const clause of clauses) {
+      if ((current + clause).length <= 450) current += clause;
+      else {
+        if (current) lines.push(current.trim());
+        current = "";
+        const chars = Array.from(clause);
+        while (chars.length > 450) lines.push(chars.splice(0, 450).join(""));
+        current = chars.join("");
+      }
+    }
+    if (current.trim()) lines.push(current.trim());
+  }
+  if (lines.length > 200) return [];
+  return lines.map((text, index) => ({ id: index + 1, startMs: 0, endMs: 0, text }));
+}
 
 export default function TimelineEditorPage() {
   const [file, setFile] = useState<File | null>(null);
@@ -133,14 +157,15 @@ export default function TimelineEditorPage() {
   async function exportTimeline() {
     if (!video || !segments.length) return;
     if (!narrationText.trim()) { setJobMessage("Thiha အသံထုတ်ရန် မြန်မာဇာတ်ကြောင်းစာသား ထည့်ပါ။"); return; }
-    if (!subtitleCues.length) { setJobMessage("မြန်မာစာတန်း SRT သို့မဟုတ် VTT ဖိုင် ထည့်ပါ။"); return; }
+    const exportCues = subtitleCues.length ? subtitleCues : buildNarrationCues(narrationText);
+    if (!exportCues.length) { setJobMessage("ဇာတ်ကြောင်းကို စာကြောင်းခွဲမရပါ။ စာသားကို ပြန်စစ်ပါ (စာကြောင်း ၂၀၀ အထိ)။"); return; }
     const invalid = segments.some(segment => !Number.isFinite(segment.start) || !Number.isFinite(segment.end) || segment.start < 0 || segment.end > duration || segment.end <= segment.start);
     if (invalid) { setJobMessage("Timeline ထဲက Start / End အချိန်တွေကို ပြန်စစ်ပါ။"); return; }
     setExported(null); setJobMessage(""); setJobStatus("starting");
     try {
       const response = await fetch(`/api/videos/${video.id}/recap-export`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ segments: segments.map(({ start, end }) => ({ start, end })), narrationText: narrationText.trim(), subtitles: subtitleCues })
+        body: JSON.stringify({ segments: segments.map(({ start, end }) => ({ start, end })), narrationText: narrationText.trim(), subtitles: exportCues })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not start timeline export.");
@@ -206,16 +231,25 @@ export default function TimelineEditorPage() {
     <section className="cv-studio-panel">
       <div className="cv-studio-step"><span>03</span><div><h2>Prepare narration and subtitles</h2><p>Thiha အသံနဲ့ စာတန်းကို စာကြောင်းတစ်ကြောင်းချင်း ကိုက်ညီအောင် အလိုအလျောက် ချိန်ညှိပေးပါတယ်။</p></div></div>
       <label className="cv-field-label" htmlFor="cv-final-narration">မြန်မာဇာတ်ကြောင်းစာသား (Thiha အသံ)</label>
-      <textarea id="cv-final-narration" className="cv-field" rows={6} value={narrationText} onChange={event => setNarrationText(event.target.value)} placeholder="ထုတ်မယ့် မြန်မာဇာတ်ကြောင်းစာသားကို ဒီမှာထည့်ပါ။ အများဆုံး စာလုံး ၅,၀၀၀။" />
+      <textarea id="cv-final-narration" className="cv-field" rows={6} value={narrationText} onChange={event => setNarrationText(event.target.value)} placeholder="မြန်မာဇာတ်ကြောင်းအပြည့်အစုံကို ဒီမှာ တိုက်ရိုက်ကူးထည့်နိုင်ပါတယ်။ အများဆုံး စာလုံး ၅,၀၀၀။" />
       <label className="cv-upload-zone cv-subtitle-upload">
-        <Subtitles size={22}/><strong>Import Burmese narration subtitles (SRT/VTT)</strong><span>SRT ထဲက စာကြောင်းတွေဟာ Thiha ဖတ်မယ့် ဇာတ်ကြောင်းစာသားနဲ့ အစီအစဉ်တူရပါမယ်။ မူရင်း SRT အချိန်တွေကို မသုံးဘဲ Thiha အသံကြာချိန်အတိုင်း အသစ်ချိန်ပေးပါမယ်။</span>
-        <input type="file" accept=".srt,.vtt,text/vtt,application/x-subrip" onChange={event => {
+        <Subtitles size={22}/><strong>Import narration script (TXT) or subtitles (SRT/VTT)</strong><span>TXT ဇာတ်ညွှန်းကို တိုက်ရိုက်ထည့်နိုင်ပါတယ်။ စာကြောင်းတွေကို အလိုအလျောက်ခွဲပြီး Thiha အသံနဲ့ စာတန်း Timing ကို ပြန်ချိန်ပါမယ်။ SRT/VTT ရှိရင်လည်း ဆက်သုံးနိုင်ပါတယ်။</span>
+        <input type="file" accept=".txt,.srt,.vtt,text/plain,text/vtt,application/x-subrip" onChange={event => {
           const file = event.target.files?.[0];
           if (!file) return;
           if (file.size > 5 * 1024 * 1024) { setSubtitleMessage("Subtitle file must be under 5 MB."); return; }
           const reader = new FileReader();
           reader.onload = () => {
-            const cues = parseSubtitleFile(String(reader.result || ""));
+            const source = String(reader.result || "");
+            if (/\.txt$/i.test(file.name) || file.type === "text/plain") {
+              const script = source.replace(/^\uFEFF/, "").trim();
+              const generated = buildNarrationCues(script);
+              setNarrationText(script);
+              setSubtitleCues([]);
+              setSubtitleMessage(generated.length ? "TXT ဇာတ်ညွှန်းထည့်ပြီးပါပြီ။ Export လုပ်ချိန်မှာ စာကြောင်း " + generated.length + " ကြောင်းအဖြစ် အလိုအလျောက်ခွဲပါမယ်။" : "စာကြောင်း ၂၀၀ ထက်ကျော်နေခြင်း သို့မဟုတ် စာသားဗလာဖြစ်နေခြင်းကြောင့် Import မအောင်မြင်ပါ။");
+              return;
+            }
+            const cues = parseSubtitleFile(source);
             setSubtitleCues(cues);
             if (cues.length && !narrationText.trim()) setNarrationText(cues.map(cue => cue.text).join(" "));
             setSubtitleMessage(cues.length ? cues.length + " စာကြောင်း ထည့်ပြီးပါပြီ။ Thiha အသံတစ်ကြောင်းချင်းစီရဲ့ တကယ့်ကြာချိန်အတိုင်း စာတန်း Timing ကို ပြန်တွက်ပါမယ်။" : "No valid timed SRT/VTT cues found.");
@@ -226,10 +260,11 @@ export default function TimelineEditorPage() {
       </label>
       {subtitleMessage && <p className="cv-import-message" role="status">{subtitleMessage}</p>}
       {subtitleCues.length > 0 && <p className="cv-tool-note">{subtitleCues.length} subtitle cues ready · original SRT အချိန်တွေကို ဖယ်ပြီး Thiha အသံနဲ့ တစ်ထပ်တည်းကျအောင် ပြန်ချိန်ပါမယ်။</p>}
+      {!subtitleCues.length && narrationText.trim() && <p className="cv-tool-note">TXT / pasted script mode · {buildNarrationCues(narrationText).length || "200 ကျော်"} narration cues will be generated automatically.</p>}
     </section>
     <section className="cv-studio-panel">
       <div className="cv-studio-step"><span>04</span><div><h2>Export final Movie Recap MP4</h2><p>Render selected video clips, Thiha narration, and burned-in Burmese subtitles into one MP4.</p></div></div>
-      <button className="cv-button cv-button--primary" onClick={exportTimeline} disabled={!video || !segments.length || !narrationText.trim() || !subtitleCues.length || jobStatus === "processing" || jobStatus === "starting"}><Scissors size={15}/>{jobStatus === "processing" || jobStatus === "starting" ? "Rendering..." : "Export final recap MP4"}</button>
+      <button className="cv-button cv-button--primary" onClick={exportTimeline} disabled={!video || !segments.length || !narrationText.trim() || jobStatus === "processing" || jobStatus === "starting"}><Scissors size={15}/>{jobStatus === "processing" || jobStatus === "starting" ? "Rendering..." : "Export final recap MP4"}</button>
       {jobStatus === "processing" && <div className="cv-transfer-progress"><div><span><span className="cv-spinner"/> FFmpeg timeline render</span><strong>{jobProgress}%</strong></div><progress max="100" value={jobProgress}/></div>}
       {jobMessage && <p className="cv-import-message" role="status">{jobMessage}</p>}
       {exported && <a className="cv-button cv-button--secondary cv-timeline-download" href={exported.url} download={exported.filename}><Download size={16}/> Download final MP4 · {(exported.size / (1024 * 1024)).toFixed(1)} MB</a>}
