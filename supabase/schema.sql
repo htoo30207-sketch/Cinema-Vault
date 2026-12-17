@@ -33,3 +33,16 @@ values
   ('generated-clips', 'generated-clips', false),
   ('tts-audio', 'tts-audio', false)
 on conflict (id) do update set public = false;
+
+
+create table if not exists public.media_assets (
+  id uuid primary key,
+  bucket text not null check (bucket in ('generated-clips', 'tts-audio')),
+  object_path text not null,
+  filename text not null,
+  content_type text not null default 'application/octet-stream',
+  size bigint not null check (size >= 0),
+  created_at timestamptz not null default now(),
+  unique (bucket, object_path)
+);
+alter table public.media_assets enable row level security;
