@@ -60,8 +60,33 @@ async function probe(filePath) {
   return { duration, size: Number(info.size || 0), format: String(info.format_name || "") };
 }
 
+app.post("/api/tts", async (req, res) => {
+  const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
+  const voice = "my-MM-ThihaNeural";
+  if (!text) return res.status(400).json({ error: "Enter Burmese narration text first." });
+  if (text.length > 5000) return res.status(413).json({ error: "TTS text is limited to 5,000 characters per audio file. Split the script into smaller chunks." });
+  const filename = randomUUID() + ".mp3";
+  const outputPath = path.join(OUTPUT_DIR, filename);
+  try {
+    await new Promise((resolve, reject) => {
+      const child = spawn("python3", [path.join(ROOT, "server", "tts.py")], { stdio: ["pipe", "pipe", "pipe"] });
+      let stderr = "";
+      child.stderr.on("data", chunk => { stderr += chunk.toString(); });
+      child.on("error", reject);
+      child.on("close", code => code === 0 ? resolve() : reject(new Error(stderr.slice(-2500) || "Edge TTS generation failed.")));
+      child.stdin.end(JSON.stringify({ text, voice, output: outputPath }));
+    });
+    const fileInfo = await stat(outputPath);
+    if (!fileInfo.size) throw new Error("TTS returned an empty audio file.");
+    return res.status(201).json({ audio: { filename, voice, size: fileInfo.size, url: "/media/" + filename } });
+  } catch (error) {
+    await unlink(outputPath).catch(() => {});
+    return res.status(502).json({ error: error.message || "Could not generate Thiha voice audio." });
+  }
+});
+
 app.get("/api/health", (_req, res) => {
-  res.json({ ok: true, service: "cinema-vault-video-api", ffmpeg: true, maxUploadBytes: MAX_UPLOAD_BYTES });
+  res.json({ ok: true, service: "cinema-vault-video-api", ffmpeg: true, edgeTtsVoice: "my-MM-ThihaNeural", maxUploadBytes: MAX_UPLOAD_BYTES });
 });
 
 app.post("/api/upload", (req, res) => {
