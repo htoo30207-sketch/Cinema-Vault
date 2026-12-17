@@ -15,7 +15,7 @@ const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = process.env.DATA_DIR || "/tmp/cinema-vault";
 const UPLOAD_DIR = path.join(DATA_DIR, "uploads");
 const OUTPUT_DIR = path.join(DATA_DIR, "outputs");
-const MAX_UPLOAD_BYTES = 500 * 1024 * 1024;
+const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 
 for (const dir of [DATA_DIR, UPLOAD_DIR, OUTPUT_DIR]) mkdirSync(dir, { recursive: true });
 app.disable("x-powered-by");
