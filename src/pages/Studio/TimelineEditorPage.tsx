@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowDown, ArrowUp, Clapperboard, Download, Film, Plus, Scissors, Trash2, Upload } from "lucide-react";
+import { parseSubtitleFile, type SubtitleCue } from "../../utils/subtitleParser";
 
 type VideoRecord = { id: string; filename: string; duration: number; size: number; format: string };
 type Segment = { id: string; start: number; end: number };
@@ -32,6 +33,9 @@ export default function TimelineEditorPage() {
   const [jobProgress, setJobProgress] = useState(0);
   const [jobMessage, setJobMessage] = useState("");
   const [exported, setExported] = useState<JobClip | null>(null);
+  const [narrationText, setNarrationText] = useState("");
+  const [subtitleCues, setSubtitleCues] = useState<SubtitleCue[]>([]);
+  const [subtitleMessage, setSubtitleMessage] = useState("");
   const videoRef = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
@@ -53,11 +57,11 @@ export default function TimelineEditorPage() {
         const job = data.job;
         setJobStatus(job.status);
         setJobProgress(Number(job.progress || 0));
-        if (job.status === "failed") setJobMessage(job.error || "Timeline export failed.");
+        if (job.status === "failed") setJobMessage(job.error || "Final recap export failed.");
         if (job.status === "completed") {
           const output = job.clips?.[0];
           if (output) setExported(output);
-          setJobMessage("Timeline export completed. Your MP4 is ready.");
+          setJobMessage("Final Movie Recap MP4 completed. Video, Thiha narration, and Burmese subtitles are combined.");
         }
       } catch (error) {
         if (active) setJobMessage(error instanceof Error ? error.message : "Could not check export status.");
@@ -128,18 +132,20 @@ export default function TimelineEditorPage() {
 
   async function exportTimeline() {
     if (!video || !segments.length) return;
+    if (!narrationText.trim()) { setJobMessage("Thiha အသံထုတ်ရန် မြန်မာဇာတ်ကြောင်းစာသား ထည့်ပါ။"); return; }
+    if (!subtitleCues.length) { setJobMessage("မြန်မာစာတန်း SRT သို့မဟုတ် VTT ဖိုင် ထည့်ပါ။"); return; }
     const invalid = segments.some(segment => !Number.isFinite(segment.start) || !Number.isFinite(segment.end) || segment.start < 0 || segment.end > duration || segment.end <= segment.start);
     if (invalid) { setJobMessage("Timeline ထဲက Start / End အချိန်တွေကို ပြန်စစ်ပါ။"); return; }
     setExported(null); setJobMessage(""); setJobStatus("starting");
     try {
-      const response = await fetch(`/api/videos/${video.id}/timeline-export`, {
+      const response = await fetch(`/api/videos/${video.id}/recap-export`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ segments: segments.map(({ start, end }) => ({ start, end })) })
+        body: JSON.stringify({ segments: segments.map(({ start, end }) => ({ start, end })), narrationText: narrationText.trim(), subtitles: subtitleCues })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not start timeline export.");
       setJobId(data.job.id); setJobStatus("processing"); setJobProgress(0);
-      setJobMessage("FFmpeg က Timeline အတိုင်း MP4 တည်ဆောက်နေပါတယ်။");
+      setJobMessage("FFmpeg က Video၊ Thiha အသံနဲ့ မြန်မာစာတန်းကို ပေါင်းစပ်နေပါတယ်။");
     } catch (error) {
       setJobStatus("failed");
       setJobMessage(error instanceof Error ? error.message : "Timeline export failed.");
@@ -194,12 +200,35 @@ export default function TimelineEditorPage() {
         </div>)}
       </div>
       <div className="cv-timeline-summary"><span>{segments.length} clips in sequence</span><strong>{formatTime(totalDuration)} total</strong></div>
-      <p className="cv-tool-note">Clip order in this list is the final playback order. Use the arrows to rearrange clips. Source audio is retained in the exported video.</p>
+      <p className="cv-tool-note">Clip order in this list is the final playback order. Final recap export replaces the source audio with Thiha narration and burns the imported Burmese subtitles into the video.</p>
     </section>
 
     <section className="cv-studio-panel">
-      <div className="cv-studio-step"><span>03</span><div><h2>Export final timeline</h2><p>Render the arranged clips into a single MP4 file</p></div></div>
-      <button className="cv-button cv-button--primary" onClick={exportTimeline} disabled={!video || !segments.length || jobStatus === "processing" || jobStatus === "starting"}><Scissors size={15}/>{jobStatus === "processing" || jobStatus === "starting" ? "Rendering..." : "Export timeline as MP4"}</button>
+      <div className="cv-studio-step"><span>03</span><div><h2>Prepare narration and subtitles</h2><p>Thiha voice is generated on the server; subtitle timing is taken from your SRT/VTT file.</p></div></div>
+      <label className="cv-field-label" htmlFor="cv-final-narration">မြန်မာဇာတ်ကြောင်းစာသား (Thiha အသံ)</label>
+      <textarea id="cv-final-narration" className="cv-field" rows={6} value={narrationText} onChange={event => setNarrationText(event.target.value)} placeholder="ထုတ်မယ့် မြန်မာဇာတ်ကြောင်းစာသားကို ဒီမှာထည့်ပါ။ အများဆုံး စာလုံး ၅,၀၀၀။" />
+      <label className="cv-upload-zone cv-subtitle-upload">
+        <Subtitles size={22}/><strong>Import timed Burmese subtitles</strong><span>.srt or .vtt · maximum 5 MB · cue timing must fit the final timeline</span>
+        <input type="file" accept=".srt,.vtt,text/vtt,application/x-subrip" onChange={event => {
+          const file = event.target.files?.[0];
+          if (!file) return;
+          if (file.size > 5 * 1024 * 1024) { setSubtitleMessage("Subtitle file must be under 5 MB."); return; }
+          const reader = new FileReader();
+          reader.onload = () => {
+            const cues = parseSubtitleFile(String(reader.result || ""));
+            setSubtitleCues(cues);
+            setSubtitleMessage(cues.length ? cues.length + " timed subtitle cues imported. Confirm their timing matches the final clip sequence." : "No valid timed SRT/VTT cues found.");
+          };
+          reader.onerror = () => setSubtitleMessage("Could not read subtitle file.");
+          reader.readAsText(file);
+        }}/>
+      </label>
+      {subtitleMessage && <p className="cv-import-message" role="status">{subtitleMessage}</p>}
+      {subtitleCues.length > 0 && <p className="cv-tool-note">{subtitleCues.length} subtitle cues ready · last cue ends at {formatTime(subtitleCues[subtitleCues.length - 1].endMs / 1000)}.</p>}
+    </section>
+    <section className="cv-studio-panel">
+      <div className="cv-studio-step"><span>04</span><div><h2>Export final Movie Recap MP4</h2><p>Render selected video clips, Thiha narration, and burned-in Burmese subtitles into one MP4.</p></div></div>
+      <button className="cv-button cv-button--primary" onClick={exportTimeline} disabled={!video || !segments.length || !narrationText.trim() || !subtitleCues.length || jobStatus === "processing" || jobStatus === "starting"}><Scissors size={15}/>{jobStatus === "processing" || jobStatus === "starting" ? "Rendering..." : "Export final recap MP4"}</button>
       {jobStatus === "processing" && <div className="cv-transfer-progress"><div><span><span className="cv-spinner"/> FFmpeg timeline render</span><strong>{jobProgress}%</strong></div><progress max="100" value={jobProgress}/></div>}
       {jobMessage && <p className="cv-import-message" role="status">{jobMessage}</p>}
       {exported && <a className="cv-button cv-button--secondary cv-timeline-download" href={exported.url} download={exported.filename}><Download size={16}/> Download final MP4 · {(exported.size / (1024 * 1024)).toFixed(1)} MB</a>}
