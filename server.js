@@ -691,6 +691,121 @@ app.post("/api/videos/:videoId/timeline-export", async (req, res) => {
   }
 });
 
+
+app.post("/api/videos/:videoId/recap-export", async (req, res) => {
+  const video = videos.get(req.params.videoId);
+  if (!video) return res.status(404).json({ error: "Uploaded video not found." });
+  const narrationText = typeof req.body?.narrationText === "string" ? req.body.narrationText.trim() : "";
+  const requested = req.body?.segments;
+  const cues = req.body?.subtitles;
+  if (!narrationText) return res.status(400).json({ error: "Add the Burmese narration script before exporting." });
+  if (narrationText.length > 5000) return res.status(413).json({ error: "Thiha narration is limited to 5,000 characters per export." });
+  if (!Array.isArray(requested) || requested.length < 1 || requested.length > 40) return res.status(400).json({ error: "Add between 1 and 40 timeline clips before exporting." });
+  const segments = requested.map(item => ({ start: Number(item?.start), end: Number(item?.end) }));
+  if (segments.some(item => !Number.isFinite(item.start) || !Number.isFinite(item.end) || item.start < 0 || item.end <= item.start || item.end > video.duration)) {
+    return res.status(400).json({ error: "Each clip must have a valid start and end time within the source video." });
+  }
+  if (!Array.isArray(cues) || cues.length < 1 || cues.length > 1000) return res.status(400).json({ error: "Import timed Burmese subtitles (SRT/VTT) before final export." });
+  const totalDuration = segments.reduce((sum, item) => sum + item.end - item.start, 0);
+  if (totalDuration > 3600) return res.status(413).json({ error: "A single recap export is limited to 60 minutes." });
+  const subtitles = cues.map((cue, index) => ({
+    id: index + 1, startMs: Number(cue?.startMs), endMs: Number(cue?.endMs),
+    text: typeof cue?.text === "string" ? cue.text.replace(/\r?\n/g, " ").trim() : ""
+  }));
+  if (subtitles.some(cue => !Number.isFinite(cue.startMs) || !Number.isFinite(cue.endMs) || cue.startMs < 0 || cue.endMs <= cue.startMs || cue.endMs > totalDuration * 1000 || !cue.text || cue.text.length > 500)) {
+    return res.status(400).json({ error: "Every subtitle needs readable text and valid timing within the final timeline duration." });
+  }
+  try { await ensureVideoAvailable(video); }
+  catch (error) { return res.status(503).json({ error: error.message || "Source video could not be restored." }); }
+  const jobId = randomUUID();
+  const job = { id: jobId, videoId: video.id, status: "processing", progress: 0, completedClips: 0, totalClips: segments.length + 2, clips: [], createdAt: Date.now(), task: "recap-export" };
+  try { await saveJob(job); } catch (error) { return res.status(503).json({ error: error.message || "Could not save recap job." }); }
+  res.status(202).json({ job: { id: jobId, status: job.status, totalClips: job.totalClips, progress: 0 } });
+
+  const tempFiles = [];
+  const outputFilename = jobId + "-recap.mp4";
+  const outputPath = path.join(OUTPUT_DIR, outputFilename);
+  const narrationFilename = jobId + "-thiha.mp3";
+  const narrationPath = path.join(OUTPUT_DIR, narrationFilename);
+  const subtitlePath = path.join(OUTPUT_DIR, jobId + "-burmese.srt");
+  const concatPath = path.join(OUTPUT_DIR, jobId + "-concat.txt");
+  try {
+    await new Promise((resolve, reject) => {
+      const child = spawn("python3", [path.join(ROOT, "server", "tts.py")], { stdio: ["pipe", "pipe", "pipe"] });
+      let stderr = "";
+      child.stderr.on("data", chunk => { stderr += chunk.toString(); });
+      child.on("error", reject);
+      child.on("close", code => code === 0 ? resolve() : reject(new Error(stderr.slice(-2500) || "Thiha narration generation failed.")));
+      child.stdin.end(JSON.stringify({ text: narrationText, voice: "my-MM-ThihaNeural", output: narrationPath }));
+    });
+    const narrationInfo = await stat(narrationPath);
+    if (!narrationInfo.size) throw new Error("Thiha returned an empty narration audio file.");
+    tempFiles.push(narrationPath);
+    const srt = subtitles.map((cue, index) => {
+      const stamp = value => {
+        const safe = Math.max(0, Math.floor(value));
+        const hours = Math.floor(safe / 3600000).toString().padStart(2, "0");
+        const minutes = Math.floor((safe % 3600000) / 60000).toString().padStart(2, "0");
+        const seconds = Math.floor((safe % 60000) / 1000).toString().padStart(2, "0");
+        const millis = (safe % 1000).toString().padStart(3, "0");
+        return hours + ":" + minutes + ":" + seconds + "," + millis;
+      };
+      return (index + 1) + "\n" + stamp(cue.startMs) + " --> " + stamp(cue.endMs) + "\n" + cue.text;
+    }).join("\n\n") + "\n";
+    await writeFile(subtitlePath, "\uFEFF" + srt, "utf8");
+    tempFiles.push(subtitlePath);
+    const segmentPaths = [];
+    for (let index = 0; index < segments.length; index += 1) {
+      const segment = segments[index];
+      const segmentPath = path.join(OUTPUT_DIR, jobId + "-segment-" + String(index + 1).padStart(3, "0") + ".mp4");
+      segmentPaths.push(segmentPath); tempFiles.push(segmentPath);
+      await enqueueProcessing(() => run("ffmpeg", [
+        "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+        "-ss", String(segment.start), "-i", video.path, "-t", String(segment.end - segment.start),
+        "-map", "0:v:0", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+        "-pix_fmt", "yuv420p", segmentPath
+      ]));
+      job.completedClips = index + 1;
+      job.progress = Math.round(((index + 1) / (segments.length + 2)) * 75);
+      await updateJob(job);
+    }
+    await writeFile(concatPath, segmentPaths.map(file => "file '" + file.replace(/'/g, "'\\''") + "'").join("\n") + "\n", "utf8");
+    tempFiles.push(concatPath);
+    const joinedPath = path.join(OUTPUT_DIR, jobId + "-joined.mp4");
+    tempFiles.push(joinedPath);
+    await enqueueProcessing(() => run("ffmpeg", [
+      "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-f", "concat", "-safe", "0", "-i", concatPath,
+      "-c", "copy", "-movflags", "+faststart", joinedPath
+    ]));
+    job.progress = 82; job.completedClips = segments.length + 1; await updateJob(job);
+    const escapedSubtitlePath = subtitlePath.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
+    const subtitleFilter = "subtitles=filename='" + escapedSubtitlePath + "':charenc=UTF-8:force_style='FontName=Noto Sans Myanmar,FontSize=22,Outline=2,Shadow=1,Alignment=2,MarginV=40'";
+    await enqueueProcessing(() => run("ffmpeg", [
+      "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+      "-i", joinedPath, "-i", narrationPath,
+      "-vf", subtitleFilter, "-map", "0:v:0", "-map", "1:a:0",
+      "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
+      "-c:a", "aac", "-b:a", "160k", "-af", "apad", "-t", String(totalDuration),
+      "-movflags", "+faststart", outputPath
+    ]));
+    const info = await stat(outputPath);
+    if (!info.size) throw new Error("FFmpeg produced an empty final MP4.");
+    await persistGeneratedAsset(outputFilename, "generated-clips", "video/mp4");
+    job.clips = [{ index: 1, filename: outputFilename, duration: totalDuration, size: info.size, url: "/media/" + outputFilename }];
+    job.completedClips = job.totalClips; job.progress = 100; job.status = "completed"; job.completedAt = Date.now();
+    await updateJob(job);
+    await unlink(narrationPath).catch(() => {});
+  } catch (error) {
+    job.status = "failed"; job.error = error.message || "Final recap export failed."; job.failedAt = Date.now();
+    await unlink(outputPath).catch(() => {});
+    await deleteGeneratedAsset(outputFilename, "generated-clips").catch(cleanupError => console.error("Recap export cleanup failed:", cleanupError.message || cleanupError));
+    job.clips = []; job.progress = 0;
+    await updateJob(job).catch(saveError => console.error("Could not persist failed recap job:", saveError.message || saveError));
+  } finally {
+    await Promise.all(tempFiles.map(file => unlink(file).catch(() => {})));
+  }
+});
+
 app.get("/api/jobs/:jobId", async (req, res) => {
   let job = jobs.get(req.params.jobId);
   if (!job && hasRemoteCatalog) {
