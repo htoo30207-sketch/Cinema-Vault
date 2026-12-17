@@ -121,7 +121,7 @@ export async function extractClearSubtitleText(videoPath, intervalSeconds = 1, o
     const pattern = path.join(tempDir, "frame-%04d.jpg");
     await run("ffmpeg", [
       "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", videoPath,
-      "-vf", "crop=iw:ih*0.5:0:ih*0.5,scale=w='min(1600,iw)':h=-2:flags=lanczos,format=gray,eq=contrast=1.12:brightness=0.01,fps=1/" + intervalSeconds,
+      "-vf", "crop=iw:ih*0.5:0:ih*0.5,scale=w='min(1024,iw)':h=-2:flags=lanczos,format=gray,eq=contrast=1.12:brightness=0.01,fps=1/" + intervalSeconds,
       "-frames:v", String(MAX_FRAMES), "-q:v", "2", pattern
     ], 240000);
     const files = (await readdir(tempDir)).filter(name => name.endsWith(".jpg")).sort();
