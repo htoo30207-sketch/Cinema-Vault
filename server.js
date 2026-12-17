@@ -354,7 +354,7 @@ app.post("/api/upload", (req, res) => {
     try {
       const metadata = await probe(req.file.path);
       const id = randomUUID();
-      const storedName = id + path.extname(req.file.originalname).toLowerCase();
+      const storedName = hasRemoteCatalog ? id + path.extname(req.file.originalname).toLowerCase() : req.file.filename;
       const objectPath = storedName;
       const record = { id, filename: req.file.originalname, storedName, objectPath, path: req.file.path, ...metadata, uploadedAt: Date.now() };
       try {
