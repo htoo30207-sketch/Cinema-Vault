@@ -67,6 +67,31 @@ jobs:
             echo
           done
 
+      - name: Test RapidOCR Chinese model on real subtitle frames
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet rapidocr onnxruntime
+          cat > /tmp/run_rapidocr.py <<'PY'
+          import json
+          import sys
+          from rapidocr import RapidOCR
+
+          engine = RapidOCR()
+          results = []
+          for image_path in sys.argv[1:]:
+              result = engine(image_path)
+              item = {
+                  "image": image_path,
+                  "texts": list(result.txts or ()),
+                  "scores": [float(x) for x in (result.scores or ())],
+              }
+              results.append(item)
+              print(json.dumps(item, ensure_ascii=False))
+          with open("results/rapidocr-results.json", "w", encoding="utf-8") as f:
+              json.dump(results, f, ensure_ascii=False, indent=2)
+          PY
+          python3 /tmp/run_rapidocr.py frames/frame-26-original.png frames/frame-26-production.png frames/frame-28-original.png frames/frame-28-production.png frames/frame-28-upscale.png frames/frame-30-original.png frames/frame-30-production.png frames/frame-30-upscale.png frames/frame-32-original.png frames/frame-32-production.png frames/frame-32-upscale.png
+
       - name: Save real source frames and OCR comparison results
         if: always()
         uses: actions/upload-artifact@v4
