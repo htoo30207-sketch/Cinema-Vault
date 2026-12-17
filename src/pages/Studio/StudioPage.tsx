@@ -230,13 +230,13 @@ export default function StudioPage() {
     try {
       const response = await fetch(`/api/videos/${uploadedVideo.id}/ocr`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ intervalSeconds: 5 })
+        body: JSON.stringify({ intervalSeconds: 1 })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Subtitle OCR failed.");
       setOcrResults(data.extraction.cues || []);
       setOcrMessage(data.extraction.cues?.length
-        ? `Found ${data.extraction.cues.length} verified-repeat subtitle lines from ${data.extraction.sampledFrames} sampled frames. The OCR filter requires at least 90% confidence and matching text in two consecutive frames.`
+        ? `Found ${data.extraction.cues.length} verified-repeat subtitle lines from ${data.extraction.sampledFrames} sampled frames at 1-second intervals. The OCR filter requires at least 90% confidence and matching text in two consecutive frames.`
         : "No subtitle lines passed the strict OCR clarity and repeat-frame checks. Nothing was added to your script.");
     } catch (error) {
       setOcrMessage(error instanceof Error ? error.message : "Could not extract subtitles from this video.");
