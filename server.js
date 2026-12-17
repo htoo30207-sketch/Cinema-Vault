@@ -944,7 +944,7 @@ app.post("/api/videos/:videoId/asr", async (req, res) => {
         job.status = "completed";
         job.completedAt = Date.now();
         await updateJob(job);
-        console.info("[ASR] Background job completed:", jobId, "accepted segments:", transcription.acceptedSegments);
+        console.info("[ASR] Background job completed:", jobId, "raw:", transcription.rawSegmentCount, "candidates:", transcription.candidateSegments, "verified:", transcription.acceptedSegments, "review:", transcription.reviewSegments, "fallback:", transcription.fallbackUsed);
       } catch (error) {
         const message = error.message || "Speech transcription failed.";
         const missingEngine = /ENOENT|not found/i.test(message) && /whisper/i.test(message);
