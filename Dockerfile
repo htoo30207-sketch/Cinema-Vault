@@ -1,6 +1,6 @@
 FROM node:20-bookworm-slim
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libavcodec-dev libavformat-dev libavutil-dev libswresample-dev python3 python3-pip cmake build-essential git curl ca-certificates tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libavcodec-dev libavformat-dev libavutil-dev libswresample-dev python3 python3-pip cmake build-essential git curl ca-certificates tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng fonts-noto-core fonts-noto-extra fontconfig && rm -rf /var/lib/apt/lists/*
 RUN python3 -m pip install --break-system-packages --no-cache-dir edge-tts
 RUN git clone --depth 1 https://github.com/ggml-org/whisper.cpp.git /opt/whisper.cpp \
     && cmake -S /opt/whisper.cpp -B /opt/whisper.cpp/build -DCMAKE_BUILD_TYPE=Release -DWHISPER_COMMON_FFMPEG=ON -DGGML_NATIVE=OFF -DGGML_AVX=OFF -DGGML_AVX2=OFF -DGGML_AVX512=OFF -DGGML_FMA=OFF -DGGML_F16C=OFF -DGGML_SSE42=ON -DGGML_BMI2=OFF \
