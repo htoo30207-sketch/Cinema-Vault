@@ -736,9 +736,9 @@ async function probe(filePath) {
 
 app.get("/api/translation/status", (_req, res) => {
   res.set("Cache-Control", "no-store").json({
-    configured: Boolean(process.env.GEMINI_API_KEY),
-    provider: "Google Gemini",
-    model: "gemini-3.5-flash-lite (fallback: gemini-3.8-flash)"
+    configured: Boolean(process.env.OPENAI_API_KEY),
+    provider: "OpenAI",
+    model: process.env.OPENAI_TRANSLATION_MODEL || "gpt-4o-mini"
   });
 });
 
@@ -748,169 +748,158 @@ app.post("/api/translate", async (req, res) => {
   if (sourceText.length > 20000) return res.status(413).json({ error: "စာသားအရှည်သည် စာလုံး ၂၀,၀၀၀ ထက် မကျော်ရပါ။ အပိုင်းခွဲပြီး ဘာသာပြန်ပါ။" });
   const sourceLines = sourceText.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   if (!sourceLines.length) return res.status(400).json({ error: "ဘာသာပြန်မည့် စာကြောင်းများ မတွေ့ပါ။" });
-  const apiKey = process.env.GEMINI_API_KEY || "";
-  if (!apiKey) return res.status(503).json({ error: "Gemini API Key မတွေ့ပါ။ Railway Variables တွင် GEMINI_API_KEY ကို ထည့်ပါ။" });
+  const apiKey = process.env.OPENAI_API_KEY || "";
+  if (!apiKey) return res.status(503).json({ error: "OpenAI API Key မတွေ့ပါ။ Railway Variables တွင် OPENAI_API_KEY ကို ထည့်ပါ။" });
 
   const hasMyanmar = value => /[\u1000-\u109F\uAA60-\uAA7F\uA9E0-\uA9FF]/.test(value);
   const hasHan = value => /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/.test(value);
   const isBurmeseOutput = value => hasMyanmar(value) && !hasHan(value);
+  const model = process.env.OPENAI_TRANSLATION_MODEL || "gpt-4o-mini";
 
-  async function requestTranslation(lines, attempt = 1) {
+  async function requestTranslation(lines) {
     const numbered = lines.map((line, index) => ({ id: index + 1, source: line }));
-    const prompt = [
+    const instructions = [
       "You are a professional Chinese-to-Myanmar-Burmese movie recap translator.",
-      "Translate EVERY source item into natural spoken Myanmar Burmese for narration.",
-      "STRICT ONE-TO-ONE RULE: return exactly one translation object for every input id. Never omit, merge, summarize, reorder, or combine lines.",
-      "Keep the exact id for each item. Keep all names, facts, numbers, relationships, actions and cause/effect faithful to the source.",
-      "Write every translated sentence in Myanmar script. Transliterate Chinese names into Burmese. Do not leave Han characters, pinyin, English, or source-language text in translations.",
-      "If a source item is genuinely unintelligible, do NOT guess or invent its meaning. Set its text to 'မူရင်းစာသားကို ရှင်းလင်းစွာ မဖတ်နိုင်ပါ' for that item only.",
-      "Use concise but complete spoken Burmese. Do not shorten a meaningful source sentence or add information.",
-      "Return valid JSON only in this exact shape: {\"translations\":[{\"id\":1,\"text\":\"...\"}]}",
-      "INPUT ITEMS:",
-      JSON.stringify(numbered)
-    ].join("\n\n");
-    // Use the fast low-cost model first, then fail over to the stronger stable Flash model
-    // when Google reports temporary capacity pressure (503/5xx).
-    const modelCandidates = attempt > 1
-      ? ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
-      : ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
-    let response = null;
-    let payload = {};
-    let activeModel = modelCandidates[0];
-    let lastProviderError = null;
-    for (const model of modelCandidates) {
-      activeModel = model;
-      for (let retry = 0; retry < 2; retry += 1) {
-        try {
-          response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent?key=" + encodeURIComponent(apiKey), {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              contents: [{ role: "user", parts: [{ text: prompt }] }],
-              generationConfig: { temperature: 0.1, topP: 0.8, maxOutputTokens: 8192, responseMimeType: "application/json" }
-            }),
-            signal: AbortSignal.timeout(90000)
-          });
-          payload = await response.json().catch(() => ({}));
-          if (response.ok) {
-            console.info("[translation] Gemini model selected", model, "attempt", retry + 1);
-            lastProviderError = null;
-            break;
+      "Translate every source item into natural, fluent spoken Myanmar Burmese suitable for narration.",
+      "STRICT ONE-TO-ONE: return exactly one translation object for every input id. Never omit, merge, summarize, reorder, or combine source lines.",
+      "Keep the exact id. Preserve names, facts, numbers, relationships, actions, and cause/effect. Do not invent context.",
+      "Use only Myanmar script in each translated text. Transliterate Chinese names naturally into Burmese. Do not leave Han characters, pinyin, or English.",
+      "If a source line is genuinely unreadable or unintelligible, do not guess. Return exactly 'မူရင်းစာသားကို ရှင်းလင်းစွာ မဖတ်နိုင်ပါ' for that line.",
+      "Use natural conversational Burmese, not stiff literary/report language. Do not add explanations, speaker labels, or extra lines."
+    ].join("\n");
+    const schema = {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        translations: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              id: { type: "integer" },
+              text: { type: "string" }
+            },
+            required: ["id", "text"]
           }
-          const message = payload?.error?.message || "Gemini API request failed.";
-          console.error("[translation] Gemini API error", model, response.status, message.slice(0, 500));
-          lastProviderError = { status: response.status, message };
-          if (response.status === 429) break;
-          if (response.status < 500 && response.status !== 408) break;
-          if (retry === 0) await new Promise(resolve => setTimeout(resolve, 1200));
-        } catch (error) {
-          lastProviderError = { status: 504, message: error.message || "Gemini request timed out." };
-          console.error("[translation] Gemini request exception", model, lastProviderError.message);
-          if (retry === 0) await new Promise(resolve => setTimeout(resolve, 1200));
         }
-      }
-      if (response?.ok) break;
-      if (lastProviderError?.status === 429) break;
-    }
-    if (!response?.ok) {
-      const status = lastProviderError?.status || 502;
-      const message = lastProviderError?.message || "Gemini API request failed.";
-      const userMessage = status === 429
-        ? "Gemini API quota ပြည့်နေပါသည်။ Quota ပြန်ရမှသာ ဘာသာပြန်နိုင်ပါမည်။"
-        : status >= 500 || status === 504
-          ? "Google Gemini Server က ယာယီအလုပ်များနေပါသည်။ Model နှစ်မျိုးနဲ့ ပြန်စမ်းပြီးပါပြီ။ ခဏစောင့်ပြီး ပြန်စမ်းပါ။"
-          : "Gemini API တောင်းဆိုမှု မအောင်မြင်ပါ။ " + message.slice(0, 250);
-      const error = new Error(userMessage);
-      error.status = status === 429 ? 429 : 502;
-      throw error;
-    }
-    const raw = (payload?.candidates?.[0]?.content?.parts || [])
-      .map(part => typeof part.text === "string" ? part.text : "").join("").trim();
-    let parsed;
-    try { parsed = JSON.parse(raw.replace(/^\uFEFF/, "")); }
-    catch {
-      const error = new Error("Gemini က စာကြောင်းတစ်ကြောင်းချင်း JSON ပုံစံ မပြန်ပေးနိုင်ပါ။ ထပ်မံစမ်းသပ်ပါ။");
-      error.status = 502;
-      throw error;
-    }
-    const translations = parsed?.translations;
-    if (!Array.isArray(translations) || translations.length !== lines.length) {
-      const error = new Error("Gemini ဘာသာပြန်စာကြောင်းအရေအတွက် မကိုက်ညီပါ။ မူရင်းစာသားကို မပြောင်းဘဲ ထားပြီး ပြန်စမ်းပါ။");
-      error.status = 502;
-      throw error;
-    }
-    const byId = new Map();
-    for (const item of translations) {
-      // Gemini sometimes serializes JSON number IDs as strings (for example, "1").
-      // Normalize only digit-only IDs; never infer or reassign a missing ID by order.
-      const rawId = item?.id;
-      const id = Number.isInteger(rawId) ? rawId
-        : (typeof rawId === "string" && /^\\d+$/.test(rawId.trim()) ? Number(rawId.trim()) : NaN);
-      if (!Number.isSafeInteger(id) || id < 1 || id > lines.length ||
-          typeof item?.text !== "string" || !item.text.trim() || byId.has(id)) {
-        console.error("[translation] Invalid Gemini item shape", {
-          expectedIds: lines.length,
-          receivedIds: translations.map(value => value?.id),
-          itemKeys: translations.map(value => value && typeof value === "object" ? Object.keys(value) : typeof value)
+      },
+      required: ["translations"]
+    };
+
+    let lastError = null;
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      try {
+        const response = await fetch("https://api.openai.com/v1/responses", {
+          method: "POST",
+          headers: {
+            "Authorization": "Bearer " + apiKey,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            model,
+            instructions,
+            input: "Translate these numbered source lines. Return one item for each id:\n" + JSON.stringify(numbered),
+            text: {
+              format: {
+                type: "json_schema",
+                name: "burmese_translations",
+                strict: true,
+                schema
+              }
+            },
+            max_output_tokens: 8192
+          }),
+          signal: AbortSignal.timeout(90000)
         });
-        const error = new Error("Gemini က စာကြောင်း ID/စာသားပုံစံကို မမှန်ကန်စွာ ပြန်ပေးထားပါသည်။ မူရင်းစာသားကို မပြောင်းထားပါ။ ပြန်စမ်းပါ။");
-        error.status = 502;
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          const detail = payload?.error?.message || "OpenAI API request failed.";
+          console.error("[translation] OpenAI API error", model, response.status, detail.slice(0, 500));
+          const error = new Error(response.status === 429
+            ? "OpenAI API quota သို့မဟုတ် rate limit ပြည့်နေပါသည်။ API Billing/Usage ကို စစ်ဆေးပါ။"
+            : response.status >= 500
+              ? "OpenAI Server က ယာယီအလုပ်များနေပါသည်။ ခဏစောင့်ပြီး ပြန်စမ်းပါ။"
+              : "OpenAI API တောင်းဆိုမှု မအောင်မြင်ပါ။ " + detail.slice(0, 250));
+          error.status = response.status === 429 ? 429 : response.status >= 500 ? 502 : 400;
+          if (response.status >= 500 && attempt === 1) {
+            lastError = error;
+            await new Promise(resolve => setTimeout(resolve, 1200));
+            continue;
+          }
+          throw error;
+        }
+        const raw = (payload.output || [])
+          .flatMap(item => Array.isArray(item.content) ? item.content : [])
+          .filter(item => item.type === "output_text" && typeof item.text === "string")
+          .map(item => item.text)
+          .join("")
+          .trim();
+        if (!raw) throw Object.assign(new Error("OpenAI မှ ဘာသာပြန်စာသား မရရှိပါ။"), { status: 502 });
+        let parsed;
+        try { parsed = JSON.parse(raw.replace(/^\uFEFF/, "")); }
+        catch {
+          throw Object.assign(new Error("OpenAI မှ JSON ဖွဲ့စည်းပုံ မပြည့်စုံပါ။ မူရင်း Script ကို မပြောင်းထားပါ။ ပြန်စမ်းပါ။"), { status: 502 });
+        }
+        const translations = parsed?.translations;
+        if (!Array.isArray(translations) || translations.length !== lines.length) {
+          throw Object.assign(new Error("OpenAI ဘာသာပြန်စာကြောင်းအရေအတွက် မကိုက်ညီပါ။ မူရင်း Script ကို မပြောင်းထားပါ။"), { status: 502 });
+        }
+        const byId = new Map();
+        for (const item of translations) {
+          const id = item?.id;
+          if (!Number.isSafeInteger(id) || id < 1 || id > lines.length ||
+              typeof item?.text !== "string" || !item.text.trim() || byId.has(id)) {
+            throw Object.assign(new Error("OpenAI မှ စာကြောင်း ID/စာသားပုံစံ မမှန်ကန်ပါ။ မူရင်း Script ကို မပြောင်းထားပါ။"), { status: 502 });
+          }
+          const value = item.text.trim();
+          if (!isBurmeseOutput(value)) {
+            throw Object.assign(new Error("ဘာသာပြန်ရလဒ်တွင် မြန်မာစာမဟုတ်သော စာသား ပါဝင်နေပါသည်။"), { status: 502 });
+          }
+          byId.set(id, value);
+        }
+        if (byId.size !== lines.length || lines.some((_, index) => !byId.has(index + 1))) {
+          throw Object.assign(new Error("OpenAI မှ မူရင်းစာကြောင်း ID အားလုံးကို မပြည့်စုံစွာ မပြန်ပေးနိုင်ပါ။"), { status: 502 });
+        }
+        console.info("[translation] OpenAI batch completed", model, "attempt", attempt, "lines", lines.length);
+        return lines.map((_, index) => byId.get(index + 1));
+      } catch (error) {
+        lastError = error;
+        if (attempt === 1 && (!error.status || error.status === 502 || error.status === 504)) {
+          console.warn("[translation] OpenAI batch retry", model, error.message);
+          await new Promise(resolve => setTimeout(resolve, 1000));
+          continue;
+        }
         throw error;
       }
-      const value = item.text.trim();
-      if (!isBurmeseOutput(value)) {
-        const error = new Error("Gemini ဘာသာပြန်ရလဒ်တွင် မြန်မာစာမဟုတ်သော စာသား ပါဝင်နေပါသည်။");
-        error.status = 502;
-        throw error;
-      }
-      byId.set(id, value);
     }
-    if (byId.size !== lines.length || lines.some((_, index) => !byId.has(index + 1))) {
-      console.error("[translation] Gemini response has missing IDs", {
-        expectedIds: lines.length,
-        receivedIds: [...byId.keys()]
-      });
-      const error = new Error("Gemini က မူရင်းစာကြောင်း ID အားလုံးကို မပြည့်စုံစွာ ပြန်မပေးနိုင်ပါ။ မူရင်းစာသားကို မပြောင်းထားပါ။ ပြန်စမ်းပါ။");
-      error.status = 502;
-      throw error;
-    }
-    return lines.map((_, index) => byId.get(index + 1));
+    throw lastError || Object.assign(new Error("OpenAI ဘာသာပြန်တောင်းဆိုမှု မအောင်မြင်ပါ။"), { status: 502 });
   }
 
   try {
-    // Small batches prevent long source scripts from being truncated by the model.
-    // Every batch is validated for exact one-to-one line coverage before returning.
     const batchSize = 8;
     const translatedLines = [];
     for (let offset = 0; offset < sourceLines.length; offset += batchSize) {
       const batch = sourceLines.slice(offset, offset + batchSize);
-      let result;
-      try {
-        result = await requestTranslation(batch);
-      } catch (firstError) {
-        if (firstError.status === 429) throw firstError;
-        console.warn("[translation] Batch failed validation; retrying once", offset + 1, firstError.message);
-        result = await requestTranslation(batch, 2);
-      }
-      translatedLines.push(...result);
-      console.info("[translation] Batch completed", Math.min(offset + batch.length, sourceLines.length), "/", sourceLines.length);
+      translatedLines.push(...await requestTranslation(batch));
+      console.info("[translation] OpenAI batch progress", Math.min(offset + batch.length, sourceLines.length), "/", sourceLines.length);
     }
     if (translatedLines.length !== sourceLines.length) {
       return res.status(502).json({ error: "မူရင်းစာကြောင်းအားလုံးကို ဘာသာမပြန်နိုင်သေးပါ။ Script ကို မပြောင်းထားပါ။ ပြန်စမ်းပါ။" });
     }
-    const translatedText = translatedLines.join("\n");
-    console.info("[translation] Complete one-to-one Burmese translation", sourceLines.length, "lines");
     return res.set("Cache-Control", "no-store").json({
-      translatedText, model: "gemini-3.5-flash-lite (fallback: gemini-3.8-flash)",
-      sourceLineCount: sourceLines.length, translatedLineCount: translatedLines.length
+      translatedText: translatedLines.join("\n"),
+      provider: "OpenAI",
+      model,
+      sourceLineCount: sourceLines.length,
+      translatedLineCount: translatedLines.length
     });
   } catch (error) {
     if (error.status) return res.status(error.status).json({ error: error.message });
-    console.error("[translation] Gemini request failed", error.message || error);
-    return res.status(504).json({ error: "Gemini ဘာသာပြန်တောင်းဆိုမှု အချိန်ကျော်သွားပါသည်။ ပြန်စမ်းပါ။" });
+    console.error("[translation] OpenAI request failed", error.message || error);
+    return res.status(504).json({ error: "OpenAI ဘာသာပြန်တောင်းဆိုမှု အချိန်ကျော်သွားပါသည်။ ပြန်စမ်းပါ။" });
   }
 });
-
 app.post("/api/tts", async (req, res) => {
   const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
   const voice = "my-MM-ThihaNeural";
