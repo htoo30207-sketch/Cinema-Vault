@@ -52,33 +52,50 @@ jobs:
           duration="$(jq -r '.format.duration' source-info.json)"
           awk -v d="$duration" 'BEGIN { delta=d-59.988; if (delta<0) delta=-delta; exit !(delta<0.2) }'
 
-      - name: Create visual evidence sheet from source frames (fixture has no visible subtitles)
+      - name: Create visual evidence sheet from source frames
         run: |
           set -euo pipefail
           ffmpeg -hide_banner -loglevel error -i source-59s.mp4 \
             -vf "fps=1/2,crop=iw:ih*0.5:0:ih*0.5,scale=480:-1:flags=lanczos,tile=3x10" \
             -frames:v 1 source-subtitle-contact-sheet.jpg
-      - name: Run live OCR and Clear Subtitle Extraction
+
+      - name: Start live OCR and poll its background job
         env:
           BASE_URL: https://cinema-vault-production-a671eece.up.railway.app
           VIDEO_ID: e6dc720f-a329-4473-b96d-1be2fa75da69
         run: |
           set -euo pipefail
-          status="$(curl -sS --max-time 600 -o ocr-response.json -w '%{http_code}' \
+          status="$(curl -sS --max-time 600 -o ocr-start.json -w '%{http_code}' \
             -X POST "$BASE_URL/api/videos/$VIDEO_ID/ocr" \
             -H 'Content-Type: application/json' \
             --data '{"intervalSeconds":2}')"
-          echo "OCR HTTP status: $status"
-          cat ocr-response.json | jq .
-          test "$status" = "200"
-          jq -e '.extraction.engine == "Tesseract OCR"' ocr-response.json
-          jq -e '.extraction.sampledFrames >= 25' ocr-response.json
-          jq -e '.extraction.confidenceThreshold == 80' ocr-response.json
-          jq -e '.extraction.minimumConfirmations == 2' ocr-response.json
-          jq -e '(.extraction.cues | type) == "array"' ocr-response.json
-          jq -e '(.extraction.cues | length) == 0' ocr-response.json
-          echo "This known fixture has no visible subtitles; zero cues is expected. The OCR engine completed without inventing text."
-          echo "Extracted cues: $(jq '.extraction.cues | length' ocr-response.json)"
+          echo "OCR start HTTP status: $status"
+          test "$status" = "202"
+          job_id="$(jq -er '.job.id' ocr-start.json)"
+          completed=0
+          for attempt in $(seq 1 180); do
+            curl -fsS --max-time 30 "$BASE_URL/api/jobs/$job_id" -o ocr-response.json
+            state="$(jq -r '.job.status // empty' ocr-response.json)"
+            progress="$(jq -r '.job.progress // 0' ocr-response.json)"
+            echo "OCR job state=$state progress=$progress% ($attempt/180)"
+            if [ "$state" = "completed" ]; then
+              completed=1
+              break
+            fi
+            if [ "$state" = "failed" ]; then
+              jq . ocr-response.json
+              exit 1
+            fi
+            sleep 4
+          done
+          test "$completed" -eq 1
+          jq '.job.extraction' ocr-response.json
+          jq -e '.job.extraction.engine == "Vision OCR"' ocr-response.json
+          jq -e '.job.extraction.sampledFrames >= 25' ocr-response.json
+          jq -e '.job.extraction.minimumConfirmations == 2' ocr-response.json
+          jq -e '(.job.extraction.cues | type) == "array"' ocr-response.json
+          jq -e '(.job.extraction.cues | length) == 0' ocr-response.json
+          echo "PASS: Vision OCR completed asynchronously and returned zero confirmed cues for this known no-subtitle fixture; uncertain one-frame text was not promoted."
 
       - name: Save OCR results and visual evidence
         if: always()
@@ -87,9 +104,8 @@ jobs:
           name: cinema-vault-live-ocr-evidence
           path: |
             source-info.json
+            ocr-start.json
             ocr-response.json
-            ocr-report.md
-            extracted-cues.tsv
             source-subtitle-contact-sheet.jpg
           if-no-files-found: ignore
           retention-days: 7
