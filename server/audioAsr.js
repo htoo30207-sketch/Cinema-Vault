@@ -3,6 +3,9 @@ import { readFile, unlink } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 
+const MIN_AVERAGE_TOKEN_PROBABILITY = 0.80;
+const MIN_SINGLE_TOKEN_PROBABILITY = 0.45;
+
 function run(command, args) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
@@ -21,6 +24,23 @@ function timestampMs(value) {
   return ((Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3])) * 1000) + Number(match[4].padEnd(3, "0").slice(0, 3));
 }
 
+function normalizeSpeech(value) {
+  return String(value || "")
+    .normalize("NFKC")
+    .replace(/[\u200B-\u200D\uFEFF]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function looksLikeRepeatedHallucination(value) {
+  const text = normalizeSpeech(value).toLowerCase();
+  if (!text) return true;
+  if (/(.)\1{5,}/u.test(text)) return true;
+  const words = text.split(/\s+/u).filter(Boolean);
+  if (words.length >= 6 && new Set(words).size <= 2) return true;
+  return false;
+}
+
 export async function transcribeClearSpeech(videoPath) {
   const workId = randomUUID();
   const wavPath = path.join("/tmp", workId + ".wav");
@@ -34,31 +54,54 @@ export async function transcribeClearSpeech(videoPath) {
     const parsed = JSON.parse(await readFile(jsonPath, "utf8"));
     const rawSegments = Array.isArray(parsed.transcription) ? parsed.transcription : [];
     const segments = [];
+    let rejectedLowConfidence = 0;
+    let rejectedInvalidTiming = 0;
+    let rejectedSuspicious = 0;
+
     for (const segment of rawSegments) {
-      const text = String(segment.text || "").replace(/\s+/g, " ").trim();
+      const text = normalizeSpeech(segment.text);
       const tokens = Array.isArray(segment.tokens) ? segment.tokens : [];
       const probabilities = tokens.map(token => Number(token.p)).filter(Number.isFinite);
-      if (!text || !probabilities.length) continue;
+      if (!text || !probabilities.length) {
+        rejectedLowConfidence += 1;
+        continue;
+      }
       const confidence = probabilities.reduce((sum, value) => sum + value, 0) / probabilities.length;
-      if (confidence < 0.60) continue;
+      if (confidence < MIN_AVERAGE_TOKEN_PROBABILITY || Math.min(...probabilities) < MIN_SINGLE_TOKEN_PROBABILITY) {
+        rejectedLowConfidence += 1;
+        continue;
+      }
+      if (looksLikeRepeatedHallucination(text)) {
+        rejectedSuspicious += 1;
+        continue;
+      }
       const startMs = timestampMs(segment.timestamps?.from);
       const endMs = timestampMs(segment.timestamps?.to);
-      if (startMs === null || endMs === null || endMs <= startMs) continue;
+      if (startMs === null || endMs === null || endMs <= startMs) {
+        rejectedInvalidTiming += 1;
+        continue;
+      }
       const previous = segments[segments.length - 1];
       if (previous && previous.text === text && startMs - previous.endMs <= 1500) {
         previous.endMs = endMs;
-        previous.confidence = Math.round(Math.min(previous.confidence, confidence) * 100);
+        previous.confidence = Math.min(previous.confidence, Math.round(confidence * 100));
         continue;
       }
-      segments.push({ text, startMs, endMs, confidence: Math.round(confidence * 100) });
+      segments.push({ text, startMs, endMs, confidence: Math.round(confidence * 100), verification: "token-confidence-screened" });
     }
     return {
       engine: "whisper.cpp tiny multilingual",
       languageMode: "automatic multilingual detection",
-      confidenceThreshold: 60,
+      confidenceThreshold: Math.round(MIN_AVERAGE_TOKEN_PROBABILITY * 100),
+      minimumTokenProbability: MIN_SINGLE_TOKEN_PROBABILITY,
+      reviewRequired: true,
       segments,
       acceptedSegments: segments.length,
-      rejectedOrUnscoredSegments: rawSegments.length - segments.length
+      rejectedOrUnscoredSegments: rawSegments.length - segments.length,
+      rejectedLowConfidence,
+      rejectedInvalidTiming,
+      rejectedSuspicious,
+      note: "Low-confidence, unscored, invalid-timing, and repetitive hallucination-like segments are excluded. Remaining segments still require human review."
     };
   } finally {
     await Promise.all([wavPath, jsonPath].map(file => unlink(file).catch(() => {})));
