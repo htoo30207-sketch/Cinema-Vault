@@ -738,7 +738,7 @@ app.get("/api/translation/status", (_req, res) => {
   res.set("Cache-Control", "no-store").json({
     configured: Boolean(process.env.GEMINI_API_KEY),
     provider: "Google Gemini",
-    model: "gemini-3.5-flash-lite"
+    model: "gemini-3.5-flash-lite (fallback: gemini-3.8-flash)"
   });
 });
 
