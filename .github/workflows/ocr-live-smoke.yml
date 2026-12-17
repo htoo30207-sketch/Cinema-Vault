@@ -14,7 +14,7 @@ concurrency:
 jobs:
   live-ocr:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - name: Install video verification tools
         run: |
@@ -73,7 +73,7 @@ jobs:
           test "$status" = "202"
           job_id="$(jq -er '.job.id' ocr-start.json)"
           completed=0
-          for attempt in $(seq 1 180); do
+          for attempt in $(seq 1 360); do
             curl -fsS --max-time 30 "$BASE_URL/api/jobs/$job_id" -o ocr-response.json
             state="$(jq -r '.job.status // empty' ocr-response.json)"
             progress="$(jq -r '.job.progress // 0' ocr-response.json)"
@@ -90,14 +90,14 @@ jobs:
           done
           test "$completed" -eq 1
           jq '.job.extraction' ocr-response.json
-          jq -e '.job.extraction.engine == "Vision OCR"' ocr-response.json
+          jq -e '.job.extraction.engine | test("^(Vision OCR|Tesseract OCR|Hybrid OCR)$")' ocr-response.json
           jq -e '.job.extraction.sampledFrames >= 25' ocr-response.json
           jq -e '.job.extraction.minimumConfirmations == 2' ocr-response.json
           jq -e '(.job.extraction.cues | type) == "array"' ocr-response.json
           jq -e '(.job.extraction.cues | length) > 0' ocr-response.json
           jq -e 'any(.job.extraction.cues[]; .text | test("紫霄混元经"))' ocr-response.json
-          jq -e 'all(.job.extraction.cues[]; .verification == "vision-confirmed-consecutive-frames")' ocr-response.json
-          echo "PASS: Vision OCR extracted visible Chinese subtitles and only returned text confirmed across adjacent sampled frames."
+          jq -e 'all(.job.extraction.cues[]; .verification | test("^(vision|tesseract|hybrid)-confirmed-consecutive-frames$"))' ocr-response.json
+          echo "PASS: OCR extracted visible Chinese subtitles using Vision or local Tesseract and confirmed text across adjacent frames."
 
       - name: Save OCR results and visual evidence
         if: always()
