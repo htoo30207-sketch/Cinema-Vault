@@ -600,7 +600,7 @@ app.post("/api/videos/:videoId/ocr", async (req, res) => {
   }
   try {
     await ensureVideoAvailable(video);
-    const result = await enqueueProcessing(() => extractClearSubtitleText(video.path, interval));
+    const result = await enqueueProcessing(() => extractClearSubtitleText(video.path, interval), "Tesseract OCR subtitle extraction");
     return res.json({
       extraction: {
         engine: "Tesseract OCR",
@@ -676,9 +676,10 @@ app.post("/api/videos/:videoId/split", async (req, res) => {
       console.info("[recap-export] Encoding source segment", jobId, index + 1);
       await enqueueProcessing(() => run("ffmpeg", [
         "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+        "-filter_threads", "1", "-threads", "1",
         "-ss", String(start), "-i", video.path, "-t", String(duration),
         "-map", "0:v:0?", "-map", "0:a:0?", "-sn",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+        "-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-crf", "23",
         "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
         outputPath
       ]));
@@ -740,9 +741,10 @@ app.post("/api/videos/:videoId/timeline-export", async (req, res) => {
       segmentPaths.push(segmentPath);
       await enqueueProcessing(() => run("ffmpeg", [
         "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+        "-filter_threads", "1", "-threads", "1",
         "-ss", String(segment.start), "-i", video.path, "-t", String(segment.end - segment.start),
         "-map", "0:v:0", "-map", "0:a:0?",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+        "-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-crf", "23",
         "-c:a", "aac", "-b:a", "128k", "-avoid_negative_ts", "make_zero",
         "-movflags", "+faststart", segmentPath
       ]));
