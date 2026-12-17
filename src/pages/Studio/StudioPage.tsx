@@ -55,6 +55,9 @@ export default function StudioPage() {
   const [jobTotalClips, setJobTotalClips] = useState(0);
   const [jobClips, setJobClips] = useState<{ index: number; filename: string; duration: number; size: number; url: string }[]>([]);
   const [backendMessage, setBackendMessage] = useState("");
+  const [sourceText, setSourceText] = useState("");
+  const [translationBusy, setTranslationBusy] = useState(false);
+  const [translationMessage, setTranslationMessage] = useState("");
   const [ttsGenerating, setTtsGenerating] = useState(false);
   const [ttsUrl, setTtsUrl] = useState("");
   const [ttsMessage, setTtsMessage] = useState("");
@@ -277,6 +280,29 @@ export default function StudioPage() {
     setAsrMessage("Reviewed ASR text was added to the script. Please verify it against the original audio.");
   }
 
+  async function translateSourceText() {
+    if (!sourceText.trim()) { setTranslationMessage("ဘာသာပြန်မည့် မူရင်းစာသားကို အရင်ထည့်ပါ။"); return; }
+    setTranslationBusy(true);
+    setTranslationMessage("");
+    try {
+      const response = await fetch("/api/translate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: sourceText.trim() })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Gemini ဘာသာပြန်မှု မအောင်မြင်ပါ။");
+      if (typeof data.translatedText !== "string" || !data.translatedText.trim()) throw new Error("ဘာသာပြန်စာသား မရရှိပါ။");
+      setScript(data.translatedText.trim());
+      setSubtitleCues([]);
+      setTranslationMessage("Gemini ဘာသာပြန်ပြီးပါပြီ။ မူရင်းစာသားနဲ့ တစ်ကြောင်းချင်း ပြန်တိုက်စစ်ပြီးမှ Thiha အသံထုတ်ပါ။");
+    } catch (error) {
+      setTranslationMessage(error instanceof Error ? error.message : "Gemini ဘာသာပြန်မှု မအောင်မြင်ပါ။");
+    } finally {
+      setTranslationBusy(false);
+    }
+  }
+
   async function generateThihaTts() {
     if (!script.trim()) { setTtsMessage("Enter narration text before generating audio."); return; }
     if (script.trim().length > 5000) { setTtsMessage("This script is over 5,000 characters. Split it into smaller chunks first."); return; }
@@ -423,7 +449,16 @@ export default function StudioPage() {
 
     <section className="cv-studio-panel">
       <div className="cv-studio-step"><span>03</span><div><h2>Prepare your script</h2><p>Paste or write narration, one subtitle line per row</p></div></div>
-      <textarea className="cv-script-editor" value={script} onChange={e => { setScript(e.target.value); setSubtitleCues([]); }} placeholder="ဒီနေရာမှာ Movie Recap ဇာတ်ကြောင်းကို ရေးပါ သို့မဟုတ် SRT/VTT ကနေ ထည့်သွင်းပါ..."/>
+      <label className="cv-field-label" htmlFor="cv-source-text">မူရင်းဇာတ်လမ်းစာသား (တရုတ်စာ / အခြားဘာသာ)</label>
+      <textarea id="cv-source-text" className="cv-script-editor" value={sourceText} onChange={e => setSourceText(e.target.value)} placeholder="ဘာသာပြန်လိုတဲ့ မူရင်းဇာတ်လမ်းစာသားကို ဒီနေရာမှာ ထည့်ပါ..." />
+      <div className="cv-tool-actions">
+        <button className="cv-button cv-button--primary" onClick={translateSourceText} disabled={!sourceText.trim() || translationBusy}>
+          {translationBusy ? "Gemini ဘာသာပြန်နေသည်..." : "Gemini ဖြင့် မြန်မာဘာသာပြန်မည်"}
+        </button>
+      </div>
+      {translationMessage && <p className="cv-import-message" role="status">{translationMessage}</p>}
+      <label className="cv-field-label" htmlFor="cv-burmese-script">မြန်မာဇာတ်ကြောင်း / Thiha အသံထုတ်မည့်စာသား</label>
+      <textarea id="cv-burmese-script" className="cv-script-editor" value={script} onChange={e => { setScript(e.target.value); setSubtitleCues([]); }} placeholder="မြန်မာဇာတ်ကြောင်းကို ဒီနေရာမှာ ရေးပါ သို့မဟုတ် ဘာသာပြန်ပြီး ထည့်သွင်းပါ..."/>
       <div className="cv-studio-meta"><span>{lines.length} script lines {subtitleCues.length ? "· original timing preserved" : ""}</span><button className="cv-outline-button" onClick={copyScript}><Copy size={14}/>{copied ? "Copied" : "Copy script"}</button></div>
       <div className="cv-tool-actions">
         <button className="cv-button cv-button--secondary" onClick={() => saveTextFile("recap-script.txt", script, "text/plain;charset=utf-8")} disabled={!script.trim()}><FileText size={15}/> Export TXT</button>
@@ -455,7 +490,7 @@ export default function StudioPage() {
       {ttsMessage && <p className="cv-import-message" role="status">{ttsMessage}</p>}
     </section>
 
-    <section className="cv-studio-next"><Film size={22}/><div><strong>Continue editing</strong><p>Automatic Burmese translation is not included. Paste or write your Burmese narration in the Timeline Editor to generate Thiha voice audio, speech-aligned Burmese subtitles, and a final MP4.</p><Link className="cv-button cv-button--secondary" to="/studio/timeline">Open Timeline Editor</Link></div></section>
+    <section className="cv-studio-next"><Film size={22}/><div><strong>Continue editing</strong><p>Use Gemini translation in the script editor, then review the Burmese narration before generating Thiha voice audio, speech-aligned Burmese subtitles, and a final MP4.</p><Link className="cv-button cv-button--secondary" to="/studio/timeline">Open Timeline Editor</Link></div></section>
     <Link className="cv-back" to="/">← Back to Cinema Vault</Link>
   </div>;
 }
