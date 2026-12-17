@@ -130,7 +130,7 @@ app.get("/api/jobs/:jobId", (req, res) => {
 
 app.use("/media", express.static(OUTPUT_DIR, { fallthrough: false, maxAge: "1h" }));
 app.use(express.static(path.join(ROOT, "dist")));
-app.get("*", (_req, res) => res.sendFile(path.join(ROOT, "dist", "index.html")));
+app.get("/{*splat}", (_req, res) => res.sendFile(path.join(ROOT, "dist", "index.html")));
 app.use((error, _req, res, _next) => {
   res.status(500).json({ error: error.message || "Unexpected server error." });
 });
