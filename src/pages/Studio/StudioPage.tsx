@@ -171,9 +171,11 @@ export default function StudioPage() {
         }
       } catch (error) {
         if (!active) return;
-        setAsrMessage(error instanceof Error ? error.message : "Could not check ASR status.");
-        setAsrBusy(false);
-        setAsrJobId("");
+        // A temporary network failure must not discard the active job ID:
+        // the server may still be transcribing successfully in the background.
+        // Keep polling and let the next request recover the completed result.
+        console.warn("[ASR] Status check interrupted; will retry automatically.", error);
+        setAsrMessage("ဆာဗာချိတ်ဆက်မှု ခဏပြတ်တောက်သွားပါတယ်။ ASR အလုပ်ကို မရပ်ဘဲ အလိုအလျောက် ပြန်စစ်နေပါတယ်။");
       }
     };
     const timer = window.setInterval(pollAsr, 2500);
