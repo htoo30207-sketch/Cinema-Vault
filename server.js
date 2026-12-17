@@ -163,7 +163,7 @@ app.post("/api/videos/:videoId/split", async (req, res) => {
   const count = Math.ceil(video.duration / clipSeconds);
   const job = { id: jobId, videoId: video.id, status: "processing", progress: 0, completedClips: 0, totalClips: count, splitMinutes: minutes, clips: [], createdAt: Date.now() };
   jobs.set(jobId, job);
-  res.status(202).json({ job: { id: jobId, status: job.status } });
+  res.status(202).json({ job: { id: jobId, status: job.status, totalClips: job.totalClips, progress: 0 } });
 
   try {
     for (let index = 0; index < count; index += 1) {
