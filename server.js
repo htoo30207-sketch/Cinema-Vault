@@ -500,13 +500,36 @@ app.post("/api/tts", async (req, res) => {
   try {
     console.info("[tts] Starting Edge TTS", filename);
     await enqueueProcessing(() => new Promise((resolve, reject) => {
+      const timeoutMs = Math.max(30000, Number(process.env.TTS_COMMAND_TIMEOUT_MS) || 120000);
       const child = spawn("python3", [path.join(ROOT, "server", "tts.py")], { stdio: ["pipe", "ignore", "pipe"] });
       let stderr = "";
-      child.stderr.on("data", chunk => { stderr += chunk.toString(); });
-      child.on("error", reject);
-      child.on("close", code => code === 0 ? resolve() : reject(new Error(stderr.slice(-2500) || "Edge TTS generation failed.")));
+      let settled = false;
+      let timedOut = false;
+      let killTimer;
+      const timeout = setTimeout(() => {
+        timedOut = true;
+        console.error("[tts] Edge TTS timed out", filename, "after", timeoutMs, "ms");
+        child.kill("SIGTERM");
+        killTimer = setTimeout(() => child.kill("SIGKILL"), 5000);
+      }, timeoutMs);
+      const finish = error => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        clearTimeout(killTimer);
+        if (error) reject(error);
+        else resolve();
+      };
+      child.stderr.on("data", chunk => { stderr = appendTail(stderr, chunk, 16 * 1024); });
+      child.on("error", error => finish(error));
+      child.on("close", code => {
+        if (timedOut) finish(new Error("Edge TTS timed out after " + Math.round(timeoutMs / 1000) + " seconds."));
+        else if (code === 0) finish();
+        else finish(new Error(stderr.slice(-2500) || "Edge TTS generation failed."));
+      });
+      child.stdin.on("error", error => finish(error));
       child.stdin.end(JSON.stringify({ text, voice, output: outputPath }));
-    }));
+    }), "standalone Thiha TTS");
     const fileInfo = await stat(outputPath);
     if (!fileInfo.size) throw new Error("TTS returned an empty audio file.");
     await enqueueProcessing(() => persistGeneratedAsset(filename, "tts-audio", "audio/mpeg"));
