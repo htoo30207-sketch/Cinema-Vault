@@ -109,9 +109,32 @@ async function transcribeChunk(bytes, filename, apiKey) {
   throw lastError || new Error("ASR failed.");
 }
 
+async function hasAudioStream(videoPath) {
+  return new Promise((resolve, reject) => {
+    const child = spawn("ffprobe", [
+      "-v", "error", "-select_streams", "a:0",
+      "-show_entries", "stream=codec_type",
+      "-of", "default=noprint_wrappers=1:nokey=1", videoPath
+    ], { stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", chunk => { stdout += chunk.toString(); });
+    child.stderr.on("data", chunk => { stderr = (stderr + chunk.toString()).slice(-2000); });
+    child.on("error", reject);
+    child.on("close", code => {
+      if (code !== 0) reject(new Error("Could not inspect source audio stream: " + stderr));
+      else resolve(stdout.trim().split(/\\s+/u).includes("audio"));
+    });
+  });
+}
+
 export async function transcribeClearSpeech(videoPath, onProgress = () => {}) {
   const apiKey = PROVIDER === "Groq" ? process.env.GROQ_API_KEY : process.env.OPENAI_API_KEY;
   if (!apiKey) throw new Error("Set GROQ_API_KEY or OPENAI_API_KEY to enable speech transcription.");
+  const audioPresent = await hasAudioStream(videoPath);
+  if (!audioPresent) {
+    throw new Error("This video has no audio track. ASR cannot transcribe speech from a silent video. Upload the original video with its audio, or use a separate audio file.");
+  }
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "cinema-vault-" + PROVIDER.toLowerCase() + "-asr-"));
   try {
     const wavPattern = path.join(tempDir, "chunk-%04d.wav");
@@ -125,11 +148,11 @@ export async function transcribeClearSpeech(videoPath, onProgress = () => {}) {
     ], 240000);
     const files = (await readdir(tempDir)).filter(name => /^chunk-\d{4}\.wav$/u.test(name)).sort();
     if (!files.length) throw new Error("FFmpeg did not produce any audio chunks.");
-    const segments = [];
+    const segments = [];\n    let totalAudioBytes = 0;
     let rejectedNonSpeech = 0;
     for (let index = 0; index < files.length; index += 1) {
       const filename = files[index];
-      const bytes = await readFile(path.join(tempDir, filename));
+      const bytes = await readFile(path.join(tempDir, filename));\n      totalAudioBytes += bytes.length;\n      if (bytes.length < 1024) {\n        console.warn("[ASR] Skipping an unexpectedly short audio chunk:", filename, bytes.length, "bytes");\n        continue;\n      }
       const startMs = index * CHUNK_SECONDS * 1000;
       const endMs = startMs + CHUNK_SECONDS * 1000;
       onProgress({ stage: "transcribing", progress: Math.min(95, Math.round(index / files.length * 95)), completedClips: index, totalClips: files.length });
@@ -153,7 +176,7 @@ export async function transcribeClearSpeech(videoPath, onProgress = () => {}) {
       candidateSegments: segments.length,
       acceptedSegments: 0,
       reviewSegments: segments.length,
-      rawSegmentCount: files.length,
+      rawSegmentCount: files.length,\n      extractedAudioBytes: totalAudioBytes,
       rejectedOrUnscoredSegments: rejectedNonSpeech,
       rejectedNonSpeech,
       note: "OpenAI transcript chunks have approximate chunk-level timing and no token confidence scores. Every candidate is marked needs-review and must be checked against the original audio before it can be used as verified original script."
