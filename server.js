@@ -769,23 +769,59 @@ app.post("/api/translate", async (req, res) => {
       "INPUT ITEMS:",
       JSON.stringify(numbered)
     ].join("\n\n");
-    const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" + encodeURIComponent(apiKey), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ role: "user", parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.1, topP: 0.8, maxOutputTokens: 8192, responseMimeType: "application/json" }
-      }),
-      signal: AbortSignal.timeout(90000)
-    });
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      const message = payload?.error?.message || "Gemini API request failed.";
-      console.error("[translation] Gemini API error", response.status, message.slice(0, 500));
-      const error = new Error(response.status === 429
-        ? "Gemini quota ပြည့်နေပါသည်။ ခဏစောင့်ပြီး ပြန်စမ်းပါ။"
-        : "Gemini ဘာသာပြန် API ချိတ်ဆက်မှု မအောင်မြင်ပါ။ " + message.slice(0, 300));
-      error.status = response.status === 429 ? 429 : 502;
+    // Use the fast low-cost model first, then fail over to the stronger stable Flash model
+    // when Google reports temporary capacity pressure (503/5xx).
+    const modelCandidates = attempt > 1
+      ? ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
+      : ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
+    let response = null;
+    let payload = {};
+    let activeModel = modelCandidates[0];
+    let lastProviderError = null;
+    for (const model of modelCandidates) {
+      activeModel = model;
+      for (let retry = 0; retry < 2; retry += 1) {
+        try {
+          response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent?key=" + encodeURIComponent(apiKey), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              contents: [{ role: "user", parts: [{ text: prompt }] }],
+              generationConfig: { temperature: 0.1, topP: 0.8, maxOutputTokens: 8192, responseMimeType: "application/json" }
+            }),
+            signal: AbortSignal.timeout(90000)
+          });
+          payload = await response.json().catch(() => ({}));
+          if (response.ok) {
+            console.info("[translation] Gemini model selected", model, "attempt", retry + 1);
+            lastProviderError = null;
+            break;
+          }
+          const message = payload?.error?.message || "Gemini API request failed.";
+          console.error("[translation] Gemini API error", model, response.status, message.slice(0, 500));
+          lastProviderError = { status: response.status, message };
+          if (response.status === 429) break;
+          if (response.status < 500 && response.status !== 408) break;
+          if (retry === 0) await new Promise(resolve => setTimeout(resolve, 1200));
+        } catch (error) {
+          lastProviderError = { status: 504, message: error.message || "Gemini request timed out." };
+          console.error("[translation] Gemini request exception", model, lastProviderError.message);
+          if (retry === 0) await new Promise(resolve => setTimeout(resolve, 1200));
+        }
+      }
+      if (response?.ok) break;
+      if (lastProviderError?.status === 429) break;
+    }
+    if (!response?.ok) {
+      const status = lastProviderError?.status || 502;
+      const message = lastProviderError?.message || "Gemini API request failed.";
+      const userMessage = status === 429
+        ? "Gemini API quota ပြည့်နေပါသည်။ Quota ပြန်ရမှသာ ဘာသာပြန်နိုင်ပါမည်။"
+        : status >= 500 || status === 504
+          ? "Google Gemini Server က ယာယီအလုပ်များနေပါသည်။ Model နှစ်မျိုးနဲ့ ပြန်စမ်းပြီးပါပြီ။ ခဏစောင့်ပြီး ပြန်စမ်းပါ။"
+          : "Gemini API တောင်းဆိုမှု မအောင်မြင်ပါ။ " + message.slice(0, 250);
+      const error = new Error(userMessage);
+      error.status = status === 429 ? 429 : 502;
       throw error;
     }
     const raw = (payload?.candidates?.[0]?.content?.parts || [])
@@ -865,7 +901,7 @@ app.post("/api/translate", async (req, res) => {
     const translatedText = translatedLines.join("\n");
     console.info("[translation] Complete one-to-one Burmese translation", sourceLines.length, "lines");
     return res.set("Cache-Control", "no-store").json({
-      translatedText, model: "gemini-3.5-flash-lite",
+      translatedText, model: "gemini-3.5-flash-lite (fallback: gemini-3.8-flash)",
       sourceLineCount: sourceLines.length, translatedLineCount: translatedLines.length
     });
   } catch (error) {
