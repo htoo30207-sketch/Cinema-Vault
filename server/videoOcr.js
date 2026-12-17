@@ -104,6 +104,7 @@ export async function extractClearSubtitleText(videoPath, intervalSeconds = 2) {
         let matchedCandidate = null;
         let bestSimilarity = 0;
         for (const [key, candidate] of candidates) {
+          if (seenThisFrame.has(key)) continue;
           if (timestampSeconds - candidate.lastSeenSeconds > intervalSeconds + 0.25) continue;
           const similarity = cueSimilarity(key, cue.text);
           if (similarity >= 0.82 && similarity > bestSimilarity) {
@@ -118,7 +119,6 @@ export async function extractClearSubtitleText(videoPath, intervalSeconds = 2) {
           ? { ...matchedCandidate, confirmations: matchedCandidate.confirmations + 1, lastSeenSeconds: timestampSeconds, confidence: Math.min(matchedCandidate.confidence, cue.confidence) }
           : { ...cue, firstSeenSeconds: timestampSeconds, lastSeenSeconds: timestampSeconds, confirmations: 1 };
 
-        if (matchedKey && matchedKey !== key) candidates.delete(matchedKey);
         candidates.set(key, candidate);
         if (candidate.confirmations >= MIN_CONFIRMATIONS) {
           const existing = confirmed.get(key);
