@@ -902,7 +902,18 @@ app.post("/api/videos/:videoId/ocr", async (req, res) => {
     void enqueueProcessing(async () => {
       try {
         job.stage = "extracting-frames"; job.progress = 2; await updateJob(job);
-        const result = await extractClearSubtitleText(video.path, interval, async update => { Object.assign(job, update); await updateJob(job); });
+        let lastProgressPersistAt = Date.now();
+        const result = await extractClearSubtitleText(video.path, interval, async update => {
+          Object.assign(job, update);
+          // Keep in-memory progress current for the 1-second UI poll, but avoid
+          // a Supabase PATCH for every OCR frame. Persist at most once per second
+          // and always persist the final 100% update.
+          const isComplete = update.progress >= 100 || update.stage === "completed";
+          if (isComplete || Date.now() - lastProgressPersistAt >= 1200) {
+            await updateJob(job);
+            lastProgressPersistAt = Date.now();
+          }
+        });
         job.extraction = { engine: "Tesseract OCR", languages: (process.env.TESSERACT_LANGUAGES || "mya+chi_sim+eng").split("+"), confidenceThreshold: 80, ...result };
         job.status = "completed"; job.stage = "completed"; job.progress = 100; job.completedAt = Date.now(); await updateJob(job);
       } catch (error) {
