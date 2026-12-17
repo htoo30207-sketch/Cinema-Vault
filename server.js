@@ -416,7 +416,7 @@ async function updateJob(job) {
 }
 async function restoreProcessingJobs() {
   if (!hasRemoteCatalog) return;
-  const response = await fetch(SUPABASE_PROCESSING_JOBS_URL + "?status=eq.processing&select=id,payload", { headers: { apikey: SUPABASE_SERVICE_ROLE_KEY } });
+  const response = await fetch(SUPABASE_PROCESSING_JOBS_URL + "?status=in.(processing,paused)&select=id,payload", { headers: { apikey: SUPABASE_SERVICE_ROLE_KEY } });
   if (!response.ok) throw new Error("Could not restore processing jobs (" + response.status + ").");
   for (const record of await response.json()) {
     const job = record.payload;
