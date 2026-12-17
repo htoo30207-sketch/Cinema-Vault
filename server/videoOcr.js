@@ -206,7 +206,9 @@ export async function extractClearSubtitleText(videoPath, intervalSeconds = 1, o
     const files = (await readdir(tempDir)).filter(name => name.endsWith(".jpg")).sort();
     if (!files.length) throw new Error("No video frames could be extracted for OCR.");
     const observations = [];
-    console.info("[OCR] Vision processing", files.length, "frames at", intervalSeconds, "second intervals.");
+    let usedVisionFrames = false;
+    let usedTesseractFrames = false;
+    console.info("[OCR] Processing", files.length, "frames at", intervalSeconds, "second intervals.");
     for (let offset = 0; offset < files.length; offset += FRAMES_PER_REQUEST) {
       const batchFiles = files.slice(offset, offset + FRAMES_PER_REQUEST);
       const frames = batchFiles.map((name, localIndex) => ({
@@ -214,10 +216,12 @@ export async function extractClearSubtitleText(videoPath, intervalSeconds = 1, o
         timestampSeconds: (offset + localIndex) * intervalSeconds,
         path: path.join(tempDir, name)
       }));
-      const texts = await recognizeFrames(frames, apiKey);
+      const recognized = await recognizeFrames(frames, apiKey);
+      if (recognized.engine === "Tesseract OCR") usedTesseractFrames = true;
+      else usedVisionFrames = true;
       for (let index = 0; index < frames.length; index += 1) {
-        const text = texts[index];
-        if (text.length > 1) observations.push({ text, timestampSeconds: frames[index].timestampSeconds, frameIndex: frames[index].id });
+        const text = recognized.texts[index];
+        if (text.length > 1) observations.push({ text, timestampSeconds: frames[index].timestampSeconds, frameIndex: frames[index].id, engine: recognized.engine });
       }
       onProgress({
         stage: "recognizing",
@@ -243,7 +247,9 @@ export async function extractClearSubtitleText(videoPath, intervalSeconds = 1, o
             lastSeenSeconds: pending.lastSeenSeconds,
             confidence: null,
             confirmations: pending.confirmations,
-            verification: "vision-confirmed-consecutive-frames"
+            verification: pending.engine === observation.engine
+              ? (pending.engine === "Tesseract OCR" ? "tesseract-confirmed-consecutive-frames" : "vision-confirmed-consecutive-frames")
+              : "hybrid-confirmed-consecutive-frames"
           });
         } else if (pending.confirmations > 2) {
           const last = confirmed[confirmed.length - 1];
@@ -259,21 +265,22 @@ export async function extractClearSubtitleText(videoPath, intervalSeconds = 1, o
           lastSeenSeconds: observation.timestampSeconds,
           firstFrameIndex: observation.frameIndex,
           lastFrameIndex: observation.frameIndex,
-          confirmations: 1
+          confirmations: 1,
+          engine: observation.engine
         };
       }
     }
     onProgress({ stage: "completed", progress: 100, processedFrames: files.length, totalFrames: files.length });
     return {
-      engine: "Vision OCR",
-      model: MODEL,
+      engine: usedVisionFrames && usedTesseractFrames ? "Hybrid OCR" : usedTesseractFrames ? "Tesseract OCR" : "Vision OCR",
+      model: usedTesseractFrames ? (usedVisionFrames ? MODEL + " + tesseract-chi_sim" : "tesseract-chi_sim") : MODEL,
       cues: confirmed,
       sampledFrames: files.length,
       intervalSeconds,
       minimumConfirmations: 2,
       reviewRequired: true,
       elapsedSeconds: Math.round((Date.now() - startedAt) / 1000),
-      note: "Only clearly read subtitle text repeated in at least two adjacent sampled frames is returned. One-frame, uncertain, blurred, or unreadable text is excluded. OCR confidence is not supplied by the model."
+      note: "Only clearly read subtitle text repeated in at least two adjacent sampled frames is returned. One-frame, uncertain, blurred, or unreadable text is excluded. Local Tesseract is used automatically when the Groq vision quota is rate-limited; manually review all extracted text."
     };
   } catch (error) {
     console.error("[" + PROVIDER + " OCR] Subtitle extraction failed:", error.message || error);
