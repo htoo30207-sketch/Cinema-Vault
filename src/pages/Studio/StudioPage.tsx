@@ -327,10 +327,17 @@ export default function StudioPage() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Gemini ဘာသာပြန်မှု မအောင်မြင်ပါ။");
       if (typeof data.translatedText !== "string" || !data.translatedText.trim()) throw new Error("ဘာသာပြန်စာသား မရရှိပါ။");
+      const translatedLines = data.translatedText.trim().split(/\\r?\\n/).filter((line: string) => line.trim());
+      const expectedCount = Number(data.sourceLineCount);
+      const translatedCount = Number(data.translatedLineCount);
+      if (!Number.isInteger(expectedCount) || !Number.isInteger(translatedCount) ||
+          expectedCount !== translatedCount || translatedLines.length !== expectedCount) {
+        throw new Error("မူရင်းစာကြောင်းအားလုံး ဘာသာပြန်မပြီးသေးပါ။ မူရင်း Script ကို မပြောင်းထားပါ။ ပြန်စမ်းပါ။");
+      }
       setScript(data.translatedText.trim());
       setSubtitleCues([]);
       setTranslationProgress(100);
-      setTranslationMessage("Gemini ဘာသာပြန်ပြီးပါပြီ။ မူရင်းစာသားနဲ့ တစ်ကြောင်းချင်း ပြန်တိုက်စစ်ပြီးမှ Thiha အသံထုတ်ပါ။");
+      setTranslationMessage(`Gemini ဘာသာပြန်ပြီးပါပြီ။ မူရင်း ${expectedCount} ကြောင်းလုံးကို တစ်ကြောင်းချင်း ပြန်ဆိုပြီးပါပြီ။ မူရင်းအသံနဲ့ ပြန်တိုက်စစ်ပြီးမှ Thiha အသံထုတ်ပါ။`);
     } catch (error) {
       setTranslationProgress(0);
       setTranslationMessage(error instanceof Error ? error.message : "Gemini ဘာသာပြန်မှု မအောင်မြင်ပါ။");
