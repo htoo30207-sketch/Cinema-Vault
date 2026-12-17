@@ -100,14 +100,31 @@ async function restoreVideoIndex() {
 async function readCatalog() {
   if (hasRemoteCatalog) {
     const rows = await supabaseStateRequest("GET");
-    if (Array.isArray(rows) && rows[0]?.payload && Array.isArray(rows[0].payload.movies) && Array.isArray(rows[0].payload.recaps)) {
-      return rows[0].payload;
+    if (Array.isArray(rows) && rows.length > 0) {
+      const payload = rows[0]?.payload;
+      if (!payload || !Array.isArray(payload.movies) || !Array.isArray(payload.recaps)) {
+        throw new Error("Supabase contains an invalid catalog record. Existing data was left unchanged.");
+      }
+      return payload;
     }
-    const [movies, recaps] = await Promise.all([
-      readFile(path.join(ROOT, "data", "movies.json"), "utf8").then(JSON.parse),
-      readFile(path.join(ROOT, "data", "recaps.json"), "utf8").then(JSON.parse)
-    ]);
-    const initial = { movies, recaps };
+
+    // First-time Supabase setup: preserve the live local catalog before falling
+    // back to the repository seed files. This prevents an empty cloud database
+    // from silently replacing movies/episodes already created in Admin Studio.
+    let initial = null;
+    try {
+      const local = JSON.parse(await readFile(CATALOG_PATH, "utf8"));
+      if (local && Array.isArray(local.movies) && Array.isArray(local.recaps)) initial = local;
+    } catch (error) {
+      if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
+    }
+    if (!initial) {
+      const [movies, recaps] = await Promise.all([
+        readFile(path.join(ROOT, "data", "movies.json"), "utf8").then(JSON.parse),
+        readFile(path.join(ROOT, "data", "recaps.json"), "utf8").then(JSON.parse)
+      ]);
+      initial = { movies, recaps };
+    }
     await supabaseStateRequest("POST", { id: 1, payload: initial, updated_at: new Date().toISOString() });
     return initial;
   }
