@@ -233,7 +233,7 @@ export default function TimelineEditorPage() {
       {jobMessage && <p className="cv-import-message" role="status">{jobMessage}</p>}
       {exported && <a className="cv-button cv-button--secondary cv-timeline-download" href={exported.url} download={exported.filename}><Download size={16}/> Download final MP4 · {(exported.size / (1024 * 1024)).toFixed(1)} MB</a>}
     </section>
-    <div className="cv-studio-next"><Clapperboard size={22}/><div><strong>Next production tools</strong><p>Myanmar translation and final subtitle / voice synchronization are still separate production steps.</p></div></div>
+    <div className="cv-studio-next"><Clapperboard size={22}/><div><strong>Next production tools</strong><p>Thiha narration plays continuously; imported Burmese SRT/VTT controls subtitle timing. Use matching narration and subtitle text for accurate alignment.</p></div></div>
     <Link className="cv-back" to="/studio">← Back to Recap Studio</Link>
   </div>;
 }
