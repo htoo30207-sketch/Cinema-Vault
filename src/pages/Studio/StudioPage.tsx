@@ -455,7 +455,7 @@ export default function StudioPage() {
       {ttsMessage && <p className="cv-import-message" role="status">{ttsMessage}</p>}
     </section>
 
-    <section className="cv-studio-next"><Film size={22}/><div><strong>Continue editing</strong><p>Use the Timeline Editor to arrange source-video sections and export the selected sequence. Burmese translation and full narration/subtitle compositing are not part of this workspace yet.</p><Link className="cv-button cv-button--secondary" to="/studio/timeline">Open Timeline Editor</Link></div></section>
+    <section className="cv-studio-next"><Film size={22}/><div><strong>Continue editing</strong><p>Automatic Burmese translation is not included. Paste or write your Burmese narration in the Timeline Editor to generate Thiha voice audio, speech-aligned Burmese subtitles, and a final MP4.</p><Link className="cv-button cv-button--secondary" to="/studio/timeline">Open Timeline Editor</Link></div></section>
     <Link className="cv-back" to="/">← Back to Cinema Vault</Link>
   </div>;
 }
