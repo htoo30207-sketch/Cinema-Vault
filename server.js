@@ -1,9 +1,9 @@
 import express from "express";
 import multer from "multer";
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { createReadStream, existsSync, mkdirSync } from "node:fs";
-import { stat, unlink, writeFile } from "node:fs/promises";
+import { readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { extractClearSubtitleText } from "./server/videoOcr.js";
@@ -41,6 +41,78 @@ const upload = multer({
 
 const videos = new Map();
 const jobs = new Map();
+const CATALOG_PATH = path.join(DATA_DIR, "catalog.json");
+
+async function readCatalog() {
+  try { return JSON.parse(await readFile(CATALOG_PATH, "utf8")); }
+  catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    const [movies, recaps] = await Promise.all([
+      readFile(path.join(ROOT, "data", "movies.json"), "utf8").then(JSON.parse),
+      readFile(path.join(ROOT, "data", "recaps.json"), "utf8").then(JSON.parse)
+    ]);
+    const initial = { movies, recaps };
+    await writeFile(CATALOG_PATH, JSON.stringify(initial, null, 2), "utf8");
+    return initial;
+  }
+}
+async function writeCatalog(value) {
+  if (!value || !Array.isArray(value.movies) || !Array.isArray(value.recaps)) throw new Error("Catalog must contain movies and recaps arrays.");
+  const movieIds = new Set(), slugs = new Set(), episodeIds = new Set();
+  for (const movie of value.movies) {
+    if (!movie || typeof movie.id !== "string" || !movie.id.trim() || typeof movie.slug !== "string" ||
+      !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(movie.slug) || typeof movie.title !== "string" || !movie.title.trim() ||
+      !Number.isInteger(Number(movie.releaseYear)) || Number(movie.releaseYear) < 1888 ||
+      !Array.isArray(movie.genres) || !Array.isArray(movie.recapIds)) throw new Error("Every movie needs a unique ID, valid slug, title, year, genres, and recap IDs.");
+    if (movieIds.has(movie.id) || slugs.has(movie.slug)) throw new Error("Movie IDs and slugs must be unique.");
+    movieIds.add(movie.id); slugs.add(movie.slug);
+  }
+  for (const collection of value.recaps) {
+    if (!collection || typeof collection.movieId !== "string" || !movieIds.has(collection.movieId) || !Array.isArray(collection.episodes)) throw new Error("Every recap collection must belong to an existing movie.");
+    for (const episode of collection.episodes) {
+      if (!episode || typeof episode.id !== "string" || !episode.id.trim() || episodeIds.has(episode.id) ||
+        episode.movieId !== collection.movieId || typeof episode.title !== "string" || !episode.title.trim() ||
+        !Number.isInteger(Number(episode.episodeNumber)) || Number(episode.episodeNumber) < 1 || typeof episode.videoUrl !== "string") {
+        throw new Error("Every episode needs a unique ID, title, valid number, movie link, and video URL.");
+      }
+      episodeIds.add(episode.id);
+    }
+  }
+  const tempPath = CATALOG_PATH + ".tmp";
+  await writeFile(tempPath, JSON.stringify(value, null, 2), "utf8");
+  await rename(tempPath, CATALOG_PATH);
+}
+function adminAuthorized(req) {
+  const expected = process.env.ADMIN_API_KEY || "", supplied = String(req.get("x-admin-key") || "");
+  if (!expected || !supplied) return false;
+  const a = Buffer.from(expected), b = Buffer.from(supplied);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+function requireAdmin(req, res, next) {
+  if (!process.env.ADMIN_API_KEY) return res.status(503).json({ error: "Admin access is not configured. Set ADMIN_API_KEY in the Render service environment." });
+  if (!adminAuthorized(req)) return res.status(401).json({ error: "Admin key is missing or incorrect." });
+  next();
+}
+app.get("/api/catalog/movies", async (_req, res) => {
+  try { res.set("Cache-Control", "no-store"); res.json((await readCatalog()).movies); }
+  catch (error) { res.status(500).json({ error: error.message || "Could not load movie catalog." }); }
+});
+app.get("/api/catalog/recaps", async (_req, res) => {
+  try { res.set("Cache-Control", "no-store"); res.json((await readCatalog()).recaps); }
+  catch (error) { res.status(500).json({ error: error.message || "Could not load recap catalog." }); }
+});
+app.get("/api/admin/status", (_req, res) => res.json({ configured: Boolean(process.env.ADMIN_API_KEY) }));
+app.get("/api/admin/catalog", requireAdmin, async (_req, res) => {
+  try {
+    const catalog = await readCatalog();
+    const uploads = [...videos.values()].map(video => ({ id: video.id, filename: video.filename, duration: video.duration, size: video.size, format: video.format, url: "/source/" + encodeURIComponent(video.storedName) }));
+    res.set("Cache-Control", "no-store").json({ ...catalog, uploads });
+  } catch (error) { res.status(500).json({ error: error.message || "Could not load admin catalog." }); }
+});
+app.put("/api/admin/catalog", requireAdmin, async (req, res) => {
+  try { await writeCatalog(req.body); res.json({ ok: true, savedAt: new Date().toISOString() }); }
+  catch (error) { res.status(400).json({ error: error.message || "Could not save catalog." }); }
+});
 
 function run(command, args) {
   return new Promise((resolve, reject) => {
@@ -269,6 +341,7 @@ app.get("/api/jobs/:jobId", (req, res) => {
 });
 
 app.use("/media", express.static(OUTPUT_DIR, { fallthrough: false, maxAge: "1h" }));
+app.use("/source", express.static(UPLOAD_DIR, { fallthrough: false, maxAge: "1h" }));
 app.use(express.static(path.join(ROOT, "dist")));
 app.get("/{*splat}", (_req, res) => res.sendFile(path.join(ROOT, "dist", "index.html")));
 app.use((error, _req, res, _next) => {
