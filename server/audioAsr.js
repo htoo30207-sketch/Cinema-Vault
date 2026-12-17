@@ -88,9 +88,15 @@ async function transcribeChunk(bytes, filename, apiKey) {
         const detail = payload?.error?.message || "speech transcription request failed.";
         const error = new Error("ASR (" + response.status + "): " + detail.slice(0, 500));
         error.status = response.status;
-        if ((response.status === 429 || response.status >= 500) && attempt < 3) {
+        if ((response.status === 429 || response.status >= 500) && attempt < 5) {
           lastError = error;
-          await new Promise(resolve => setTimeout(resolve, attempt * 1500));
+          const retryText = String(detail).match(/try again in ([0-9.]+)s/i);
+          const retryHeader = Number(response.headers.get("retry-after"));
+          const waitMs = response.status === 429
+            ? Math.min(120000, Math.max(5000, retryHeader > 0 ? retryHeader * 1000 : retryText ? Number(retryText[1]) * 1000 + 1000 : attempt * 15000))
+            : attempt * 2000;
+          console.warn("[ASR] Provider rate limit; retrying after", Math.ceil(waitMs / 1000), "seconds.");
+          await new Promise(resolve => setTimeout(resolve, waitMs));
           continue;
         }
         throw error;
@@ -99,8 +105,12 @@ async function transcribeChunk(bytes, filename, apiKey) {
       return normalizeSpeech(payload.text);
     } catch (error) {
       lastError = error;
-      if (attempt < 3 && (!error.status || error.status >= 500 || error.status === 429)) {
-        await new Promise(resolve => setTimeout(resolve, attempt * 1000));
+      if (attempt < 5 && (!error.status || error.status >= 500 || error.status === 429)) {
+        const retryText = String(error.message || "").match(/try again in ([0-9.]+)s/i);
+        const waitMs = error.status === 429
+          ? Math.min(120000, Math.max(5000, retryText ? Number(retryText[1]) * 1000 + 1000 : attempt * 15000))
+          : attempt * 2000;
+        await new Promise(resolve => setTimeout(resolve, waitMs));
         continue;
       }
       throw error;
@@ -123,7 +133,7 @@ async function hasAudioStream(videoPath) {
     child.on("error", reject);
     child.on("close", code => {
       if (code !== 0) reject(new Error("Could not inspect source audio stream: " + stderr));
-      else resolve(stdout.trim().split(/\\s+/u).includes("audio"));
+      else resolve(stdout.trim().split(/\s+/u).includes("audio"));
     });
   });
 }
@@ -148,11 +158,17 @@ export async function transcribeClearSpeech(videoPath, onProgress = () => {}) {
     ], 240000);
     const files = (await readdir(tempDir)).filter(name => /^chunk-\d{4}\.wav$/u.test(name)).sort();
     if (!files.length) throw new Error("FFmpeg did not produce any audio chunks.");
-    const segments = [];\n    let totalAudioBytes = 0;
+    const segments = [];
+    let totalAudioBytes = 0;
     let rejectedNonSpeech = 0;
     for (let index = 0; index < files.length; index += 1) {
       const filename = files[index];
-      const bytes = await readFile(path.join(tempDir, filename));\n      totalAudioBytes += bytes.length;\n      if (bytes.length < 1024) {\n        console.warn("[ASR] Skipping an unexpectedly short audio chunk:", filename, bytes.length, "bytes");\n        continue;\n      }
+      const bytes = await readFile(path.join(tempDir, filename));
+      totalAudioBytes += bytes.length;
+      if (bytes.length < 1024) {
+        console.warn("[ASR] Skipping an unexpectedly short audio chunk:", filename, bytes.length, "bytes");
+        continue;
+      }
       const startMs = index * CHUNK_SECONDS * 1000;
       const endMs = startMs + CHUNK_SECONDS * 1000;
       onProgress({ stage: "transcribing", progress: Math.min(95, Math.round(index / files.length * 95)), completedClips: index, totalClips: files.length });
@@ -176,7 +192,8 @@ export async function transcribeClearSpeech(videoPath, onProgress = () => {}) {
       candidateSegments: segments.length,
       acceptedSegments: 0,
       reviewSegments: segments.length,
-      rawSegmentCount: files.length,\n      extractedAudioBytes: totalAudioBytes,
+      rawSegmentCount: files.length,
+      extractedAudioBytes: totalAudioBytes,
       rejectedOrUnscoredSegments: rejectedNonSpeech,
       rejectedNonSpeech,
       note: "OpenAI transcript chunks have approximate chunk-level timing and no token confidence scores. Every candidate is marked needs-review and must be checked against the original audio before it can be used as verified original script."
