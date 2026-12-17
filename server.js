@@ -50,6 +50,7 @@ const hasRemoteCatalog = Boolean(SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY);
 const SUPABASE_STATE_URL = hasRemoteCatalog ? SUPABASE_URL + "/rest/v1/app_state" : "";
 const SUPABASE_VIDEO_ASSETS_URL = hasRemoteCatalog ? SUPABASE_URL + "/rest/v1/video_assets" : "";
 const SUPABASE_MEDIA_ASSETS_URL = hasRemoteCatalog ? SUPABASE_URL + "/rest/v1/media_assets" : "";
+const SUPABASE_PROCESSING_JOBS_URL = hasRemoteCatalog ? SUPABASE_URL + "/rest/v1/processing_jobs" : "";
 const SUPABASE_STORAGE_OBJECT_URL = hasRemoteCatalog ? SUPABASE_URL + "/storage/v1/object" : "";
 
 async function supabaseObjectRequest(method, bucket, objectPath, body, contentType = "application/octet-stream") {
@@ -157,6 +158,45 @@ async function supabaseVideoAssetsRequest(method, body) {
     throw new Error("Supabase video library failed (" + response.status + "): " + detail);
   }
   return method === "GET" ? response.json() : null;
+}
+
+async function supabaseJobsRequest(method, jobId, body) {
+  const query = method === "GET" ? "?id=eq." + encodeURIComponent(jobId) + "&select=payload,status" : "?on_conflict=id";
+  const response = await fetch(SUPABASE_PROCESSING_JOBS_URL + query, {
+    method,
+    headers: { apikey: SUPABASE_SERVICE_ROLE_KEY, "Content-Type": "application/json",
+      ...(method === "POST" ? { Prefer: "resolution=merge-duplicates,return=minimal" } : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {})
+  });
+  if (!response.ok) throw new Error("Supabase processing-job storage failed (" + response.status + "): " + (await response.text()).slice(0, 1000));
+  return method === "GET" ? response.json() : null;
+}
+async function saveJob(job) {
+  jobs.set(job.id, job);
+  if (hasRemoteCatalog) await supabaseJobsRequest("POST", job.id, [{ id: job.id, payload: job, status: job.status, updated_at: new Date().toISOString() }]);
+}
+async function updateJob(job) {
+  jobs.set(job.id, job);
+  if (hasRemoteCatalog) {
+    const response = await fetch(SUPABASE_PROCESSING_JOBS_URL + "?id=eq." + encodeURIComponent(job.id), {
+      method: "PATCH", headers: { apikey: SUPABASE_SERVICE_ROLE_KEY, "Content-Type": "application/json", Prefer: "return=minimal" },
+      body: JSON.stringify({ payload: job, status: job.status, updated_at: new Date().toISOString() })
+    });
+    if (!response.ok) throw new Error("Could not update saved processing-job status (" + response.status + ").");
+  }
+}
+async function restoreProcessingJobs() {
+  if (!hasRemoteCatalog) return;
+  const response = await fetch(SUPABASE_PROCESSING_JOBS_URL + "?status=eq.processing&select=id,payload", { headers: { apikey: SUPABASE_SERVICE_ROLE_KEY } });
+  if (!response.ok) throw new Error("Could not restore processing jobs (" + response.status + ").");
+  for (const record of await response.json()) {
+    const job = record.payload;
+    if (!job || typeof job.id !== "string") continue;
+    job.status = "failed";
+    job.error = "Server restarted before this processing task finished. Please start it again; your uploaded source video is still saved.";
+    job.failedAt = Date.now();
+    await updateJob(job);
+  }
 }
 
 async function supabaseStateRequest(method, body) {
@@ -509,7 +549,7 @@ app.post("/api/videos/:videoId/split", async (req, res) => {
   const clipSeconds = minutes * 60;
   const count = Math.ceil(video.duration / clipSeconds);
   const job = { id: jobId, videoId: video.id, status: "processing", progress: 0, completedClips: 0, totalClips: count, splitMinutes: minutes, clips: [], createdAt: Date.now() };
-  jobs.set(jobId, job);
+  try { await saveJob(job); } catch (error) { return res.status(503).json({ error: error.message || "Could not save processing job." }); }
   res.status(202).json({ job: { id: jobId, status: job.status, totalClips: job.totalClips, progress: 0 } });
 
   const generatedFilenames = [];
@@ -534,9 +574,11 @@ app.post("/api/videos/:videoId/split", async (req, res) => {
       job.clips.push({ index: index + 1, filename, duration, size: fileInfo.size, url: "/media/" + filename });
       job.completedClips = index + 1;
       job.progress = Math.round(((index + 1) / count) * 100);
+      await updateJob(job);
     }
     job.status = "completed";
     job.completedAt = Date.now();
+    await updateJob(job);
   } catch (error) {
     job.status = "failed";
     job.error = error.message || "FFmpeg processing failed.";
@@ -547,6 +589,7 @@ app.post("/api/videos/:videoId/split", async (req, res) => {
     }));
     job.clips = [];
     job.progress = 0;
+    await updateJob(job).catch(saveError => console.error("Could not persist failed split job:", saveError.message || saveError));
   }
 });
 
@@ -568,7 +611,7 @@ app.post("/api/videos/:videoId/timeline-export", async (req, res) => {
 
   const jobId = randomUUID();
   const job = { id: jobId, videoId: video.id, status: "processing", progress: 0, completedClips: 0, totalClips: 1, clips: [], createdAt: Date.now(), task: "timeline-export" };
-  jobs.set(jobId, job);
+  try { await saveJob(job); } catch (error) { return res.status(503).json({ error: error.message || "Could not save timeline job." }); }
   res.status(202).json({ job: { id: jobId, status: job.status, totalClips: 1, progress: 0 } });
 
   const segmentPaths = [];
@@ -591,6 +634,7 @@ app.post("/api/videos/:videoId/timeline-export", async (req, res) => {
       ]);
       job.completedClips = index + 1;
       job.progress = Math.round(((index + 1) / (segments.length + 1)) * 90);
+      await updateJob(job);
     }
     const concatList = segmentPaths.map(file => "file '" + file.replace(/'/g, "'\\''") + "'").join("\n") + "\n";
     await writeFile(listPath, concatList, "utf8");
@@ -606,6 +650,7 @@ app.post("/api/videos/:videoId/timeline-export", async (req, res) => {
     job.progress = 100;
     job.status = "completed";
     job.completedAt = Date.now();
+    await updateJob(job);
   } catch (error) {
     job.status = "failed";
     job.error = error.message || "Timeline export failed.";
@@ -614,15 +659,22 @@ app.post("/api/videos/:videoId/timeline-export", async (req, res) => {
     await deleteGeneratedAsset(outputFilename, "generated-clips").catch(cleanupError => console.error("Timeline export cleanup failed:", cleanupError.message || cleanupError));
     job.clips = [];
     job.progress = 0;
+    await updateJob(job).catch(saveError => console.error("Could not persist failed timeline job:", saveError.message || saveError));
   } finally {
     await Promise.all([...segmentPaths, listPath].map(file => unlink(file).catch(() => {})));
   }
 });
 
-app.get("/api/jobs/:jobId", (req, res) => {
-  const job = jobs.get(req.params.jobId);
-  if (!job) return res.status(404).json({ error: "Processing job not found." });
-  res.json({ job });
+app.get("/api/jobs/:jobId", async (req, res) => {
+  let job = jobs.get(req.params.jobId);
+  if (!job && hasRemoteCatalog) {
+    try {
+      const rows = await supabaseJobsRequest("GET", req.params.jobId);
+      if (Array.isArray(rows) && rows[0]?.payload) { job = rows[0].payload; jobs.set(job.id, job); }
+    } catch (error) { return res.status(503).json({ error: error.message || "Could not load saved processing job." }); }
+  }
+  if (!job) return res.status(404).json({ error: "Processing job not found. Start the task again; the uploaded source video remains saved." });
+  res.set("Cache-Control", "no-store").json({ job });
 });
 
 app.use("/media", express.static(OUTPUT_DIR, { fallthrough: false, maxAge: "1h" }));
@@ -648,6 +700,9 @@ await restoreVideoIndex().catch(error => {
 });
 await restoreGeneratedAssets().catch(error => {
   console.error("Could not restore generated media assets:", error.message || error);
+});
+await restoreProcessingJobs().catch(error => {
+  console.error("Could not restore processing jobs:", error.message || error);
 });
 
 app.listen(PORT, "0.0.0.0", () => {
