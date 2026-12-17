@@ -6,7 +6,7 @@ import { getProviderRetryDelayMs } from "./providerRetry.js";
 
 const PROVIDERS = [
   ...(process.env.GROQ_API_KEY ? [{ name: "Groq", model: process.env.GROQ_OCR_MODEL || "qwen/qwen3.8-27b", apiKey: process.env.GROQ_API_KEY, kind: "groq" }] : []),
-  ...(process.env.GEMINI_API_KEY ? [{ name: "Google Gemini", model: process.env.GEMINI_OCR_MODEL || process.env.GEMINI_TRANSLATION_MODEL || "gemini-3.8-flash", apiKey: process.env.GEMINI_API_KEY, kind: "gemini" }] : []),
+  ...(process.env.GEMINI_API_KEY ? [{ name: "Google Gemini", model: process.env.GEMINI_OCR_MODEL || process.env.GEMINI_TRANSLATION_MODEL || "gemini-2.5-flash", apiKey: process.env.GEMINI_API_KEY, kind: "gemini" }] : []),
   ...(process.env.OPENAI_API_KEY ? [{ name: "OpenAI", model: process.env.OPENAI_OCR_MODEL || "gpt-4o", apiKey: process.env.OPENAI_API_KEY, kind: "openai" }] : [])
 ];
 const API_URL = PROVIDER === "Groq" ? "https://api.groq.com/openai/v1/chat/completions" : "https://api.openai.com/v1/responses";
@@ -84,7 +84,7 @@ function responseText(payload) {
 
 function parseFrameResponse(raw, frames, provider) {
   if (typeof raw !== "string" || !raw.trim()) throw new Error(provider.name + " OCR returned an empty response.");
-  const parsed = JSON.parse(raw.replace(/^\\uFEFF/u, "").replace(/^```(?:json)?\\s*/iu, "").replace(/\\s*```$/u, ""));
+  const parsed = JSON.parse(raw.replace(/^\\uFEFF/u, "").replace(/^```(?:json)?\s*/iu, "").replace(/\s*```$/u, ""));
   if (!Array.isArray(parsed.frames)) throw new Error(provider.name + " OCR did not return a frames array.");
   if (parsed.frames.length !== frames.length) throw new Error(provider.name + " OCR frame count did not match the request.");
   const byId = new Map();
