@@ -1565,7 +1565,8 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   const elevenLabsVoiceId = isElevenLabsVoice ? requestedVoiceId : "";
   const speed = Number(req.body?.speed ?? 1);
   const volume = Number(req.body?.volume ?? 1);
-  const sourceAudioVolume = Number(req.body?.sourceAudioVolume ?? 0.18);
+  // Always mute the uploaded movie audio in recap exports. Narration, BGM and SFX are mixed separately below.
+  const sourceAudioVolume = 0;
   const aspectRatio = ["9:16", "16:9", "1:1"].includes(req.body?.aspectRatio) ? req.body.aspectRatio : "9:16";
   const outputSize = Number(req.body?.outputSize ?? 720);
   const subtitleFontSize = Math.max(14, Math.min(42, Math.round(Number(req.body?.subtitleFontSize ?? 22))));
