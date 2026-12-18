@@ -13,7 +13,7 @@ const SCRIPT_STYLES = {
   },
   storytelling: {
     label: "Storytelling · ဇာတ်လမ်းပြောဟန်",
-    instruction: "Use Storytelling: make the Burmese narration flow like an engaging storyteller speaking naturally to an audience. Build curiosity through sentence flow and transitions, while preserving every source fact and event. Do not invent suspense, motives, relationships, or details."
+    instruction: "Use Storytelling Narration: rewrite the Burmese translation as a smooth, connected movie-recap narrator telling the events naturally to an audience, not as a stiff line-by-line or word-for-word translation. Turn dialogue and system messages into natural narrated speech while preserving their exact meaning; use forms such as asking, replying, explaining, or announcing only when the source clearly supports them. Connect related information with natural Burmese transitions and varied sentence openings so each ID sounds like part of one flowing story, while keeping each ID self-contained and in the original order. Use engaging spoken Burmese, natural rhythm, and concise expressive phrasing. Do not add a speaker, action, reaction, emotion, time cue, cause, motive, relationship, suspense, or event that is not explicitly supported by the source. Do not force phrases such as “အဲဒီအချိန်မှာပဲ” or “နောက်ဆုံးတော့” unless the source establishes that timing or sequence. Preserve every fact, name, number, and event; do not omit, merge, split, summarize, or embellish. The result must sound like a professional Burmese movie-recap storyteller, not a literal subtitle translation."
   },
   dramatic: {
     label: "Dramatic Recap · ရင်ခုန်စိတ်လှုပ်ရှား",
