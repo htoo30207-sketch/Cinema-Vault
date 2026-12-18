@@ -1612,15 +1612,15 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     let narrationDuration = 0;
     const toneFilters = {
       neutral: [],
-      sad: ["asetrate=24000*0.96", "aresample=24000", "atempo=1.0417", "lowpass=f=5200"],
+      sad: ["asetrate=23040", "aresample=24000", "atempo=1.0417", "lowpass=f=5200"],
       angry: ["equalizer=f=160:t=q:w=1:g=3", "acompressor=threshold=0.08:ratio=3:attack=10:release=100"],
-      deep: ["asetrate=24000*0.90", "aresample=24000", "atempo=1.1111", "equalizer=f=120:t=q:w=1:g=2"],
+      deep: ["asetrate=21600", "aresample=24000", "atempo=1.1111", "equalizer=f=120:t=q:w=1:g=2"],
       excited: ["highpass=f=120", "equalizer=f=3000:t=q:w=1:g=2", "acompressor=threshold=0.12:ratio=2"],
       serious: ["lowpass=f=7000", "acompressor=threshold=0.1:ratio=2"],
-      dramatic: ["asetrate=24000*0.94", "aresample=24000", "atempo=1.0638", "equalizer=f=180:t=q:w=1:g=2"],
+      dramatic: ["asetrate=22560", "aresample=24000", "atempo=1.0638", "equalizer=f=180:t=q:w=1:g=2"],
       calm: ["lowpass=f=6500", "acompressor=threshold=0.12:ratio=1.5"],
       whispering: ["lowpass=f=4500", "volume=0.72"],
-      suspenseful: ["asetrate=24000*0.97", "aresample=24000", "atempo=1.0309", "lowpass=f=5000"]
+      suspenseful: ["asetrate=23280", "aresample=24000", "atempo=1.0309", "lowpass=f=5000"]
     };
     const selectedToneFilters = toneFilters[voiceTone];
     if (audioAssets.length) {
