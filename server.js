@@ -1103,6 +1103,10 @@ app.post("/api/tts", async (req, res) => {
   const isGeminiVoice = voice === "gemini:charon";
   const isElevenLabsVoice = voice.startsWith("elevenlabs:");
   const elevenLabsVoiceId = isElevenLabsVoice ? requestedVoiceId : "";
+  const requestedVoiceId = typeof req.body?.voiceId === "string" ? req.body.voiceId.trim() : "";
+  const isGeminiVoice = voice === "gemini:charon";
+  const isElevenLabsVoice = voice.startsWith("elevenlabs:");
+  const elevenLabsVoiceId = isElevenLabsVoice ? requestedVoiceId : "";
   const tone = typeof req.body?.tone === "string" ? req.body.tone : "neutral";
   const toneTag = TTS_TONE_TAGS[tone];
   const speed = Number(req.body?.speed ?? 1);
@@ -1566,6 +1570,8 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   if (!allowedRecapVoices.has(voice) && !(isElevenLabsVoice && /^[A-Za-z0-9_-]{8,64}$/.test(elevenLabsVoiceId))) return res.status(400).json({ error: "Unsupported narration voice for recap export." });
   if (isElevenLabsVoice && !getElevenLabsApiKey()) return res.status(503).json({ error: "ElevenLabs API key မထည့်ရသေးပါ။" });
   if (isGeminiVoice && !process.env.GEMINI_API_KEY) return res.status(503).json({ error: "Gemini API key မထည့်ရသေးပါ။" });
+  if (isElevenLabsVoice && !getElevenLabsApiKey()) return res.status(503).json({ error: "ElevenLabs API key မထည့်ရသေးပါ။" });
+  if (isGeminiVoice && !process.env.GEMINI_API_KEY) return res.status(503).json({ error: "Gemini API key မထည့်ရသေးပါ။" });
   if (!Number.isFinite(speed) || speed < 0.75 || speed > 1.25) return res.status(400).json({ error: "Voice Speed သည် 0.75× မှ 1.25× အတွင်း ဖြစ်ရပါမယ်။" });
   if (!Number.isFinite(volume) || volume < 0.5 || volume > 1.5) return res.status(400).json({ error: "Voice Volume သည် 50% မှ 150% အတွင်း ဖြစ်ရပါမယ်။" });
   if (![720, 1080].includes(outputSize)) return res.status(400).json({ error: "Output Size သည် 720p သို့မဟုတ် 1080p ဖြစ်ရပါမယ်။" });
@@ -1699,39 +1705,9 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
         if (cueAudioFilters.length) cueConvertArgs.push("-filter:a", cueAudioFilters.join(","));
         cueConvertArgs.push("-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", cueWav);
         await enqueueProcessing(() => run("ffmpeg", cueConvertArgs));
-          const timeoutMs = Math.max(30000, Number(process.env.TTS_COMMAND_TIMEOUT_MS) || 120000);
-          const child = spawn("python3", [path.join(ROOT, "server", "tts.py")], { stdio: ["pipe", "ignore", "pipe"] });
-          let stderr = "";
-          let settled = false;
-          let timedOut = false;
-          let killTimer;
-          const timeout = setTimeout(() => {
-            timedOut = true;
-            console.error("[recap-export] Thiha TTS timed out", jobId, "cue", index + 1, "after", timeoutMs, "ms");
-            child.kill("SIGTERM");
-            killTimer = setTimeout(() => child.kill("SIGKILL"), 5000);
-          }, timeoutMs);
-          const finish = error => {
-            if (settled) return;
-            settled = true;
-            clearTimeout(timeout);
-            clearTimeout(killTimer);
-            if (error) reject(error);
-            else resolve();
-          };
-          child.stderr.on("data", chunk => { stderr = appendTail(stderr, chunk, 16 * 1024); });
-          child.on("error", error => finish(error));
-          child.on("close", code => {
-            if (timedOut) finish(new Error("Thiha speech generation timed out after " + Math.round(timeoutMs / 1000) + " seconds for subtitle " + (index + 1) + ". " + stderr.slice(-2000)));
-            else if (code === 0) finish();
-            else finish(new Error(stderr.slice(-2500) || "Thiha speech generation failed for subtitle " + (index + 1) + "."));
-          });
-          child.stdin.on("error", error => finish(error));
-          child.stdin.end(JSON.stringify({ text: cue.text, voice, output: cueMp3 }));
-        }), "Thiha TTS cue " + (index + 1));
         const cueDuration = Number(await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", cueWav]));
         if (!Number.isFinite(cueDuration) || cueDuration <= 0) throw new Error("Could not measure Thiha audio for subtitle " + (index + 1) + ".");
-        console.info("[recap-export] Thiha cue completed", jobId, index + 1, "chars", Array.from(cue.text).length, "audio seconds", cueDuration.toFixed(3), "mp3 bytes", mp3Info.size);
+        console.info("[recap-export] Narration cue completed", jobId, index + 1, "voice", voice, "tone", voiceTone, "chars", Array.from(cue.text).length, "audio seconds", cueDuration.toFixed(3), "raw bytes", rawInfo.size);
         const startMs = Math.round(narrationOffsetMs);
         narrationOffsetMs += cueDuration * 1000;
         const endMs = Math.round(narrationOffsetMs);
