@@ -217,8 +217,7 @@ export default function StudioPage() {
     const perChunk = Math.max(1, Number(splitMinutes) * 12);
     const result: string[][] = [];
     for (let i = 0; i < lines.length; i += perChunk) result.push(lines.slice(i, i + perChunk));
-    return result;
-  }, [lines, splitMinutes]);
+    return result;  }, [lines, splitMinutes]);
 
   async function uploadVideo() {
     if (!videoFile) { setBackendMessage("Choose a video file first."); return; }
@@ -282,14 +281,6 @@ export default function StudioPage() {
     }
   }
 
-  function addOcrTextToScript() {
-    const extracted = ocrResults.map(item => item.text).join("\n");
-    if (!extracted) return;
-    setScript(current => [current.trim(), extracted].filter(Boolean).join("\n"));
-    setSubtitleCues([]);
-    setOcrMessage("Selected clear OCR text was added to the script. Please proofread it against the video.");
-  }
-
   function addOcrTextToOriginalSource() {
     addVerifiedOriginalLinesToSource(ocrResults.map(item => item.text));
     setOcrMessage("ရှင်းလင်းပြီးသား OCR မူရင်းစာသားကို Step 02 သို့ ထည့်ပြီးပါပြီ။");
@@ -309,15 +300,6 @@ export default function StudioPage() {
       setAsrMessage(error instanceof Error ? error.message : "Could not start speech transcription.");
       setAsrBusy(false);
     }
-  }
-
-  function addAsrTextToScript() {
-    const extracted = asrResults.filter((_, index) => asrSelectedIndices.includes(index)).map(item => item.text).join("\n");
-    if (!extracted) { setAsrMessage("မူရင်းအသံနဲ့ တိုက်စစ်ပြီး မှန်ကန်ကြောင်း အတည်ပြုထားတဲ့ စာကြောင်းတွေကို အရင်ရွေးပါ။"); return; }
-    setScript(current => [current.trim(), extracted].filter(Boolean).join("\n"));
-    setSubtitleCues([]);
-    setAsrSelectedIndices([]);
-    setAsrMessage("အသုံးပြုသူကိုယ်တိုင် အတည်ပြုရွေးချယ်ထားတဲ့ ASR စာကြောင်းများကိုသာ Script ထဲ ထည့်ပြီးပါပြီ။");
   }
 
   function addAsrTextToOriginalSource() {
@@ -438,7 +420,6 @@ export default function StudioPage() {
       setProjectMessage(existing ? "Project updated on this device." : "Project saved on this device.");
     } catch { setProjectMessage("Could not save. This device may be out of local storage space."); }
   }
-
   function openProject(item: SavedProject) {
     setProject(item.name); setSourceUrl(item.sourceUrl); setScript(item.script); setSplitMinutes(item.splitMinutes);
     setSubtitleCues([]); setProjectMessage(`Opened ${item.name}. Video files are not stored in saved projects.`);
@@ -466,8 +447,9 @@ export default function StudioPage() {
         return;
       }
       setSubtitleCues(cues);
-      setScript(cues.map(cue => cue.text).join("\n"));
-      setSubtitleMessage(`Imported ${cues.length} timed subtitle lines. Original cue timing is preserved for SRT export.`);
+      setSourceText(cues.map(cue => cue.text).join("\n"));
+      setChatGptTranslationText("");
+      setSubtitleMessage(`Imported ${cues.length} original subtitle lines into Step 02 · Prepare your script. Review them before sending to ChatGPT.`);
     };
     reader.onerror = () => setSubtitleMessage("Could not read this subtitle file.");
     reader.readAsText(file);
@@ -535,8 +517,7 @@ export default function StudioPage() {
 
       <div className="cv-tool-actions">
         <button className="cv-button cv-button--secondary" onClick={extractVideoOcr} disabled={!uploadedVideo || ocrBusy || asrBusy}><FileText size={15}/>{ocrBusy ? "Reading video subtitles..." : "Extract clear subtitles from video"}</button>
-        {ocrResults.length > 0 && <button className="cv-button cv-button--primary" onClick={addOcrTextToScript}>Add OCR text to narration</button>}
-        {ocrResults.length > 0 && <button className="cv-button cv-button--secondary" onClick={addOcrTextToOriginalSource}>Add OCR original text to Step 02</button>}
+        {ocrResults.length > 0 && <button className="cv-button cv-button--primary" onClick={addOcrTextToOriginalSource}>Add verified OCR lines to Prepare your script ({ocrResults.length})</button>}
       </div>
       {ocrBusy && <div className="cv-transfer-progress" role="status"><div><span>OCR · {ocrStage === "recognizing" ? "Reading subtitle frames" : ocrStage === "extracting-frames" ? "Extracting video frames" : "Starting OCR"}</span><strong>{ocrProgress}%</strong></div><progress max="100" value={ocrProgress}/></div>}
       {ocrMessage && <p className="cv-import-message" role="status">{ocrMessage}</p>}
@@ -545,8 +526,7 @@ export default function StudioPage() {
 
       <div className="cv-tool-actions">
         <button className="cv-button cv-button--secondary" onClick={transcribeVideoAudio} disabled={!uploadedVideo || asrBusy || ocrBusy}><Video size={15}/>{asrBusy ? "Listening and transcribing..." : "Transcribe clear speech (ASR)"}</button>
-        {asrResults.length > 0 && <button className="cv-button cv-button--primary" onClick={addAsrTextToScript} disabled={asrSelectedIndices.length === 0}>Add verified lines to narration ({asrSelectedIndices.length})</button>}
-        {asrResults.length > 0 && <button className="cv-button cv-button--secondary" onClick={addAsrTextToOriginalSource} disabled={asrSelectedIndices.length === 0}>Add verified original lines to Step 02 ({asrSelectedIndices.length})</button>}
+        {asrResults.length > 0 && <button className="cv-button cv-button--primary" onClick={addAsrTextToOriginalSource} disabled={asrSelectedIndices.length === 0}>Add verified ASR lines to Prepare your script ({asrSelectedIndices.length})</button>}
       </div>
       {asrBusy && <div className="cv-transfer-progress" role="status"><div><span>ASR · {asrStage === "transcribing" ? "Speech transcription" : asrStage === "validating" ? "Checking speech and timestamps" : asrStage === "extracting-audio" ? "Preparing audio" : "Starting ASR"}</span><strong>{asrProgress}%</strong></div><progress max="100" value={asrProgress}/></div>}
       {asrMessage && <p className="cv-import-message" role="status">{asrMessage}</p>}
