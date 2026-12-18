@@ -56,9 +56,6 @@ export default function StudioPage() {
   const [jobClips, setJobClips] = useState<{ index: number; filename: string; duration: number; size: number; url: string }[]>([]);
   const [backendMessage, setBackendMessage] = useState("");
   const [sourceText, setSourceText] = useState("");
-  const [translationBusy, setTranslationBusy] = useState(false);
-  const [translationProgress, setTranslationProgress] = useState(0);
-  const [translationMessage, setTranslationMessage] = useState("");
   const [chatGptTranslationText, setChatGptTranslationText] = useState("");
   const [chatGptImportMessage, setChatGptImportMessage] = useState("");
   const [ttsGenerating, setTtsGenerating] = useState(false);
@@ -408,44 +405,6 @@ export default function StudioPage() {
       setChatGptImportMessage(`အောင်မြင်ပါပြီ။ ID 1 မှ ${expected} အထိ စာကြောင်းအားလုံး ပြန်ထည့်ပြီးပါပြီ။ မူရင်းစာသားကို မပြောင်းထားပါ။`);
     } catch (error) {
       setChatGptImportMessage(error instanceof Error ? error.message : "JSON ကို ဖတ်မရပါ။ မူရင်း Script ကို မပြောင်းထားပါ။");
-    }
-  }
-
-  async function translateSourceText() {
-    if (!sourceText.trim()) { setTranslationMessage("ဘာသာပြန်မည့် မူရင်းစာသားကို အရင်ထည့်ပါ။"); return; }
-    setTranslationBusy(true);
-    setTranslationProgress(3);
-    setTranslationMessage("");
-    // Free translation providers do not expose token-level progress here, so show estimated progress while waiting.
-    const progressTimer = window.setInterval(() => {
-      setTranslationProgress(current => current >= 92 ? 92 : Math.min(92, current + Math.max(1, Math.ceil((92 - current) * 0.08))));
-    }, 700);
-    try {
-      const response = await fetch("/api/translate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: sourceText.trim() })
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "အခမဲ့ AI ဘာသာပြန်မှု မအောင်မြင်ပါ။");
-      if (typeof data.translatedText !== "string" || !data.translatedText.trim()) throw new Error("ဘာသာပြန်စာသား မရရှိပါ။");
-      const translatedLines = data.translatedText.trim().split(/\r?\n/).filter((line: string) => line.trim());
-      const expectedCount = Number(data.sourceLineCount);
-      const translatedCount = Number(data.translatedLineCount);
-      if (!Number.isInteger(expectedCount) || !Number.isInteger(translatedCount) ||
-          expectedCount !== translatedCount || translatedLines.length !== expectedCount) {
-        throw new Error("မူရင်းစာကြောင်းအားလုံး ဘာသာပြန်မပြီးသေးပါ။ မူရင်း Script ကို မပြောင်းထားပါ။ ပြန်စမ်းပါ။");
-      }
-      setScript(data.translatedText.trim());
-      setSubtitleCues([]);
-      setTranslationProgress(100);
-      setTranslationMessage(`အခမဲ့ AI ဘာသာပြန်ပြီးပါပြီ။ မူရင်း ${expectedCount} ကြောင်းလုံးကို တစ်ကြောင်းချင်း ပြန်ဆိုပြီးပါပြီ။ မူရင်းအသံနဲ့ ပြန်တိုက်စစ်ပြီးမှ Thiha အသံထုတ်ပါ။`);
-    } catch (error) {
-      setTranslationProgress(0);
-      setTranslationMessage(error instanceof Error ? error.message : "အခမဲ့ AI ဘာသာပြန်မှု မအောင်မြင်ပါ။");
-    } finally {
-      window.clearInterval(progressTimer);
-      setTranslationBusy(false);
     }
   }
 
