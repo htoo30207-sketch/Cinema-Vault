@@ -353,7 +353,7 @@ export default function AIRecapTimelineStudio() {
     </section>
 
     <section style={panel}>
-      {sectionTitle("04", "AI-Assisted Export", "Full video + all audio tracks + voice tone + logo + subtitle ကို MP4 တစ်ဖိုင်တည်းထုတ်ပါ")}
+      {sectionTitle("04", "All Voice Over", "ရွေးချယ်ထားသော Voice များ၊ Audio Tracks၊ Logo နဲ့ Subtitle ကို MP4 တစ်ဖိုင်တည်းထုတ်ပါ")}
       <button style={button} onClick={exportProject} disabled={!video || !narration.trim() || jobStatus === "processing" || jobStatus === "starting"}><Scissors size={15}/>{jobStatus === "processing" || jobStatus === "starting" ? "Rendering…" : "Export final recap MP4"}</button>
       {(jobStatus === "processing" || jobStatus === "starting") && <div className="cv-transfer-progress"><div><span><span className="cv-spinner"/> FFmpeg Render</span><strong>{jobProgress}%</strong></div><progress max="100" value={jobProgress}/></div>}
       {jobMessage && <p className="cv-import-message" role="status">{jobMessage}</p>}
