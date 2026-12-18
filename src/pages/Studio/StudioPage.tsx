@@ -424,9 +424,9 @@ export default function StudioPage() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "TTS generation failed.");
       setTtsUrl(data.audio.url);
-      setTtsMessage((ttsVoice === "my-MM-ThihaNeural" ? "Thiha" : ttsVoice === "it-IT-GiuseppeMultilingualNeural" ? "Giusepp" : "ElevenLabs Free") + " voice audio generated successfully.");
+      setTtsMessage((ttsVoice === "gemini:charon" ? "Google Gemini Charon" : ttsVoice === "my-MM-ThihaNeural" ? "Thiha" : ttsVoice === "it-IT-GiuseppeMultilingualNeural" ? "Giusepp" : "ElevenLabs Free") + " voice audio generated successfully.");
     } catch (error) {
-      setTtsMessage(error instanceof Error ? error.message : "Could not generate Thiha audio. Check the server.");
+      setTtsMessage(error instanceof Error ? error.message : "Could not generate selected narration audio. Check the server.");
     } finally { setTtsGenerating(false); }
   }
 
@@ -611,8 +611,10 @@ export default function StudioPage() {
       <select id="cv-tts-voice-select" className="cv-field" value={ttsVoice} onChange={event => setTtsVoice(event.target.value)}>
         <option value="my-MM-ThihaNeural">Thiha · my-MM-ThihaNeural (Default)</option>
         <option value="it-IT-GiuseppeMultilingualNeural">Giusepp · it-IT-GiuseppeMultilingualNeural</option>
+        <optgroup label="Google Gemini TTS"><option value="gemini:charon">Charon · Gemini Burmese Narration</option></optgroup>
         <optgroup label="ElevenLabs · Eleven v4"><option value="elevenlabs:IKne3meq5aSn9XLyUdCD">My Voice 1</option><option value="elevenlabs:iP95p4xoKVk53GoZ742B">My Voice 2</option><option value="elevenlabs:custom">Custom Voice ID</option></optgroup>
       </select>
+      {ttsVoice !== "gemini:charon" && <>
       <label className="cv-field-label" htmlFor="cv-tts-tone-select">Voice Tone · အသံအမူအရာ</label>
       <select id="cv-tts-tone-select" className="cv-field" value={ttsTone} onChange={event => setTtsTone(event.target.value)}>
         <option value="neutral">Neutral · သာမန်တည်ငြိမ်သောအသံ</option>
@@ -657,7 +659,9 @@ export default function StudioPage() {
         <p>ဤတွဲစပ်မှုများသည် အကြံပြုချက်သာဖြစ်သည်။ လက်ရှိ Voice Tone dropdown မှာ တစ်ကြိမ်လျှင် Tone တစ်မျိုးသာ ရွေးနိုင်သေးသည်။</p>
       </div>
       <p className="cv-tool-note">Tone ၂၀ မျိုးကို ElevenLabs My Voice 1, My Voice 2 နှင့် Custom Voice ID တွင် အသုံးပြုနိုင်သည်။ Thiha / Giusepp Edge TTS တွင် Tone ပြောင်းလဲမှု မထောက်ပံ့ပါ။</p>
-      <div className="cv-tts-voice"><strong>{ttsVoice.startsWith("elevenlabs:") ? "ElevenLabs · Eleven v4" : ttsVoice}</strong><span>{ttsVoice === "my-MM-ThihaNeural" ? "Thiha · Myanmar Burmese" : ttsVoice === "it-IT-GiuseppeMultilingualNeural" ? "Giusepp · Multilingual Neural" : "ElevenLabs · Eleven v4 · Burmese"}</span></div>
+      </>}
+      <div className="cv-tts-voice"><strong>{ttsVoice === "gemini:charon" ? "Google Gemini · Charon" : ttsVoice.startsWith("elevenlabs:") ? "ElevenLabs · Eleven v4" : ttsVoice}</strong><span>{ttsVoice === "gemini:charon" ? "Charon · Gemini 3.8 Flash TTS · Burmese" : ttsVoice === "my-MM-ThihaNeural" ? "Thiha · Myanmar Burmese" : ttsVoice === "it-IT-GiuseppeMultilingualNeural" ? "Giusepp · Multilingual Neural" : "ElevenLabs · Eleven v4 · Burmese"}</span></div>
+      {ttsVoice === "gemini:charon" && <p className="cv-tool-note">Gemini Charon သည် မြန်မာစာကို အပိုင်းခွဲပြီး အသံထုတ်ကာ MP3 တစ်ဖိုင်တည်း ပေါင်းပေးမည်။ Gemini API Key ကို Railway Variables ထဲရှိ GEMINI_API_KEY မှ အသုံးပြုသည်။ Voice Tone ကို Gemini ၏ မူရင်း narration အတိုင်းထားသည်။</p>}
       {ttsVoice === "elevenlabs:custom" && <><label className="cv-field-label" htmlFor="cv-elevenlabs-voice-id">ElevenLabs Voice ID</label><input id="cv-elevenlabs-voice-id" className="cv-field" value={elevenLabsVoiceId} onChange={event => setElevenLabsVoiceId(event.target.value)} placeholder="Paste your ElevenLabs Voice ID" autoComplete="off" /><p className="cv-tool-note">Voice စာရင်း API မလိုဘဲ Voice ID ကို တိုက်ရိုက်သုံးပါတယ်။ Voice ID ကို ElevenLabs ထဲက ကိုယ်သုံးမယ့် Voice ရဲ့ Details မှာ ရယူပါ။</p></>}
       <p className="cv-tool-note">စာသားရှည်လျားပါက စနစ်က အလိုအလျောက် အပိုင်းခွဲပြီး အသံထုတ်ကာ MP3 တစ်ဖိုင်တည်း ပြန်ဆက်ပေးပါမည်။</p>
       <div className="cv-tool-actions">
@@ -669,8 +673,8 @@ export default function StudioPage() {
       </label>
       <p className="cv-tool-note">ElevenLabs Free မှာ တစ်လ ၁၀,၀၀၀ Credits ရရှိပါတယ်။ API အသုံးပြုရန် Free account ဖွင့်ပြီး API Key ကို Railway Variables ထဲမှာ ELEVENLABS_API_KEY အမည်နဲ့ ကိုယ်တိုင်ထည့်ပါ။ API Key ကို ဒီစာမျက်နှာထဲ မထည့်ပါနှင့်။</p>
       <div className="cv-tool-actions">
-        <button className="cv-button cv-button--primary" onClick={generateThihaTts} disabled={!script.trim() || ttsGenerating}><Video size={15}/>{ttsGenerating ? "Generating audio..." : `Generate ${ttsVoice === "my-MM-ThihaNeural" ? "Thiha" : ttsVoice === "it-IT-GiuseppeMultilingualNeural" ? "Giusepp" : "ElevenLabs"} voice`}</button>
-        {ttsUrl && <a className="cv-button cv-button--secondary cv-tts-download" href={ttsUrl} download={ttsImportedFileName || (ttsVoice === "my-MM-ThihaNeural" ? "thiha-narration.mp3" : "giusepp-narration.mp3")}><Download size={15}/> Download MP3</a>}
+        <button className="cv-button cv-button--primary" onClick={generateThihaTts} disabled={!script.trim() || ttsGenerating}><Video size={15}/>{ttsGenerating ? "Generating audio..." : `Generate ${ttsVoice === "gemini:charon" ? "Gemini Charon" : ttsVoice === "my-MM-ThihaNeural" ? "Thiha" : ttsVoice === "it-IT-GiuseppeMultilingualNeural" ? "Giusepp" : "ElevenLabs"} voice`}</button>
+        {ttsUrl && <a className="cv-button cv-button--secondary cv-tts-download" href={ttsUrl} download={ttsImportedFileName || (ttsVoice === "gemini:charon" ? "gemini-charon-narration.mp3" : ttsVoice === "my-MM-ThihaNeural" ? "thiha-narration.mp3" : "giusepp-narration.mp3")}><Download size={15}/> Download MP3</a>}
       </div>
       {ttsUrl && <audio className="cv-tts-player" controls preload="none" src={ttsUrl}>Your browser does not support audio playback.</audio>}
       {ttsMessage && <p className="cv-import-message" role="status">{ttsMessage}</p>}
