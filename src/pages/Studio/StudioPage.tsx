@@ -295,7 +295,7 @@ export default function StudioPage() {
 
   function addOcrTextToOriginalSource() {
     addVerifiedOriginalLinesToSource(ocrResults.map(item => item.text));
-    setOcrMessage("ရှင်းလင်းပြီးသား OCR မူရင်းစာသားကို Step 03 သို့ ထည့်ပြီးပါပြီ။");
+    setOcrMessage("ရှင်းလင်းပြီးသား OCR မူရင်းစာသားကို Step 02 သို့ ထည့်ပြီးပါပြီ။");
   }
 
 
@@ -328,7 +328,7 @@ export default function StudioPage() {
     if (!selected.length) { setAsrMessage("မူရင်းအသံနဲ့ တိုက်စစ်ပြီး မှန်ကန်ကြောင်း အတည်ပြုထားတဲ့ စာကြောင်းတွေကို အရင်ရွေးပါ။"); return; }
     addVerifiedOriginalLinesToSource(selected);
     setAsrSelectedIndices([]);
-    setAsrMessage("အတည်ပြုထားတဲ့ ASR မူရင်းစာသားကို Step 03 သို့ ထည့်ပြီးပါပြီ။");
+    setAsrMessage("အတည်ပြုထားတဲ့ ASR မူရင်းစာသားကို Step 02 သို့ ထည့်ပြီးပါပြီ။");
   }
 
   function getOriginalLines() {
@@ -567,7 +567,7 @@ export default function StudioPage() {
     </section>
 
     <section className="cv-studio-panel">
-      <div className="cv-studio-step"><span>01</span><div><h2>Import original subtitles</h2><p>Read timed subtitle text from an SRT or WebVTT file</p></div></div>
+      <div className="cv-studio-step"><span>01</span><div><h2>Import original subtitles</h2><p>Import SRT/VTT subtitles or extract clearly verified original text with OCR/ASR</p></div></div>
       <label className="cv-upload-zone cv-subtitle-upload">
         <Subtitles size={22}/><strong>Choose subtitle file</strong><span>.srt or .vtt · maximum 5 MB</span>
         <input type="file" accept=".srt,.vtt,text/vtt,application/x-subrip" onChange={e => handleSubtitleFile(e.target.files?.[0])}/>
@@ -577,7 +577,7 @@ export default function StudioPage() {
       <div className="cv-tool-actions">
         <button className="cv-button cv-button--secondary" onClick={extractVideoOcr} disabled={!uploadedVideo || ocrBusy || asrBusy}><FileText size={15}/>{ocrBusy ? "Reading video subtitles..." : "Extract clear subtitles from video"}</button>
         {ocrResults.length > 0 && <button className="cv-button cv-button--primary" onClick={addOcrTextToScript}>Add OCR text to narration</button>}
-        {ocrResults.length > 0 && <button className="cv-button cv-button--secondary" onClick={addOcrTextToOriginalSource}>Add OCR original text to Step 03</button>}
+        {ocrResults.length > 0 && <button className="cv-button cv-button--secondary" onClick={addOcrTextToOriginalSource}>Add OCR original text to Step 02</button>}
       </div>
       {ocrBusy && <div className="cv-transfer-progress" role="status"><div><span>OCR · {ocrStage === "recognizing" ? "Reading subtitle frames" : ocrStage === "extracting-frames" ? "Extracting video frames" : "Starting OCR"}</span><strong>{ocrProgress}%</strong></div><progress max="100" value={ocrProgress}/></div>}
       {ocrMessage && <p className="cv-import-message" role="status">{ocrMessage}</p>}
@@ -587,7 +587,7 @@ export default function StudioPage() {
       <div className="cv-tool-actions">
         <button className="cv-button cv-button--secondary" onClick={transcribeVideoAudio} disabled={!uploadedVideo || asrBusy || ocrBusy}><Video size={15}/>{asrBusy ? "Listening and transcribing..." : "Transcribe clear speech (ASR)"}</button>
         {asrResults.length > 0 && <button className="cv-button cv-button--primary" onClick={addAsrTextToScript} disabled={asrSelectedIndices.length === 0}>Add verified lines to narration ({asrSelectedIndices.length})</button>}
-        {asrResults.length > 0 && <button className="cv-button cv-button--secondary" onClick={addAsrTextToOriginalSource} disabled={asrSelectedIndices.length === 0}>Add verified original lines to Step 03 ({asrSelectedIndices.length})</button>}
+        {asrResults.length > 0 && <button className="cv-button cv-button--secondary" onClick={addAsrTextToOriginalSource} disabled={asrSelectedIndices.length === 0}>Add verified original lines to Step 02 ({asrSelectedIndices.length})</button>}
       </div>
       {asrBusy && <div className="cv-transfer-progress" role="status"><div><span>ASR · {asrStage === "transcribing" ? "Speech transcription" : asrStage === "validating" ? "Checking speech and timestamps" : asrStage === "extracting-audio" ? "Preparing audio" : "Starting ASR"}</span><strong>{asrProgress}%</strong></div><progress max="100" value={asrProgress}/></div>}
       {asrMessage && <p className="cv-import-message" role="status">{asrMessage}</p>}
