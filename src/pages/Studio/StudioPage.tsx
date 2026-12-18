@@ -636,6 +636,26 @@ export default function StudioPage() {
         <option value="urgent">Urgent · အရေးတကြီးပြောသောအသံ</option>
         <option value="dramatic">Dramatic · ခံစားချက်ပြင်းပြင်းဖြင့် သရုပ်ဖော်ပြောသောအသံ</option>
       </select>
+      <div className="cv-tool-note">
+        <strong>ဇာတ်ကားအမျိုးအစားအလိုက် အကြံပြု Voice Tone တွဲစပ်မှုများ</strong>
+        <ul>
+          <li>အက်ရှင် / တိုက်ခိုက်ရေး — Angry + Deep + Urgent</li>
+          <li>လက်စားချေ — Angry + Serious + Deep</li>
+          <li>အချစ်ဇာတ်လမ်း — Romantic + Calm + Sad</li>
+          <li>ဝမ်းနည်းဖွယ် / မိသားစုဒရာမာ — Sad + Crying + Deep</li>
+          <li>သရဲ / ထိတ်လန့် — Fearful + Whispering + Suspenseful</li>
+          <li>သည်းထိတ်ရင်ဖို — Suspenseful + Mysterious + Urgent</li>
+          <li>တရုတ်ရှေးဟောင်းသိုင်း — Deep + Serious + Dramatic</li>
+          <li>နတ်ဘုရား / ကျင့်ကြံရေး — Deep + Mysterious + Dramatic</li>
+          <li>စနစ် / အဆင့်တက် / ပြန်လည်မွေးဖွား — Confident + Excited + Deep</li>
+          <li>ဟာသ — Happy + Surprised + Sarcastic</li>
+          <li>စုံထောက် / လျှို့ဝှက်မှု — Mysterious + Serious + Calm</li>
+          <li>စစ်ပွဲ / ရှင်သန်ရေး — Serious + Urgent + Angry</li>
+          <li>3D Animation — Happy + Excited + Dramatic</li>
+          <li>လူဆိုး / အာဏာရှင်ဇာတ်ကောင် — Deep + Angry + Sarcastic</li>
+        </ul>
+        <p>ဤတွဲစပ်မှုများသည် အကြံပြုချက်သာဖြစ်သည်။ လက်ရှိ Voice Tone dropdown မှာ တစ်ကြိမ်လျှင် Tone တစ်မျိုးသာ ရွေးနိုင်သေးသည်။</p>
+      </div>
       <p className="cv-tool-note">Tone ၂၀ မျိုးကို ElevenLabs My Voice 1, My Voice 2 နှင့် Custom Voice ID တွင် အသုံးပြုနိုင်သည်။ Thiha / Giusepp Edge TTS တွင် Tone ပြောင်းလဲမှု မထောက်ပံ့ပါ။</p>
       <div className="cv-tts-voice"><strong>{ttsVoice.startsWith("elevenlabs:") ? "ElevenLabs · Eleven v4" : ttsVoice}</strong><span>{ttsVoice === "my-MM-ThihaNeural" ? "Thiha · Myanmar Burmese" : ttsVoice === "it-IT-GiuseppeMultilingualNeural" ? "Giusepp · Multilingual Neural" : "ElevenLabs · Eleven v4 · Burmese"}</span></div>
       {ttsVoice === "elevenlabs:custom" && <><label className="cv-field-label" htmlFor="cv-elevenlabs-voice-id">ElevenLabs Voice ID</label><input id="cv-elevenlabs-voice-id" className="cv-field" value={elevenLabsVoiceId} onChange={event => setElevenLabsVoiceId(event.target.value)} placeholder="Paste your ElevenLabs Voice ID" autoComplete="off" /><p className="cv-tool-note">Voice စာရင်း API မလိုဘဲ Voice ID ကို တိုက်ရိုက်သုံးပါတယ်။ Voice ID ကို ElevenLabs ထဲက ကိုယ်သုံးမယ့် Voice ရဲ့ Details မှာ ရယူပါ။</p></>}
