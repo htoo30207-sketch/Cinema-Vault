@@ -1543,6 +1543,14 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   const voiceTone = typeof req.body?.voiceTone === "string" ? req.body.voiceTone : "neutral";
   const audioAssetIds = Array.isArray(req.body?.audioAssetIds) ? req.body.audioAssetIds.slice(0, 10) : [];
   const audioAssets = audioAssetIds.map(id => recapAssets.get(id));
+  const requestedAudioTracks = Array.isArray(req.body?.audioAssetTracks) ? req.body.audioAssetTracks.slice(0, 10) : [];
+  const audioTrackSettings = audioAssetIds.map((_, index) => {
+    const item = requestedAudioTracks[index] || {};
+    const rawStart = item.startSeconds;
+    const startSeconds = rawStart === null || rawStart === undefined || rawStart === "" ? null : Number(rawStart);
+    const trackVolume = Number(item.volume ?? 1);
+    return { startSeconds, volume: trackVolume };
+  });
   const logoAssetId = typeof req.body?.logoAssetId === "string" ? req.body.logoAssetId : "";
   const logoAsset = logoAssetId ? recapAssets.get(logoAssetId) : null;
   const logoWidth = Math.max(5, Math.min(60, Number(req.body?.logoWidth ?? 22)));
@@ -1569,6 +1577,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   const allowedTones = new Set(["neutral", "happy", "sad", "angry", "fearful", "excited", "surprised", "serious", "deep", "calm", "whispering", "crying", "suspenseful", "mysterious", "confident", "sarcastic", "romantic", "disgusted", "urgent", "dramatic"]);
   if (!allowedTones.has(voiceTone)) return res.status(400).json({ error: "Unsupported Voice Tone." });
   if (audioAssetIds.length > 10 || audioAssets.some(asset => !asset || asset.kind !== "audio")) return res.status(400).json({ error: "Narration audio upload expired or invalid. Upload the audio files again." });
+  if (audioTrackSettings.some(item => (item.startSeconds !== null && (!Number.isFinite(item.startSeconds) || item.startSeconds < 0 || item.startSeconds > 3600)) || !Number.isFinite(item.volume) || item.volume < 0 || item.volume > 2)) return res.status(400).json({ error: "Audio track start time must be 0–3600 seconds and track volume 0–200%." });
   if (logoAssetId && (!logoAsset || logoAsset.kind !== "logo")) return res.status(400).json({ error: "Logo upload expired or invalid. Upload the logo again." });
   if (!allowedRecapVoices.has(voice) && !(isElevenLabsVoice && /^[A-Za-z0-9_-]{8,64}$/.test(elevenLabsVoiceId))) return res.status(400).json({ error: "Unsupported narration voice for recap export." });
   if (isElevenLabsVoice && !getElevenLabsApiKey()) return res.status(503).json({ error: "ElevenLabs API key မထည့်ရသေးပါ။" });
@@ -1649,28 +1658,50 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     };
     const selectedToneFilters = toneFilters[voiceTone];
     if (audioAssets.length) {
+      const preparedTracks = [];
+      let automaticCursorSeconds = 0;
+      for (let index = 0; index < audioAssets.length; index += 1) {
+        const asset = audioAssets[index];
+        const settings = audioTrackSettings[index] || { startSeconds: null, volume: 1 };
+        const preparedPath = path.join(OUTPUT_DIR, jobId + "-audio-track-" + String(index + 1).padStart(2, "0") + ".wav");
+        tempFiles.push(preparedPath);
+        const trackFilters = ["aresample=24000", "aformat=sample_fmts=s16:channel_layouts=mono"];
+        if (Math.abs(speed - 1) > 0.001) trackFilters.push("atempo=" + speed.toFixed(2));
+        const effectiveVolume = volume * settings.volume;
+        if (Math.abs(effectiveVolume - 1) > 0.001) trackFilters.push("volume=" + effectiveVolume.toFixed(2));
+        trackFilters.push(...selectedToneFilters);
+        await enqueueProcessing(() => run("ffmpeg", [
+          "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", asset.path,
+          "-vn", "-af", joinFilterChain(trackFilters), "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", preparedPath
+        ]), "prepare uploaded audio track " + (index + 1));
+        const measuredDuration = Number(await run("ffprobe", [
+          "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", preparedPath
+        ]));
+        if (!Number.isFinite(measuredDuration) || measuredDuration <= 0) throw new Error("Uploaded audio track " + (index + 1) + " has no measurable audio duration.");
+        const startSeconds = settings.startSeconds === null ? automaticCursorSeconds : settings.startSeconds;
+        const endSeconds = startSeconds + measuredDuration;
+        preparedTracks.push({ path: preparedPath, startSeconds, duration: measuredDuration, endSeconds });
+        automaticCursorSeconds = Math.max(automaticCursorSeconds, endSeconds);
+      }
+      narrationDuration = Math.max(...preparedTracks.map(track => track.endSeconds));
+      if (!Number.isFinite(narrationDuration) || narrationDuration <= 0 || narrationDuration > 3600) {
+        throw new Error("The combined uploaded audio timeline must be between 0 and 3600 seconds.");
+      }
       const inputArgs = [];
-      const inputFilters = audioAssets.map((asset, index) => {
-        inputArgs.push("-i", asset.path);
-        return "[" + index + ":a]aresample=24000,aformat=sample_fmts=s16:channel_layouts=mono[a" + index + "]";
+      const mixFilters = preparedTracks.map((track, index) => {
+        inputArgs.push("-i", track.path);
+        const delayMs = Math.round(track.startSeconds * 1000);
+        return "[" + index + ":a]adelay=" + delayMs + ":all=1,apad=whole_dur=" + narrationDuration.toFixed(3) + ",atrim=duration=" + narrationDuration.toFixed(3) + "[track" + index + "]";
       });
-      const concatInputs = audioAssets.map((_, index) => "[a" + index + "]").join("");
-      const postFilters = [];
-      if (Math.abs(speed - 1) > 0.001) postFilters.push("atempo=" + speed.toFixed(2));
-      if (Math.abs(volume - 1) > 0.001) postFilters.push("volume=" + volume.toFixed(2));
-      postFilters.push(...selectedToneFilters);
-      const filterGraph = joinFilterGraph([
-        ...inputFilters,
-        concatInputs + "concat=n=" + audioAssets.length + ":v=0:a=1[raw]",
-        "[raw]" + (postFilters.length ? joinFilterChain(postFilters) : "anull") + "[out]"
-      ]);
+      const trackLabels = preparedTracks.map((_, index) => "[track" + index + "]").join("");
+      mixFilters.push(trackLabels + "amix=inputs=" + preparedTracks.length + ":duration=longest:dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]");
+      const mixGraph = joinFilterGraph(mixFilters);
       await enqueueProcessing(() => run("ffmpeg", [
         "-hide_banner", "-loglevel", "error", "-nostdin", "-y", ...inputArgs,
-        "-filter_complex", filterGraph, "-map", "[out]", "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", narrationPath
-      ]));
+        "-filter_complex", mixGraph, "-map", "[aout]", "-t", narrationDuration.toFixed(3),
+        "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", narrationPath
+      ]), "mix independent uploaded audio timeline");
       tempFiles.push(narrationPath);
-      narrationDuration = Number(await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", narrationPath]));
-      if (!Number.isFinite(narrationDuration) || narrationDuration <= 0) throw new Error("Uploaded narration audio could not be measured.");
       narrationOffsetMs = narrationDuration * 1000;
       const totalWeight = subtitles.reduce((sum, cue) => sum + Math.max(1, Array.from(cue.text).length), 0);
       let cursor = 0;
@@ -1679,8 +1710,8 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
         cursor += index === subtitles.length - 1 ? narrationOffsetMs - cursor : narrationOffsetMs * Math.max(1, Array.from(cue.text).length) / totalWeight;
         alignedSubtitles.push({ startMs, endMs: Math.round(cursor), text: cue.text });
       });
-      console.info("[recap-export] Joined uploaded narration tracks", jobId, "tracks", audioAssets.length, "duration", narrationDuration.toFixed(3));
-    } else {
+      console.info("[recap-export] Mixed uploaded audio timeline", jobId, "tracks", preparedTracks.length, "duration", narrationDuration.toFixed(3), "seconds");
+    }else {
       for (let index = 0; index < subtitles.length; index += 1) {
         const cue = subtitles[index];
         const cueStem = path.join(OUTPUT_DIR, jobId + "-voice-" + String(index + 1).padStart(3, "0"));
