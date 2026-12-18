@@ -44,6 +44,7 @@ export default function AIRecapTimelineStudio() {
   const [volume, setVolume] = useState(1);
   const [sourceAudioVolume, setSourceAudioVolume] = useState(0.18);
   const [subtitleCues, setSubtitleCues] = useState<SubtitleCue[]>([]);
+  const [subtitlePasteText, setSubtitlePasteText] = useState("");
   const [subtitleSize, setSubtitleSize] = useState(22);
   const [subtitleY, setSubtitleY] = useState(8);
   const [aspect, setAspect] = useState("9:16");
@@ -286,6 +287,15 @@ export default function AIRecapTimelineStudio() {
       </div>}
       <label className="cv-field-label">မြန်မာဇာတ်ကြောင်းစာသား</label>
       <textarea className="cv-script-editor" value={narration} onChange={e => { setNarration(e.target.value); setSubtitleCues([]); }} placeholder="ဇာတ်ကြောင်းစာသားကို ဒီမှာထည့်ပါ။" />
+      <label className="cv-field-label">သို့မဟုတ် SRT/VTT စာသားကို ဒီမှာ ကူးထည့်ပါ (အများဆုံး ၇၀,၀၀၀ လုံး)</label>
+      <textarea style={{ ...field, minHeight: 130 }} maxLength={70000} value={subtitlePasteText} onChange={e => setSubtitlePasteText(e.target.value)} placeholder="SRT/VTT စာသားကို ဒီမှာ Paste လုပ်ပါ..."/>
+      <button style={{ ...button, marginTop: 8 }} type="button" onClick={() => {
+        if (subtitlePasteText.length > 70000) { setJobMessage("စာသား ၇၀,၀၀၀ လုံးထက် မကျော်ရပါ။"); return; }
+        const cues = parseSubtitleFile(subtitlePasteText);
+        if (!cues.length) { setJobMessage("မှန်ကန်သော SRT/VTT အချိန်အမှတ်ပါ စာသားကို ကူးထည့်ပါ။"); return; }
+        setSubtitleCues(cues); setNarration(cues.map(c => c.text).join(" "));
+        setJobMessage(cues.length + " ခုသော Subtitle စာကြောင်းများကို Timing နှင့်အတူ ကူးထည့်ပြီးပါပြီ။");
+      }} disabled={!subtitlePasteText.trim()}>Paste Subtitle ကို ထည့်မည်</button>
       <label className="cv-upload-zone cv-subtitle-upload"><Subtitles size={20}/><strong>Import TXT / SRT / VTT</strong><span>Subtitle သို့မဟုတ် Narration Script ထည့်ပါ</span><input type="file" accept=".txt,.srt,.vtt,text/plain,text/vtt,application/x-subrip" onChange={e => {
         const input = e.currentTarget;
         const chosen = input.files?.[0]; if (!chosen) return;
