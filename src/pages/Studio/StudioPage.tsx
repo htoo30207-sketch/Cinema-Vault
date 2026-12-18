@@ -658,7 +658,7 @@ export default function StudioPage() {
     const cues = parseSubtitleFile(value);
     if (!cues.length) { setSubtitleMessage("မှန်ကန်သော SRT/VTT အချိန်အမှတ်ပါ စာသားကို ကူးထည့်ပါ။"); return; }
     setSubtitleCues(cues);
-    setSourceText(cues.map(cue => cue.text).join("\\n"));
+    setSourceText(cues.map(cue => cue.text).join("\n"));
     setChatGptTranslationText("");
     setSubtitleMessage(`ကူးထည့်ထားသော မူရင်းစာတန်း ${cues.length} ကြောင်းကို Timing နှင့်အတူ ထည့်သွင်းပြီးပါပြီ။`);
   }
