@@ -195,32 +195,11 @@ export default function AIRecapTimelineStudio() {
       {previewUrl && <div ref={previewRef} style={{ position: "relative", width: "100%", maxWidth: 560, margin: "16px auto 0", aspectRatio: aspect.replace(":", "/"), background: "#000", overflow: "hidden", borderRadius: 12, border: "1px solid #ffffff22" }}>
         <video ref={videoRef} src={previewUrl} controls playsInline onLoadedMetadata={e => setDuration(e.currentTarget.duration)} style={{ width: "100%", height: "100%", objectFit: "cover" }}/>
         <div onPointerDown={e => dragOverlay(e, "subtitle")} style={{ position: "absolute", left: "50%", bottom: `${subtitleY}%`, transform: "translate(-50%,50%)", maxWidth: "90%", padding: "3px 7px", color: "white", background: "#000a", fontSize: subtitleSize, textAlign: "center", lineHeight: 1.35, cursor: "move", touchAction: "none", userSelect: "none", border: "1px dashed #ff6471", textShadow: "0 1px 3px #000" }}>{generatedCues[0]?.text || "စာတန်းကို ဒီမှာရွှေ့ပါ"}</div>
-        {logoPreviewUrl && <img src={logoPreviewUrl} alt="Export logo preview" style={{ position: "absolute", width: `${logoWidth}%`, maxHeight: "30%", objectFit: "contain", left: `${logoX}%`, top: `${logoY}%`, transform: "translate(-50%,-50%)", pointerEvents: "none" }}/>}\n        {watermark.trim() && <div onPointerDown={e => dragOverlay(e, "watermark")} style={{ position: "absolute", left: `${watermarkX}%`, bottom: `${watermarkY}%`, transform: "translate(-50%,50%)", color: "white", fontWeight: 800, fontSize: watermarkSize, textShadow: "0 1px 4px #000", cursor: "move", touchAction: "none", userSelect: "none", border: "1px dashed #ff6471", padding: 4 }}>{watermark}</div>}
+        {logoPreviewUrl && <img src={logoPreviewUrl} alt="Export logo preview" style={{ position: "absolute", width: `${logoWidth}%`, maxHeight: "30%", objectFit: "contain", left: `${logoX}%`, top: `${logoY}%`, transform: "translate(-50%,-50%)", pointerEvents: "none" }}/>}
+        {watermark.trim() && <div onPointerDown={e => dragOverlay(e, "watermark")} style={{ position: "absolute", left: `${watermarkX}%`, bottom: `${watermarkY}%`, transform: "translate(-50%,50%)", color: "white", fontWeight: 800, fontSize: watermarkSize, textShadow: "0 1px 4px #000", cursor: "move", touchAction: "none", userSelect: "none", border: "1px dashed #ff6471", padding: 4 }}>{watermark}</div>}
       </div>}
       {message && <p className="cv-import-message" role="status">{message}</p>}
       <p className="cv-tool-note">Preview ပေါ်က စာတန်းနဲ့ Watermark ကို လက်နဲ့ဆွဲရွှေ့နိုင်ပါတယ်။ Export မှာလည်း ဒီ Position နဲ့ Size ကို အသုံးပြုရန် ချိတ်ဆက်ထားပါတယ်။</p>
-    </section>
-
-    <section style={panel}>
-      {sectionTitle("02", "Timeline & Clip Editing", "အချိန်အတိအကျဖြတ်၊ Split Range ထည့်၊ အစီအစဉ်ပြောင်းပါ")}
-      <div className="cv-timeline-range">
-        <label><span>Start (seconds)</span><input style={field} type="number" min="0" max={duration || undefined} step="0.1" value={trimStart} onChange={e => setTrimStart(e.target.value)} disabled={!video}/></label>
-        <label><span>End (seconds)</span><input style={field} type="number" min="0" max={duration || undefined} step="0.1" value={trimEnd} onChange={e => setTrimEnd(e.target.value)} disabled={!video}/></label>
-        <button style={button} onClick={addClip} disabled={!video}><Plus size={14}/> Add clip</button>
-      </div>
-      <div className="cv-timeline-list" style={{ marginTop: 14 }}>
-        {!segments.length && <div className="cv-empty">Video Upload ပြီးနောက် Clip Range ထည့်ပါ။</div>}
-        {segments.map((clip, i) => <div className="cv-timeline-item" key={clip.id}>
-          <div className="cv-timeline-item-head"><strong>CLIP {String(i + 1).padStart(2, "0")}</strong><span>{timeLabel(clip.end - clip.start)}</span></div>
-          <div className="cv-timeline-item-fields">
-            <label>In <input type="number" min="0" max={duration} step="0.1" value={clip.start} onChange={e => setSegments(items => items.map(x => x.id === clip.id ? { ...x, start: Number(e.target.value) } : x))}/></label>
-            <label>Out <input type="number" min="0" max={duration} step="0.1" value={clip.end} onChange={e => setSegments(items => items.map(x => x.id === clip.id ? { ...x, end: Number(e.target.value) } : x))}/></label>
-            <div className="cv-timeline-controls"><button aria-label="Move clip up" onClick={() => moveClip(i, -1)} disabled={i === 0}><ArrowUp size={15}/></button><button aria-label="Move clip down" onClick={() => moveClip(i, 1)} disabled={i === segments.length - 1}><ArrowDown size={15}/></button><button aria-label="Remove clip" onClick={() => setSegments(items => items.filter(x => x.id !== clip.id))}><Trash2 size={15}/></button></div>
-          </div>
-          <div className="cv-timeline-track"><i style={{ left: `${duration ? clip.start / duration * 100 : 0}%`, width: `${duration ? Math.max(0, (clip.end - clip.start) / duration * 100) : 0}%` }}/></div>
-        </div>)}
-      </div>
-      <div className="cv-timeline-summary"><span>{segments.length} clips</span><strong>{timeLabel(totalDuration)} total</strong></div>
     </section>
 
     <section style={panel}>
