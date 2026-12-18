@@ -14,7 +14,6 @@ const FRAMES_PER_REQUEST = PROVIDER === "Groq" ? 1 : 4;
 // the common 7k TPM limit instead of exhausting all retries in a burst.
 const GROQ_REQUEST_INTERVAL_MS = Math.max(10000, Number(process.env.GROQ_OCR_MIN_INTERVAL_MS) || 19000);
 let lastGroqRequestAt = 0;
-let groqRateLimitedUntil = 0;
 async function waitForGroqRequestSlot() {
   if (PROVIDER !== "Groq") return;
   const waitMs = Math.max(0, GROQ_REQUEST_INTERVAL_MS - (Date.now() - lastGroqRequestAt));
@@ -88,25 +87,15 @@ function runCapture(command, args, timeoutMs = 15000) {
 }
 
 async function recognizeFramesLocally(frames) {
-  try {
-    const args = ["server/rapidOcrWorker.py", ...frames.map(frame => frame.path)];
-    const raw = await runCapture("python3", args, Math.max(30000, frames.length * 5000));
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed) || parsed.length !== frames.length) throw new Error("RapidOCR returned an invalid frame result.");
-    return {
-      texts: parsed.map(item => normalizeCue(item?.text)),
-      confidences: parsed.map(item => Number.isFinite(item?.confidence) ? item.confidence : null),
-      engine: "RapidOCR"
-    };
-  } catch (rapidError) {
-    console.warn("[OCR] RapidOCR local engine unavailable; trying Tesseract:", rapidError.message || rapidError);
-    const texts = [];
-    for (const frame of frames) {
-      const raw = await runCapture("tesseract", [frame.path, "stdout", "-l", "chi_sim+eng", "--psm", "6"], 15000);
-      texts.push(normalizeCue(raw));
-    }
-    return { texts, confidences: frames.map(() => null), engine: "Tesseract OCR" };
-  }
+  const args = ["server/rapidOcrWorker.py", ...frames.map(frame => frame.path)];
+  const raw = await runCapture("python3", args, Math.max(30000, frames.length * 5000));
+  const parsed = JSON.parse(raw);
+  if (!Array.isArray(parsed) || parsed.length !== frames.length) throw new Error("RapidOCR returned an invalid frame result.");
+  return {
+    texts: parsed.map(item => normalizeCue(item?.text)),
+    confidences: parsed.map(item => Number.isFinite(item?.confidence) ? item.confidence : null),
+    engine: "RapidOCR"
+  };
 }
 function comparableCue(value) {
   return normalizeCue(value).toLowerCase().replace(/[\s\p{P}\p{S}]/gu, "");
@@ -126,6 +115,14 @@ function cueSimilarity(left, right) {
     previous = current;
   }
   return 1 - previous[b.length] / Math.max(a.length, b.length);
+}
+
+export function isHighConfidenceSingleFrameCue(observation) {
+  return observation?.engine === "RapidOCR" &&
+    typeof observation.text === "string" &&
+    observation.text.length >= 2 &&
+    Number.isFinite(observation.confidence) &&
+    observation.confidence >= 0.97;
 }
 
 export function deduplicateConfirmedCues(confirmed, intervalSeconds = 1) {
@@ -154,10 +151,6 @@ function responseText(payload) {
 }
 
 async function recognizeFrames(frames, apiKey) {
-  if (PROVIDER === "Groq" && Date.now() < groqRateLimitedUntil) {
-    return await recognizeFramesLocally(frames);
-  }
-
   const instruction = 'Read only clearly visible subtitle text from each numbered video frame. Copy original characters exactly. Do not translate, infer, repair, paraphrase, or describe images. If absent, blurred, cut off, or uncertain, return empty text. Return JSON only as {"frames":[{"id":1,"text":"..."}]}.';
   const content = PROVIDER === "Gemini" ? [{ text: instruction }] : [{ type: PROVIDER === "Groq" ? "text" : "input_text", text: instruction }];
   for (const frame of frames) {
@@ -180,14 +173,9 @@ async function recognizeFrames(frames, apiKey) {
         const error = new Error(PROVIDER + " OCR (" + response.status + "): " + String(detail).slice(0, 500));
         error.status = response.status;
         if (response.status === 429 && PROVIDER === "Groq") {
-          const waitMs = getProviderRetryDelayMs(response.status, detail, response.headers.get("retry-after"), attempt);
-          groqRateLimitedUntil = Math.max(groqRateLimitedUntil, Date.now() + Math.max(waitMs, 60 * 60 * 1000));
-          try {
-            console.warn("[OCR] Groq quota limited; switching this process to local Tesseract OCR.");
-            return await recognizeFramesLocally(frames);
-          } catch (localError) {
-            console.warn("[OCR] Local Tesseract fallback unavailable:", localError.message || localError);
-          }
+          // RapidOCR is the primary engine; do not burn repeated remote retries
+          // if its optional vision fallback reaches the Groq quota.
+          error.noRetry = true;
         }
         if ((response.status === 429 || response.status >= 500) && attempt < 5) {
           lastError = error;
@@ -216,7 +204,7 @@ async function recognizeFrames(frames, apiKey) {
       return { texts: frames.map(frame => byId.get(frame.id) || ""), engine: "Vision OCR" };
     } catch (error) {
       lastError = error;
-      if (attempt < 5 && (!error.status || error.status >= 500 || error.status === 429)) {
+      if (attempt < 5 && !error.noRetry && (!error.status || error.status >= 500 || error.status === 429)) {
         const waitMs = getProviderRetryDelayMs(error.status, error.message || "", "", attempt);
         await new Promise(resolve => setTimeout(resolve, waitMs));
         continue;
@@ -228,7 +216,6 @@ async function recognizeFrames(frames, apiKey) {
 }
 export async function extractClearSubtitleText(videoPath, intervalSeconds = 1, onProgress = () => {}) {
   const apiKey = PROVIDER === "Gemini" ? process.env.GEMINI_API_KEY : PROVIDER === "Groq" ? process.env.GROQ_API_KEY : process.env.OPENAI_API_KEY;
-  if (!apiKey) throw new Error("Set GEMINI_API_KEY (preferred), GROQ_API_KEY, or OPENAI_API_KEY to enable subtitle OCR.");
   const startedAt = Date.now();
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "cinema-vault-" + PROVIDER.toLowerCase() + "-ocr-"));
   try {
@@ -246,26 +233,42 @@ export async function extractClearSubtitleText(videoPath, intervalSeconds = 1, o
     let usedRapidOcrFrames = false;
     console.info("[OCR] Processing", files.length, "frames at", intervalSeconds, "second intervals.");
     for (let offset = 0; offset < files.length;) {
-      const localMode = PROVIDER === "Groq" && Date.now() < groqRateLimitedUntil;
-      const batchSize = localMode ? 10 : FRAMES_PER_REQUEST;
+      // RapidOCR is installed in the production image and is much faster than
+      // making one paid/rate-limited vision request per sampled frame.
+      const batchSize = 40;
       const batchFiles = files.slice(offset, offset + batchSize);
       const frames = batchFiles.map((name, localIndex) => ({
         id: offset + localIndex + 1,
         timestampSeconds: (offset + localIndex) * intervalSeconds,
         path: path.join(tempDir, name)
       }));
-      const recognized = await recognizeFrames(frames, apiKey);
+      let recognized;
+      try {
+        recognized = await recognizeFramesLocally(frames);
+      } catch (localError) {
+        if (!apiKey) {
+          throw new Error("RapidOCR local engine is unavailable and no Vision OCR API key is configured: " + (localError.message || localError));
+        }
+        console.warn("[OCR] RapidOCR unavailable; falling back to Vision OCR:", localError.message || localError);
+        const remoteTexts = [];
+        for (let remoteOffset = 0; remoteOffset < frames.length; remoteOffset += FRAMES_PER_REQUEST) {
+          const remoteBatch = frames.slice(remoteOffset, remoteOffset + FRAMES_PER_REQUEST);
+          const remoteResult = await recognizeFrames(remoteBatch, apiKey);
+          remoteTexts.push(...remoteResult.texts);
+        }
+        recognized = { texts: remoteTexts, engine: "Vision OCR" };
+      }
       if (recognized.engine === "RapidOCR") usedRapidOcrFrames = true;
-      else if (recognized.engine === "Tesseract OCR") usedTesseractFrames = true;
       else usedVisionFrames = true;
       for (let index = 0; index < frames.length; index += 1) {
         const text = recognized.texts[index];
-        if (text.length > 1) observations.push({
+        const confidence = recognized.confidences?.[index] ?? null;
+        if (text.length > 0 && (recognized.engine !== "RapidOCR" || (Number.isFinite(confidence) && confidence >= 0.9))) observations.push({
           text,
           timestampSeconds: frames[index].timestampSeconds,
           frameIndex: frames[index].id,
           engine: recognized.engine,
-          confidence: recognized.confidences?.[index] ?? null
+          confidence
         });
       }
       offset += batchFiles.length;
@@ -307,6 +310,16 @@ export async function extractClearSubtitleText(videoPath, intervalSeconds = 1, o
           }
         }
       } else {
+        if (pending && pending.confirmations === 1 && isHighConfidenceSingleFrameCue(pending)) {
+          confirmed.push({
+            text: pending.text,
+            timestampSeconds: pending.timestampSeconds,
+            lastSeenSeconds: pending.lastSeenSeconds,
+            confidence: pending.confidence,
+            confirmations: 1,
+            verification: "rapidocr-high-confidence-single-frame"
+          });
+        }
         pending = {
           text: observation.text,
           timestampSeconds: observation.timestampSeconds,
@@ -318,6 +331,16 @@ export async function extractClearSubtitleText(videoPath, intervalSeconds = 1, o
           confidence: observation.confidence
         };
       }
+    }
+    if (pending && pending.confirmations === 1 && isHighConfidenceSingleFrameCue(pending)) {
+      confirmed.push({
+        text: pending.text,
+        timestampSeconds: pending.timestampSeconds,
+        lastSeenSeconds: pending.lastSeenSeconds,
+        confidence: pending.confidence,
+        confirmations: 1,
+        verification: "rapidocr-high-confidence-single-frame"
+      });
     }
     // Merge only near-identical observations inside a short sampling window.
     const deduplicated = deduplicateConfirmedCues(confirmed, intervalSeconds);
@@ -335,7 +358,7 @@ export async function extractClearSubtitleText(videoPath, intervalSeconds = 1, o
       minimumConfirmations: 2,
       reviewRequired: true,
       elapsedSeconds: Math.round((Date.now() - startedAt) / 1000),
-      note: "Only clearly read subtitle text repeated in at least two adjacent sampled frames is returned. One-frame, uncertain, blurred, or unreadable text is excluded. Near-identical duplicate observations within three sampling intervals are merged; later reappearances are retained. Groq requests retain one-frame pacing to avoid exceeding the free-tier token budget; manually review all extracted text."
+      note: "RapidOCR is the primary local Chinese subtitle engine. Detections with confidence at least 0.97 may be retained from one clear frame; lower-confidence detections require two adjacent-frame confirmations. Low-confidence, blurred, or unreadable text is excluded. Vision OCR is used only when the local engine is unavailable. Near-identical duplicate observations within three sampling intervals are merged; later reappearances are retained. Manually review extracted original text before using it."
     };
   } catch (error) {
     console.error("[" + PROVIDER + " OCR] Subtitle extraction failed:", error.message || error);
