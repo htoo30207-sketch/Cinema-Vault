@@ -10,8 +10,9 @@ async def main():
     output = payload["output"]
     if not text:
         raise ValueError("No narration text provided")
-    if voice != "my-MM-ThihaNeural":
-        raise ValueError("Only the approved Thiha Burmese voice is enabled")
+    allowed_voices = {"my-MM-ThihaNeural", "it-IT-GiuseppeMultilingualNeural"}
+    if voice not in allowed_voices:
+        raise ValueError("Unsupported TTS voice")
     communicate = edge_tts.Communicate(text, voice)
     await communicate.save(output)
 
