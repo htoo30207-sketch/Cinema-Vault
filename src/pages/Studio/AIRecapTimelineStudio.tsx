@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { Link } from "react-router-dom";
-import { Download, Film, Scissors, Subtitles, Upload, WandSparkles } from "lucide-react";
+import { Download, Film, Scissors, Subtitles, Upload, WandSparkles, Image as ImageIcon, AudioLines, Plus, Trash2 } from "lucide-react";
 import { parseSubtitleFile, type SubtitleCue } from "../../utils/subtitleParser";
 
 type VideoRecord = { id: string; filename: string; duration: number; size: number; format: string };
@@ -27,8 +27,18 @@ export default function AIRecapTimelineStudio() {
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [message, setMessage] = useState("");
+  const [narrationAudioFiles, setNarrationAudioFiles] = useState<File[]>([]);
+  const [logoFile, setLogoFile] = useState<File | null>(null);
+  const [logoPreviewUrl, setLogoPreviewUrl] = useState("");
+  const [voiceTone, setVoiceTone] = useState("neutral");
+  const [logoWidth, setLogoWidth] = useState(22);
+  const [logoX, setLogoX] = useState(50);
+  const [logoY, setLogoY] = useState(12);
   const [narration, setNarration] = useState("");
   const [voice, setVoice] = useState("my-MM-ThihaNeural");
+  const [myVoice1Id, setMyVoice1Id] = useState("IKne3meq5aSn9XLyUdCD");
+  const [myVoice2Id, setMyVoice2Id] = useState("iP95p4xoKVk53GoZ742B");
+  const [customVoiceId, setCustomVoiceId] = useState("");
   const [speed, setSpeed] = useState(1);
   const [volume, setVolume] = useState(1);
   const [subtitleCues, setSubtitleCues] = useState<SubtitleCue[]>([]);
@@ -40,6 +50,7 @@ export default function AIRecapTimelineStudio() {
   const [watermarkSize, setWatermarkSize] = useState(22);
   const [watermarkX, setWatermarkX] = useState(50);
   const [watermarkY, setWatermarkY] = useState(12);
+  const [blurMasks, setBlurMasks] = useState<Array<{ id: string; x: number; y: number; width: number; height: number }>>([]);
   const [jobId, setJobId] = useState("");
   const [jobStatus, setJobStatus] = useState("");
   const [jobProgress, setJobProgress] = useState(0);
@@ -54,6 +65,13 @@ export default function AIRecapTimelineStudio() {
     setPreviewUrl(url);
     return () => URL.revokeObjectURL(url);
   }, [file]);
+
+  useEffect(() => {
+    if (!logoFile) { setLogoPreviewUrl(""); return; }
+    const url = URL.createObjectURL(logoFile);
+    setLogoPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [logoFile]);
 
   useEffect(() => {
     if (!jobId || jobStatus === "completed" || jobStatus === "failed") return;
@@ -127,6 +145,8 @@ export default function AIRecapTimelineStudio() {
 
   async function exportProject() {
     if (!video) return;
+    const selectedElevenLabsId = voice === "elevenlabs:myvoice1" ? myVoice1Id : voice === "elevenlabs:myvoice2" ? myVoice2Id : voice === "elevenlabs:custom" ? customVoiceId : "";
+    if (voice.startsWith("elevenlabs:") && !/^[A-Za-z0-9_-]{8,64}$/.test(selectedElevenLabsId)) { setJobMessage("ရွေးထားသော ElevenLabs Voice အတွက် မှန်ကန်သည့် Voice ID ထည့်ပါ။"); return; }
     if (!narration.trim()) { setJobMessage("မြန်မာဇာတ်ကြောင်းစာသား ထည့်ပါ။"); return; }
     if (!generatedCues.length) { setJobMessage("စာကြောင်း ၂၀၀ အထိသာ Export လုပ်နိုင်ပါတယ်။"); return; }
     const normalized = (s: string) => s.normalize("NFC").replace(/[\s\p{P}\p{S}]/gu, "");
@@ -135,14 +155,27 @@ export default function AIRecapTimelineStudio() {
     }
     setExported(null); setJobStatus("starting"); setJobMessage("");
     try {
+      let audioAssetIds: string[] = [];
+      let logoAssetId: string | null = null;
+      if (narrationAudioFiles.length || logoFile) {
+        const assets = new FormData();
+        narrationAudioFiles.forEach(item => assets.append("narrationAudio", item));
+        if (logoFile) assets.append("logo", logoFile);
+        const uploadResponse = await fetch("/api/recap-assets", { method: "POST", body: assets });
+        const uploaded = await uploadResponse.json();
+        if (!uploadResponse.ok) throw new Error(uploaded.error || "Narration Audio / Logo Upload မအောင်မြင်ပါ။");
+        audioAssetIds = (uploaded.audioAssets || []).map((item: { id: string }) => item.id);
+        logoAssetId = uploaded.logoAsset?.id || null;
+      }
       const response = await fetch(`/api/videos/${video.id}/recap-export`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           segments: [{ start: 0, end: video.duration }],
           narrationText: narration.trim(), subtitles: generatedCues,
-          voice, speed, volume, aspectRatio: aspect, outputSize: Number(resolution),
+          voice, voiceId: voice === "elevenlabs:myvoice1" ? myVoice1Id : voice === "elevenlabs:myvoice2" ? myVoice2Id : voice === "elevenlabs:custom" ? customVoiceId : "", voiceTone, speed, volume, audioAssetIds, logoAssetId,
+          logoWidth, logoX, logoY, aspectRatio: aspect, outputSize: Number(resolution),
           subtitleFontSize: subtitleSize, subtitlePosition: subtitleY,
-          watermark, watermarkSize, watermarkX, watermarkY
+          watermark, watermarkSize, watermarkX, watermarkY, blurMasks: blurMasks.map(({ x, y, width, height }) => ({ x, y, width, height }))
         })
       });
       const data = await response.json();
@@ -156,8 +189,8 @@ export default function AIRecapTimelineStudio() {
 
   const sectionTitle = (number: string, title: string, note: string) => <div style={{ display: "flex", gap: 12, alignItems: "center", marginBottom: 16 }}><span style={{ width: 36, height: 36, display: "grid", placeItems: "center", borderRadius: 10, background: "#2b1720", color: "#ff6572", fontWeight: 800 }}>{number}</span><div><h2 style={{ margin: 0, fontSize: 16 }}>{title}</h2><p style={{ margin: "4px 0 0", color: "#999cab", fontSize: 10 }}>{note}</p></div></div>;
 
-  return <div className="cv-page cv-studio cv-recap-page" style={{ maxWidth: 980 }}>
-    <div className="cv-page-heading"><span className="cv-kicker"><Film size={14}/> AI VIDEO PRODUCTION</span><h1 style={{ fontSize: "clamp(30px,6vw,46px)" }}>AI Recap Studio</h1><p className="cv-muted">Upload one video, add narration and subtitles, set the design, then export one MP4.</p></div>
+  return <div className="cv-page cv-studio cv-timeline-page" style={{ maxWidth: 980 }}>
+    <div className="cv-page-heading"><span className="cv-kicker"><Film size={14}/> AI VIDEO PRODUCTION</span><h1 style={{ fontSize: "clamp(30px,6vw,46px)" }}>AI Recap Production Studio</h1><p className="cv-muted">Add your video, full narration audio, voice tone, logo and subtitles, then export one complete MP4.</p></div>
 
     <section style={panel}>
       {sectionTitle("01", "Import & Live Preview", "MP4 / MOV / M4V / WebM / MKV · အများဆုံး 50 MB")}
@@ -167,14 +200,18 @@ export default function AIRecapTimelineStudio() {
       {previewUrl && <div ref={previewRef} style={{ position: "relative", width: "100%", maxWidth: 560, margin: "16px auto 0", aspectRatio: aspect.replace(":", "/"), background: "#000", overflow: "hidden", borderRadius: 12, border: "1px solid #ffffff22" }}>
         <video ref={videoRef} src={previewUrl} controls playsInline style={{ width: "100%", height: "100%", objectFit: "cover" }}/>
         <div onPointerDown={e => dragOverlay(e, "subtitle")} style={{ position: "absolute", left: "50%", bottom: `${subtitleY}%`, transform: "translate(-50%,50%)", maxWidth: "90%", padding: "3px 7px", color: "white", background: "#000a", fontSize: subtitleSize, textAlign: "center", lineHeight: 1.35, cursor: "move", touchAction: "none", userSelect: "none", border: "1px dashed #ff6471", textShadow: "0 1px 3px #000" }}>{generatedCues[0]?.text || "စာတန်းကို ဒီမှာရွှေ့ပါ"}</div>
+        {logoPreviewUrl && <img src={logoPreviewUrl} alt="Export logo preview" style={{ position: "absolute", width: `${logoWidth}%`, maxHeight: "30%", objectFit: "contain", left: `${logoX}%`, top: `${logoY}%`, transform: "translate(-50%,-50%)", pointerEvents: "none" }}/>}
         {watermark.trim() && <div onPointerDown={e => dragOverlay(e, "watermark")} style={{ position: "absolute", left: `${watermarkX}%`, bottom: `${watermarkY}%`, transform: "translate(-50%,50%)", color: "white", fontWeight: 800, fontSize: watermarkSize, textShadow: "0 1px 4px #000", cursor: "move", touchAction: "none", userSelect: "none", border: "1px dashed #ff6471", padding: 4 }}>{watermark}</div>}
+        {blurMasks.map((mask, index) => <div key={mask.id} style={{ position: "absolute", left: `${mask.x}%`, top: `${mask.y}%`, width: `${mask.width}%`, height: `${mask.height}%`, background: "#7779", backdropFilter: "blur(8px)", border: "2px dashed #ff6471", boxSizing: "border-box", pointerEvents: "none" }}><small style={{ color: "white", background: "#000b", padding: "1px 4px" }}>Mask {index + 1}</small></div>)}
       </div>}
       {message && <p className="cv-import-message" role="status">{message}</p>}
-      <p className="cv-tool-note">Preview ပေါ်က စာတန်းနဲ့ Watermark ကို လက်နဲ့ဆွဲရွှေ့နိုင်ပါတယ်။ Export မှာလည်း ဒီ Position နဲ့ Size ကို အသုံးပြုရန် ချိတ်ဆက်ထားပါတယ်။</p>
+      <p className="cv-tool-note">Preview မှာ Subtitle၊ Logo နဲ့ Watermark ကို စစ်ဆေးနိုင်ပါတယ်။ Export မှာလည်း သတ်မှတ်ထားတဲ့ Position နဲ့ Size ကို အသုံးပြုပါတယ်။</p>
     </section>
 
     <section style={panel}>
       {sectionTitle("02", "Narration & Subtitle", "Narration အသံ၊ Speed၊ Volume နဲ့ စာတန်းကို ချိန်ညှိပါ")}
+      <label className="cv-upload-zone cv-subtitle-upload"><AudioLines size={20}/><strong>Upload narration audio (MP3 / WAV / M4A)</strong><span>ဖိုင်များစွာရွေးနိုင်ပြီး ရွေးထားသည့်အစဉ်အတိုင်း Export ထုတ်ပါမယ်</span><input type="file" accept="audio/mpeg,audio/mp3,audio/wav,audio/x-wav,audio/mp4,audio/m4a,.mp3,.wav,.m4a,.aac" multiple onChange={e => setNarrationAudioFiles(Array.from(e.target.files || []))}/></label>
+      {narrationAudioFiles.length > 0 && <p className="cv-tool-note">{narrationAudioFiles.length} audio files selected · {narrationAudioFiles.map(x => x.name).join(" → ")}</p>}
       <label className="cv-field-label">မြန်မာဇာတ်ကြောင်းစာသား</label>
       <textarea className="cv-script-editor" value={narration} onChange={e => { setNarration(e.target.value); setSubtitleCues([]); }} placeholder="ဇာတ်ကြောင်းစာသားကို ဒီမှာထည့်ပါ။" />
       <label className="cv-upload-zone cv-subtitle-upload"><Subtitles size={20}/><strong>Import TXT / SRT / VTT</strong><span>Subtitle သို့မဟုတ် Narration Script ထည့်ပါ</span><input type="file" accept=".txt,.srt,.vtt,text/plain,text/vtt,application/x-subrip" onChange={e => {
@@ -187,11 +224,15 @@ export default function AIRecapTimelineStudio() {
         }; reader.readAsText(chosen);
       }}/></label>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(150px,1fr))", gap: 12, marginTop: 14 }}>
-        <label className="cv-field-label">Narration Voice<select style={field} value={voice} onChange={e => setVoice(e.target.value)}><option value="my-MM-ThihaNeural">Thiha · Myanmar</option><option value="it-IT-GiuseppeMultilingualNeural">Giuseppe · Multilingual</option></select></label>
+        <label className="cv-field-label">Narration Voice<select style={field} value={voice} onChange={e => setVoice(e.target.value)}><option value="my-MM-ThihaNeural">Thiha · Myanmar</option><option value="it-IT-GiuseppeMultilingualNeural">Giuseppe · Multilingual</option><option value="gemini:charon">Gemini Charon</option><option value="elevenlabs:myvoice1">ElevenLabs · My Voice 1</option><option value="elevenlabs:myvoice2">ElevenLabs · My Voice 2</option><option value="elevenlabs:custom">ElevenLabs · Custom Voice ID</option></select></label>
+        <label className="cv-field-label">Voice Tone<select style={field} value={voiceTone} onChange={e => setVoiceTone(e.target.value)}><option value="neutral">Normal</option><option value="happy">Happy · ပျော်ရွှင်သံ</option><option value="sad">Sad · ဝမ်းနည်းသံ</option><option value="angry">Angry · ဒေါသသံ</option><option value="fearful">Fearful · ကြောက်ရွံ့သံ</option><option value="excited">Excited · စိတ်လှုပ်ရှားသံ</option><option value="surprised">Surprised · အံ့ဩသံ</option><option value="serious">Serious · လေးနက်သံ</option><option value="deep">Deep · အသံနက်</option><option value="calm">Calm · အေးဆေးသံ</option><option value="whispering">Whispering · တိုးတိုးသံ</option><option value="crying">Crying · ငိုသံ</option><option value="suspenseful">Suspenseful · သည်းထိတ်ရင်ဖိုသံ</option><option value="mysterious">Mysterious · လျှို့ဝှက်ဆန်းကြယ်သံ</option><option value="confident">Confident · ယုံကြည်မှုရှိသံ</option><option value="sarcastic">Sarcastic · သရော်သံ</option><option value="romantic">Romantic · နူးညံ့ကြင်နာသံ</option><option value="disgusted">Disgusted · ရွံရှာသံ</option><option value="urgent">Urgent · အရေးတကြီးသံ</option><option value="dramatic">Dramatic · ဇာတ်လမ်းဆန်သံ</option></select></label>
         <label className="cv-field-label">Voice Speed · {speed.toFixed(2)}×<input style={field} type="range" min="0.75" max="1.25" step="0.05" value={speed} onChange={e => setSpeed(Number(e.target.value))}/></label>
         <label className="cv-field-label">Voice Volume · {Math.round(volume * 100)}%<input style={field} type="range" min="0.5" max="1.5" step="0.05" value={volume} onChange={e => setVolume(Number(e.target.value))}/></label>
       </div>
-      <p className="cv-tool-note">{generatedCues.length} narration/subtitle cues · အသံရွေးချယ်မှုကို Export အထိ ပို့ပေးပါတယ်။ Provider မရနိုင်ပါက Export မှာ Error ပြပါမယ်။</p>
+      {voice === "elevenlabs:myvoice1" && <label className="cv-field-label">My Voice 1 · ElevenLabs Voice ID<input style={field} value={myVoice1Id} onChange={e => setMyVoice1Id(e.target.value.trim())} placeholder="Enter your saved ElevenLabs Voice ID"/></label>}
+      {voice === "elevenlabs:myvoice2" && <label className="cv-field-label">My Voice 2 · ElevenLabs Voice ID<input style={field} value={myVoice2Id} onChange={e => setMyVoice2Id(e.target.value.trim())} placeholder="Enter your saved ElevenLabs Voice ID"/></label>}
+      {voice === "elevenlabs:custom" && <label className="cv-field-label">Custom Voice ID<input style={field} value={customVoiceId} onChange={e => setCustomVoiceId(e.target.value.trim())} placeholder="Enter ElevenLabs Voice ID"/></label>}
+      <p className="cv-tool-note">{generatedCues.length} narration/subtitle cues · Voice Tone၊ Speed နဲ့ Volume ကို Export Audio Processing မှာ အသုံးပြုပါတယ်။</p>
     </section>
 
     <section style={panel}>
@@ -202,6 +243,13 @@ export default function AIRecapTimelineStudio() {
         <label className="cv-field-label">Subtitle Size · {subtitleSize}<input style={field} type="range" min="14" max="42" value={subtitleSize} onChange={e => setSubtitleSize(Number(e.target.value))}/></label>
         <label className="cv-field-label">Subtitle Vertical Position · {subtitleY}%<input style={field} type="range" min="2" max="40" value={subtitleY} onChange={e => setSubtitleY(Number(e.target.value))}/></label>
       </div>
+      <label className="cv-upload-zone cv-subtitle-upload"><ImageIcon size={20}/><strong>{logoFile?.name || "Upload channel logo"}</strong><span>PNG / JPG / WebP · Export မှာပါဝင်မည့် Logo</span><input type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" onChange={e => setLogoFile(e.target.files?.[0] || null)}/></label>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(140px,1fr))", gap: 12, marginTop: 10 }}>
+        <label className="cv-field-label">Logo Width · {logoWidth}%<input style={field} type="range" min="5" max="60" value={logoWidth} onChange={e => setLogoWidth(Number(e.target.value))}/></label>
+        <label className="cv-field-label">Logo X · {logoX}%<input style={field} type="range" min="3" max="97" value={logoX} onChange={e => setLogoX(Number(e.target.value))}/></label>
+        <label className="cv-field-label">Logo Y · {logoY}%<input style={field} type="range" min="3" max="97" value={logoY} onChange={e => setLogoY(Number(e.target.value))}/></label>
+      </div>
+      <div style={{ marginTop: 18, padding: 14, border: "1px solid #ffffff24", borderRadius: 12 }}><div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}><strong>Blur Box / Mask</strong><button type="button" style={button} onClick={() => setBlurMasks(items => items.length >= 8 ? items : [...items, { id: crypto.randomUUID(), x: 35, y: 35, width: 25, height: 18 }])} disabled={blurMasks.length >= 8}><Plus size={14}/> Add Mask</button></div><p className="cv-tool-note">Preview ထဲမှာ ဖုံးကွယ်လိုသည့်နေရာများကို Mask အများဆုံး ၈ ခု သတ်မှတ်နိုင်သည်။ Export တွင်လည်း Blur လုပ်မည်။</p>{blurMasks.map((mask, index) => <div key={mask.id} style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(100px,1fr))", gap: 8, alignItems: "end", marginTop: 10 }}><strong style={{ fontSize: 11 }}>Mask {index + 1}</strong>{(["x","y","width","height"] as const).map(key => <label className="cv-field-label" key={key}>{key.toUpperCase()} · {mask[key]}%<input style={field} type="number" min={key === "width" || key === "height" ? 3 : 0} max="100" value={mask[key]} onChange={e => setBlurMasks(items => items.map(item => item.id === mask.id ? { ...item, [key]: Math.max(0, Math.min(100, Number(e.target.value) || 0)) } : item))}/></label>)}<button type="button" style={{ ...button, background: "#66313a" }} onClick={() => setBlurMasks(items => items.filter(item => item.id !== mask.id))}><Trash2 size={14}/> Remove</button></div>)}</div>
       <label className="cv-field-label">Watermark Text</label><input style={field} value={watermark} onChange={e => setWatermark(e.target.value)} placeholder="ကိုယ့် Channel နာမည် ထည့်နိုင်ပါတယ်"/>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(140px,1fr))", gap: 12, marginTop: 10 }}>
         <label className="cv-field-label">Watermark Size · {watermarkSize}<input style={field} type="range" min="10" max="48" value={watermarkSize} onChange={e => setWatermarkSize(Number(e.target.value))}/></label>
@@ -211,7 +259,7 @@ export default function AIRecapTimelineStudio() {
     </section>
 
     <section style={panel}>
-      {sectionTitle("04", "AI-Assisted Export", "Video + narration + subtitle layout + output format ကို MP4 တစ်ဖိုင်တည်းထုတ်ပါ")}
+      {sectionTitle("04", "AI-Assisted Export", "Full video + all narration audio + voice tone + logo + subtitle ကို MP4 တစ်ဖိုင်တည်းထုတ်ပါ")}
       <button style={button} onClick={exportProject} disabled={!video || !narration.trim() || jobStatus === "processing" || jobStatus === "starting"}><Scissors size={15}/>{jobStatus === "processing" || jobStatus === "starting" ? "Rendering…" : "Export final recap MP4"}</button>
       {(jobStatus === "processing" || jobStatus === "starting") && <div className="cv-transfer-progress"><div><span><span className="cv-spinner"/> FFmpeg Render</span><strong>{jobProgress}%</strong></div><progress max="100" value={jobProgress}/></div>}
       {jobMessage && <p className="cv-import-message" role="status">{jobMessage}</p>}
