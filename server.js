@@ -1758,7 +1758,22 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       narrationDuration = narrationOffsetMs / 1000;
     }
 
-    const outputDuration = Math.max(totalDuration, narrationDuration);
+    let soundEffectEndSeconds = 0;
+    for (let index = 0; index < audioAssets.length; index += 1) {
+      const settings = audioTrackSettings[index];
+      if (settings?.kind === "sfx") {
+        const effectDuration = Number(await run("ffprobe", [
+          "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", audioAssets[index].path
+        ]));
+        if (!Number.isFinite(effectDuration) || effectDuration <= 0) throw new Error("Sound effect track " + (index + 1) + " has no measurable duration.");
+        soundEffectEndSeconds = Math.max(soundEffectEndSeconds, (settings.startSeconds ?? 0) + effectDuration);
+      }
+      if (settings?.kind === "bgm" && (settings.startSeconds ?? 0) >= Math.max(totalDuration, narrationDuration)) {
+        throw new Error("Background music must start before the end of the video or narration timeline.");
+      }
+    }
+    const outputDuration = Math.max(totalDuration, narrationDuration, soundEffectEndSeconds);
+    if (outputDuration > 3600) throw new Error("Final video and audio timeline cannot exceed 60 minutes.");
     if (narrationDuration > totalDuration + 0.25) console.info("[recap-export] Extending final video to preserve the complete narration", jobId, "video", totalDuration.toFixed(3), "audio", narrationDuration.toFixed(3));
     const minimumVoiceCoverage = Number(process.env.RECAP_MIN_VOICE_COVERAGE) || 0.75;
     const voiceCoverage = narrationDuration / totalDuration;
