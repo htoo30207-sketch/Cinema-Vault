@@ -60,6 +60,7 @@ export default function StudioPage() {
   const [chatGptImportMessage, setChatGptImportMessage] = useState("");
   const [ttsGenerating, setTtsGenerating] = useState(false);
   const [ttsVoice, setTtsVoice] = useState("my-MM-ThihaNeural");
+  const [ttsTone, setTtsTone] = useState("neutral");
   const [elevenLabsVoiceId, setElevenLabsVoiceId] = useState("IKne3meq5aSn9XLyUdCD");
   const [ttsUrl, setTtsUrl] = useState("");
   const [ttsImportedFileName, setTtsImportedFileName] = useState("");
@@ -418,7 +419,7 @@ export default function StudioPage() {
     try {
       const response = await fetch("/api/tts", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: script.trim(), voice: ttsVoice === "elevenlabs:custom" ? "elevenlabs:" + elevenLabsVoiceId.trim() : ttsVoice })
+        body: JSON.stringify({ text: script.trim(), voice: ttsVoice === "elevenlabs:custom" ? "elevenlabs:" + elevenLabsVoiceId.trim() : ttsVoice, tone: ttsTone })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "TTS generation failed.");
@@ -612,6 +613,30 @@ export default function StudioPage() {
         <option value="it-IT-GiuseppeMultilingualNeural">Giusepp · it-IT-GiuseppeMultilingualNeural</option>
         <optgroup label="ElevenLabs · Eleven v4"><option value="elevenlabs:IKne3meq5aSn9XLyUdCD">My Voice 1</option><option value="elevenlabs:iP95p4xoKVk53GoZ742B">My Voice 2</option><option value="elevenlabs:custom">Custom Voice ID</option></optgroup>
       </select>
+      <label className="cv-field-label" htmlFor="cv-tts-tone-select">Voice Tone · အသံအမူအရာ</label>
+      <select id="cv-tts-tone-select" className="cv-field" value={ttsTone} onChange={event => setTtsTone(event.target.value)}>
+        <option value="neutral">Neutral · သာမန်တည်ငြိမ်သောအသံ</option>
+        <option value="happy">Happy · ပျော်ရွှင်သောအသံ</option>
+        <option value="sad">Sad · ဝမ်းနည်းသောအသံ</option>
+        <option value="angry">Angry · ဒေါသထွက်သောအသံ</option>
+        <option value="fearful">Fearful · ကြောက်ရွံ့သောအသံ</option>
+        <option value="excited">Excited · စိတ်လှုပ်ရှားတက်ကြွသောအသံ</option>
+        <option value="surprised">Surprised · အံ့အားသင့်သောအသံ</option>
+        <option value="serious">Serious · အလေးအနက်ထားသောအသံ</option>
+        <option value="deep">Deep · အသံနက်နက်ဖြင့်ပြောခြင်း</option>
+        <option value="calm">Calm · အေးဆေးတည်ငြိမ်သောအသံ</option>
+        <option value="whispering">Whispering · တိုးတိုးလေးတီးတိုးပြောသောအသံ</option>
+        <option value="crying">Crying · ငိုသံပါသောအသံ</option>
+        <option value="suspenseful">Suspenseful · ရင်တထိတ်ထိတ်ဖြစ်စေသောအသံ</option>
+        <option value="mysterious">Mysterious · လျှို့ဝှက်ဆန်းကြယ်သောအသံ</option>
+        <option value="confident">Confident · ယုံကြည်မှုအပြည့်ရှိသောအသံ</option>
+        <option value="sarcastic">Sarcastic · သရော်လှောင်ပြောင်သောအသံ</option>
+        <option value="romantic">Romantic · ချစ်ခင်နူးညံ့သောအသံ</option>
+        <option value="disgusted">Disgusted · ရွံရှာမုန်းတီးသောအသံ</option>
+        <option value="urgent">Urgent · အရေးတကြီးပြောသောအသံ</option>
+        <option value="dramatic">Dramatic · ခံစားချက်ပြင်းပြင်းဖြင့် သရုပ်ဖော်ပြောသောအသံ</option>
+      </select>
+      <p className="cv-tool-note">Tone ၂၀ မျိုးကို ElevenLabs My Voice 1, My Voice 2 နှင့် Custom Voice ID တွင် အသုံးပြုနိုင်သည်။ Thiha / Giusepp Edge TTS တွင် Tone ပြောင်းလဲမှု မထောက်ပံ့ပါ။</p>
       <div className="cv-tts-voice"><strong>{ttsVoice.startsWith("elevenlabs:") ? "ElevenLabs · Eleven v4" : ttsVoice}</strong><span>{ttsVoice === "my-MM-ThihaNeural" ? "Thiha · Myanmar Burmese" : ttsVoice === "it-IT-GiuseppeMultilingualNeural" ? "Giusepp · Multilingual Neural" : "ElevenLabs · Eleven v4 · Burmese"}</span></div>
       {ttsVoice === "elevenlabs:custom" && <><label className="cv-field-label" htmlFor="cv-elevenlabs-voice-id">ElevenLabs Voice ID</label><input id="cv-elevenlabs-voice-id" className="cv-field" value={elevenLabsVoiceId} onChange={event => setElevenLabsVoiceId(event.target.value)} placeholder="Paste your ElevenLabs Voice ID" autoComplete="off" /><p className="cv-tool-note">Voice စာရင်း API မလိုဘဲ Voice ID ကို တိုက်ရိုက်သုံးပါတယ်။ Voice ID ကို ElevenLabs ထဲက ကိုယ်သုံးမယ့် Voice ရဲ့ Details မှာ ရယူပါ။</p></>}
       <p className="cv-tool-note">Generate audio from the current script. For reliable processing, each request supports up to 5,000 characters. Split longer scripts into chunks first.</p>
