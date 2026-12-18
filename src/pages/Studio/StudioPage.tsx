@@ -80,6 +80,7 @@ export default function StudioPage() {
   const [sourceText, setSourceText] = useState("");
   const [chatGptTranslationText, setChatGptTranslationText] = useState("");
   const [chatGptImportMessage, setChatGptImportMessage] = useState("");
+  const [sourceStatusMessage, setSourceStatusMessage] = useState("");
   const [ttsGenerating, setTtsGenerating] = useState(false);
   const [ttsVoice, setTtsVoice] = useState("my-MM-ThihaNeural");
   const [ttsTone, setTtsTone] = useState("neutral");
@@ -351,7 +352,8 @@ export default function StudioPage() {
       return combined.join("\n");
     });
     setChatGptTranslationText("");
-    setChatGptImportMessage(`မူရင်းစာသား ${clean.length} ကြောင်းကို Step 02 ထဲ ထည့်ပြီးပါပြီ။ ChatGPT အတွက် Copy လုပ်နိုင်ပါပြီ။`);
+    setSubtitleCues([]);
+    setSourceStatusMessage(`မူရင်းစာသား ${clean.length} ကြောင်းကို Step 02 ထဲ ထည့်ပြီးပါပြီ။ စာသားကို ပြန်စစ်ပြီး ChatGPT အတွက် Copy လုပ်ပါ။`);
   }
 
   async function copyOriginalForChatGPT() {
@@ -374,9 +376,9 @@ Return ONLY valid JSON in this exact structure: {"translations":[{"id":1,"text":
     };
     try {
       await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
-      setChatGptImportMessage(`မူရင်းစာကြောင်း ${originalLines.length} ကြောင်းကို ID 1 မှ ${originalLines.length} အထိ Copy လုပ်ပြီးပါပြီ။ ပြန်ရလာသော JSON ကို အောက်တွင် Paste လုပ်ပါ။`);
+      setSourceStatusMessage(`မူရင်းစာကြောင်း ${originalLines.length} ကြောင်းကို ID 1 မှ ${originalLines.length} အထိ Copy လုပ်ပြီးပါပြီ။ ChatGPT မှ JSON ပြန်ရလာလျှင် Step 03 တွင် Paste လုပ်ပါ။`);
     } catch {
-      setChatGptImportMessage("Clipboard ခွင့်ပြုချက်မရပါ။ မူရင်းစာသားကို ရွေးပြီး Copy လုပ်ပါ။");
+      setSourceStatusMessage("Clipboard ခွင့်ပြုချက်မရပါ။ မူရင်းစာသားကို ရွေးပြီး Copy လုပ်ပါ။");
     }
   }
 
@@ -419,8 +421,13 @@ Return ONLY valid JSON in this exact structure: {"translations":[{"id":1,"text":
 
       const output = Array.from({ length: expected }, (_, index) => byId.get(index + 1)!);
       setScript(output.join("\n"));
-      setSubtitleCues([]);
-      setChatGptImportMessage(`အောင်မြင်ပါပြီ။ ID 1 မှ ${expected} အထိ စာကြောင်းအားလုံး ပြန်ထည့်ပြီးပါပြီ။ မူရင်းစာသားကို မပြောင်းထားပါ။`);
+      const hasMatchingTiming = subtitleCues.length === expected;
+      if (hasMatchingTiming) {
+        setSubtitleCues(current => current.map((cue, index) => ({ ...cue, text: output[index] })));
+      } else if (subtitleCues.length > 0) {
+        setSubtitleCues([]);
+      }
+      setChatGptImportMessage(`အောင်မြင်ပါပြီ။ ID 1 မှ ${expected} အထိ ဘာသာပြန်စာသားကို Step 04 သို့ ထည့်ပြီးပါပြီ။ ${hasMatchingTiming ? "မူရင်း Subtitle အချိန်များကို ဘာသာပြန်စာသားနှင့် အစဉ်လိုက် ချိတ်ဆက်ထိန်းသိမ်းထားပါတယ်။" : "ကိုက်ညီသော မူရင်း Subtitle Timing မရှိသဖြင့် SRT ကို အချိန်အတိအကျဖြင့် မထုတ်နိုင်သေးပါ။"}`);
     } catch (error) {
       setChatGptImportMessage(error instanceof Error ? error.message : "JSON ကို ဖတ်မရပါ။ မူရင်း Script ကို မပြောင်းထားပါ။");
     }
@@ -560,7 +567,7 @@ Return ONLY valid JSON in this exact structure: {"translations":[{"id":1,"text":
     </section>
 
     <section className="cv-studio-panel">
-      <div className="cv-studio-step"><span>01</span><div><h2>Import original subtitles</h2><p>Import SRT/VTT subtitles or extract clearly verified original text with OCR/ASR</p></div></div>
+      <div className="cv-studio-step"><span>01</span><div><h2>Import original subtitles</h2><p>မူရင်း SRT/VTT ဖိုင်ကို ထည့်ပါ၊ သို့မဟုတ် Video ထဲက ဖတ်ရှင်းသောစာတန်းများကို OCR ဖြင့်၊ ကြားရှင်းသောစကားများကို ASR ဖြင့် ရယူပါ။ မသေချာသောစာသားကို အတည်မပြုဘဲ မထည့်ပါနှင့်။</p></div></div>
       <label className="cv-upload-zone cv-subtitle-upload">
         <Subtitles size={22}/><strong>Choose subtitle file</strong><span>.srt or .vtt · maximum 5 MB</span>
         <input type="file" accept=".srt,.vtt,text/vtt,application/x-subrip" onChange={e => handleSubtitleFile(e.target.files?.[0])}/>
@@ -591,16 +598,16 @@ Return ONLY valid JSON in this exact structure: {"translations":[{"id":1,"text":
     <section className="cv-studio-panel">
       <div className="cv-studio-step"><span>02</span><div><h2>Prepare your script</h2><p>စစ်ဆေးအတည်ပြုပြီးသော မူရင်းစာသားကို အစဉ်လိုက် ပြင်ဆင်ပါ</p></div></div>
       <label className="cv-field-label" htmlFor="cv-source-text">မူရင်းဇာတ်လမ်းစာသား (တရုတ်စာ / အခြားဘာသာ)</label>
+      <textarea id="cv-source-text" className="cv-script-editor" value={sourceText} onChange={e => { setSourceText(e.target.value); setSubtitleCues([]); setChatGptTranslationText(""); setSourceStatusMessage("မူရင်းစာသား ပြောင်းလဲထားသောကြောင့် ယခင် Subtitle Timing နှင့် JSON ကို ရှင်းလင်းထားပါတယ်။"); }} placeholder="Step 01 မှ ရရှိသော မူရင်းစာသားကို ဒီနေရာမှာ စစ်ဆေးပြင်ဆင်ပါ..." />
       <label className="cv-field-label" htmlFor="cv-script-style">ChatGPT ဘာသာပြန်မည့် Script Style</label>
       <select id="cv-script-style" className="cv-script-editor" value={scriptStyle} onChange={e => setScriptStyle(e.target.value as ScriptStyleKey)}>
         {Object.entries(SCRIPT_STYLES).map(([key, style]) => <option key={key} value={key}>{style.label}</option>)}
       </select>
       <p className="cv-tool-note">ရွေးချယ်ထားသော Style ကို ChatGPT အတွက် Copy လုပ်မည့် Prompt ထဲသို့ ထည့်ပေးမည်။ Step 03 မှ JSON ထည့်သွင်းမှုနှင့် မူရင်းစာသားကို မပြောင်းပါ။</p>
-      <textarea id="cv-source-text" className="cv-script-editor" value={sourceText} onChange={e => { setSourceText(e.target.value); setChatGptImportMessage(""); }} placeholder="Step 01 မှ ရရှိသော မူရင်းစာသားကို ဒီနေရာမှာ စစ်ဆေးပြင်ဆင်ပါ..." />
       <div className="cv-tool-actions">
         <button className="cv-button cv-button--secondary" onClick={copyOriginalForChatGPT} disabled={!sourceText.trim()}><Copy size={15}/> ChatGPT အတွက် မူရင်း Script Copy</button>
       </div>
-      {chatGptImportMessage && <p className="cv-import-message" role="status">{chatGptImportMessage}</p>}
+      {sourceStatusMessage && <p className="cv-import-message" role="status">{sourceStatusMessage}</p>}
     </section>
 
     <section className="cv-studio-panel">
@@ -611,7 +618,7 @@ Return ONLY valid JSON in this exact structure: {"translations":[{"id":1,"text":
         <button className="cv-button cv-button--primary" onClick={importChatGPTTranslation} disabled={!sourceText.trim() || !chatGptTranslationText.trim()}>JSON ဘာသာပြန်စာသားကို အတည်ပြုပြီး ထည့်မည်</button>
       </div>
       {chatGptImportMessage && <p className="cv-import-message" role="status">{chatGptImportMessage}</p>}
-      <p className="cv-tool-note">ID အားလုံးမှန်ကန်ပြီး မူရင်းစာကြောင်းအရေအတွက်နှင့် ကိုက်ညီမှသာ Step 04 သို့ ထည့်သွင်းမည်။ ID ပျောက်ခြင်း၊ ထပ်ခြင်း၊ စာသားလွတ်ခြင်းရှိပါက မူရင်းစာသားကို မပြောင်းပါ။</p>
+      <p className="cv-tool-note">Step 02 မှ Copy လုပ်ထားသော မူရင်းစာကြောင်းအရေအတွက်နှင့် ID အားလုံး ကိုက်ညီမှသာ Step 04 သို့ ထည့်သွင်းမည်။ ID ပျောက်ခြင်း၊ ထပ်ခြင်း၊ စာသားလွတ်ခြင်း သို့မဟုတ် မြန်မာစာမဟုတ်ခြင်းရှိပါက မူရင်းစာသားနှင့် လက်ရှိ Script ကို မပြောင်းပါ။ မူရင်း Subtitle Timing အရေအတွက်လည်း ကိုက်ညီပါက ဘာသာပြန်စာသားနှင့် အလိုအလျောက် ချိတ်ဆက်ထိန်းသိမ်းမည်။</p>
     </section>
 
     <section className="cv-studio-panel">
