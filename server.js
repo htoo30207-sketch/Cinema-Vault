@@ -1095,7 +1095,11 @@ app.post("/api/tts", async (req, res) => {
   const voice = typeof req.body?.voice === "string" ? req.body.voice : "my-MM-ThihaNeural";
   const tone = typeof req.body?.tone === "string" ? req.body.tone : "neutral";
   const toneTag = TTS_TONE_TAGS[tone];
+  const speed = Number(req.body?.speed ?? 1);
+  const volume = Number(req.body?.volume ?? 1);
   if (typeof toneTag !== "string") return res.status(400).json({ error: "Unsupported Voice Tone." });
+  if (!Number.isFinite(speed) || speed < 0.75 || speed > 1.25) return res.status(400).json({ error: "Voice Speed သည် 0.75× မှ 1.25× အတွင်း ဖြစ်ရပါမယ်။" });
+  if (!Number.isFinite(volume) || volume < 0.5 || volume > 1.5) return res.status(400).json({ error: "Voice Volume သည် 50% မှ 150% အတွင်း ဖြစ်ရပါမယ်။" });
   const isElevenLabsVoice = voice.startsWith("elevenlabs:");
   const isGeminiVoice = voice === "gemini:charon";
   const voiceId = isElevenLabsVoice ? voice.slice("elevenlabs:".length) : "";
@@ -1107,15 +1111,33 @@ app.post("/api/tts", async (req, res) => {
   if (isElevenLabsVoice && !getElevenLabsApiKey()) return res.status(503).json({ error: "ElevenLabs API key မထည့်ရသေးပါ။" });
   if (isGeminiVoice && !process.env.GEMINI_API_KEY) return res.status(503).json({ error: "Gemini API key မထည့်ရသေးပါ။ Railway Variables ထဲက GEMINI_API_KEY ကို စစ်ပါ။" });
 
-
   const chunks = splitTtsText(text, isElevenLabsVoice || isGeminiVoice ? 1800 : 4500);
   const filename = randomUUID() + ".mp3";
   const outputPath = path.join(OUTPUT_DIR, filename);
   const workDir = path.join(OUTPUT_DIR, randomUUID());
+  const rawOutputPath = path.join(workDir, "combined-raw.mp3");
   const chunkPaths = [];
+  const job = {
+    id: randomUUID(), type: "tts", status: "processing", progress: 0,
+    stage: "starting", completedChunks: 0, totalChunks: chunks.length,
+    createdAt: Date.now(), updatedAt: Date.now()
+  };
   try {
-    mkdirSync(workDir, { recursive: true });
-    await enqueueProcessing(async () => {
+    await saveJob(job);
+  } catch (error) {
+    return res.status(503).json({ error: "အသံထုတ်လုပ်မှု အခြေအနေကို သိမ်းဆည်းမရပါ။ " + (error.message || "") });
+  }
+  res.status(202).json({ jobId: job.id });
+
+  const updateTtsJob = async (patch) => {
+    Object.assign(job, patch, { updatedAt: Date.now() });
+    await updateJob(job);
+  };
+
+  void enqueueProcessing(async () => {
+    try {
+      mkdirSync(workDir, { recursive: true });
+      await updateTtsJob({ stage: "generating", progress: 2 });
       for (let index = 0; index < chunks.length; index++) {
         const chunkPath = path.join(workDir, "part-" + String(index + 1).padStart(4, "0") + (isGeminiVoice ? ".wav" : ".mp3"));
         if (isGeminiVoice) {
@@ -1140,30 +1162,54 @@ app.post("/api/tts", async (req, res) => {
           if (!(await stat(chunkPath)).size) throw new Error("Edge TTS audio အပိုင်း " + (index + 1) + " ဗလာဖြစ်နေပါတယ်။");
         }
         chunkPaths.push(chunkPath);
+        await updateTtsJob({ completedChunks: index + 1, progress: Math.min(82, 2 + Math.round(((index + 1) / chunks.length) * 80)), stage: "generating" });
         console.info("[tts] Generated chunk", index + 1, "of", chunks.length);
       }
+
+      await updateTtsJob({ stage: "joining", progress: 86 });
       if (isGeminiVoice) {
         if (chunkPaths.length === 1) {
-          await run("ffmpeg", ["-y", "-i", chunkPaths[0], "-codec:a", "libmp3lame", "-q:a", "2", outputPath], { timeoutMs: 10 * 60 * 1000 });
+          await run("ffmpeg", ["-y", "-i", chunkPaths[0], "-codec:a", "libmp3lame", "-q:a", "2", rawOutputPath], { timeoutMs: 10 * 60 * 1000 });
         } else {
-          await joinTtsChunks(chunkPaths, outputPath, workDir);
+          await joinTtsChunks(chunkPaths, rawOutputPath, workDir);
         }
-      } else if (chunkPaths.length === 1) await rename(chunkPaths[0], outputPath);
-      else await joinTtsChunks(chunkPaths, outputPath, workDir);
-    }, "chunked " + voice + " TTS");
-    const info = await stat(outputPath);
-    await enqueueProcessing(() => persistGeneratedAsset(filename, "tts-audio", "audio/mpeg"));
-    return res.status(201).json({ audio: { filename, voice, size: info.size, url: "/media/" + filename, chunks: chunks.length } });
-  } catch (error) {
-    await unlink(outputPath).catch(() => {});
-    console.error("[tts] Chunked generation failed", error.message || error);
-    return res.status(502).json({ error: error.message || "Could not generate selected voice audio." });
-  } finally {
-    const { rm } = await import("node:fs/promises");
-    await rm(workDir, { recursive: true, force: true }).catch(() => {});
-  }
-});
+      } else if (chunkPaths.length === 1) {
+        await rename(chunkPaths[0], rawOutputPath);
+      } else {
+        await joinTtsChunks(chunkPaths, rawOutputPath, workDir);
+      }
+      if (!(await stat(rawOutputPath)).size) throw new Error("Combined narration audio is empty.");
 
+      await updateTtsJob({ stage: "adjusting", progress: 92 });
+      const filters = [];
+      if (Math.abs(speed - 1) > 0.001) filters.push("atempo=" + speed.toFixed(2));
+      if (Math.abs(volume - 1) > 0.001) filters.push("volume=" + volume.toFixed(2));
+      const ffmpegArgs = ["-y", "-i", rawOutputPath];
+      if (filters.length) ffmpegArgs.push("-filter:a", filters.join(","));
+      ffmpegArgs.push("-codec:a", "libmp3lame", "-q:a", "2", outputPath);
+      await run("ffmpeg", ffmpegArgs, { timeoutMs: 10 * 60 * 1000 });
+      if (!(await stat(outputPath)).size) throw new Error("Adjusted narration audio is empty.");
+
+      await updateTtsJob({ stage: "saving", progress: 97 });
+      const info = await stat(outputPath);
+      await enqueueProcessing(() => persistGeneratedAsset(filename, "tts-audio", "audio/mpeg"));
+      await updateTtsJob({
+        status: "completed", stage: "completed", progress: 100,
+        audio: { filename, voice, size: info.size, url: "/media/" + filename, chunks: chunks.length, speed, volume }
+      });
+      console.info("[tts] Completed job", job.id, "voice", voice, "chunks", chunks.length, "speed", speed, "volume", volume);
+    } catch (error) {
+      await unlink(outputPath).catch(() => {});
+      console.error("[tts] Chunked generation failed", error.message || error);
+      await updateTtsJob({ status: "failed", stage: "failed", error: error.message || "Could not generate selected voice audio." }).catch(updateError => console.error("[tts] Could not save failed job state", updateError.message || updateError));
+    } finally {
+      const { rm } = await import("node:fs/promises");
+      await rm(workDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }, "chunked " + voice + " TTS").catch(async error => {
+    await updateTtsJob({ status: "failed", stage: "failed", error: error.message || "Could not queue voice generation." }).catch(() => {});
+  });
+});
 app.get("/api/extraction/status", (_req, res) => {
   const translation = translationProviders();
   res.set("Cache-Control", "no-store").json({
