@@ -185,7 +185,7 @@ export default function AIRecapTimelineStudio() {
   const sectionTitle = (number: string, title: string, note: string) => <div style={{ display: "flex", gap: 12, alignItems: "center", marginBottom: 16 }}><span style={{ width: 36, height: 36, display: "grid", placeItems: "center", borderRadius: 10, background: "#2b1720", color: "#ff6572", fontWeight: 800 }}>{number}</span><div><h2 style={{ margin: 0, fontSize: 16 }}>{title}</h2><p style={{ margin: "4px 0 0", color: "#999cab", fontSize: 10 }}>{note}</p></div></div>;
 
   return <div className="cv-page cv-studio cv-timeline-page" style={{ maxWidth: 980 }}>
-    <div className="cv-page-heading"><span className="cv-kicker"><Film size={14}/> AI VIDEO PRODUCTION</span><h1 style={{ fontSize: "clamp(30px,6vw,46px)" }}>AI Recap Timeline Studio</h1><p className="cv-muted">Add your video, full narration audio, voice tone, logo and subtitles, then export one complete MP4.</p></div>
+    <div className="cv-page-heading"><span className="cv-kicker"><Film size={14}/> AI VIDEO PRODUCTION</span><h1 style={{ fontSize: "clamp(30px,6vw,46px)" }}>AI Recap Production Studio</h1><p className="cv-muted">Add your video, full narration audio, voice tone, logo and subtitles, then export one complete MP4.</p></div>
 
     <section style={panel}>
       {sectionTitle("01", "Import & Live Preview", "MP4 / MOV / M4V / WebM / MKV · အများဆုံး 50 MB")}
@@ -199,11 +199,11 @@ export default function AIRecapTimelineStudio() {
         {watermark.trim() && <div onPointerDown={e => dragOverlay(e, "watermark")} style={{ position: "absolute", left: `${watermarkX}%`, bottom: `${watermarkY}%`, transform: "translate(-50%,50%)", color: "white", fontWeight: 800, fontSize: watermarkSize, textShadow: "0 1px 4px #000", cursor: "move", touchAction: "none", userSelect: "none", border: "1px dashed #ff6471", padding: 4 }}>{watermark}</div>}
       </div>}
       {message && <p className="cv-import-message" role="status">{message}</p>}
-      <p className="cv-tool-note">Preview ပေါ်က စာတန်းနဲ့ Watermark ကို လက်နဲ့ဆွဲရွှေ့နိုင်ပါတယ်။ Export မှာလည်း ဒီ Position နဲ့ Size ကို အသုံးပြုရန် ချိတ်ဆက်ထားပါတယ်။</p>
+      <p className="cv-tool-note">Preview မှာ Subtitle၊ Logo နဲ့ Watermark ကို စစ်ဆေးနိုင်ပါတယ်။ Export မှာလည်း သတ်မှတ်ထားတဲ့ Position နဲ့ Size ကို အသုံးပြုပါတယ်။</p>
     </section>
 
     <section style={panel}>
-      {sectionTitle("03", "Narration & Subtitle", "Narration အသံ၊ Speed၊ Volume နဲ့ စာတန်းကို ချိန်ညှိပါ")}
+      {sectionTitle("02", "Narration & Subtitle", "Narration အသံ၊ Speed၊ Volume နဲ့ စာတန်းကို ချိန်ညှိပါ")}
       <label className="cv-upload-zone cv-subtitle-upload"><AudioLines size={20}/><strong>Upload narration audio (MP3 / WAV / M4A)</strong><span>ဖိုင်များစွာရွေးနိုင်ပြီး ရွေးထားသည့်အစဉ်အတိုင်း Export ထုတ်ပါမယ်</span><input type="file" accept="audio/mpeg,audio/mp3,audio/wav,audio/x-wav,audio/mp4,audio/m4a,.mp3,.wav,.m4a,.aac" multiple onChange={e => setNarrationAudioFiles(Array.from(e.target.files || []))}/></label>
       {narrationAudioFiles.length > 0 && <p className="cv-tool-note">{narrationAudioFiles.length} audio files selected · {narrationAudioFiles.map(x => x.name).join(" → ")}</p>}
       <label className="cv-field-label">မြန်မာဇာတ်ကြောင်းစာသား</label>
@@ -223,7 +223,7 @@ export default function AIRecapTimelineStudio() {
         <label className="cv-field-label">Voice Speed · {speed.toFixed(2)}×<input style={field} type="range" min="0.75" max="1.25" step="0.05" value={speed} onChange={e => setSpeed(Number(e.target.value))}/></label>
         <label className="cv-field-label">Voice Volume · {Math.round(volume * 100)}%<input style={field} type="range" min="0.5" max="1.5" step="0.05" value={volume} onChange={e => setVolume(Number(e.target.value))}/></label>
       </div>
-      <p className="cv-tool-note">{generatedCues.length} narration/subtitle cues · အသံရွေးချယ်မှုကို Export အထိ ပို့ပေးပါတယ်။ Provider မရနိုင်ပါက Export မှာ Error ပြပါမယ်။</p>
+      <p className="cv-tool-note">{generatedCues.length} narration/subtitle cues · Voice Tone၊ Speed နဲ့ Volume ကို Export Audio Processing မှာ အသုံးပြုပါတယ်။</p>
     </section>
 
     <section style={panel}>
