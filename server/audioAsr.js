@@ -66,7 +66,7 @@ export function evaluateOpenAITranscript(text, startMs, endMs) {
 
 async function transcribeChunk(bytes, filename, apiKey) {
   let lastError;
-  const prompt = "Transcribe only clearly audible speech in this audio, exactly in its original language and writing system. This is likely dialogue from a Chinese-language film. Preserve names, numbers, titles, and wording. Do not translate, summarize, explain, infer missing words, or add sound descriptions. If speech is not intelligible, omit it. Return only the transcript text.";
+  const prompt = "Transcribe all clearly audible speech in this audio exactly in its original language and writing system. The audio may contain one or more languages. Preserve names, numbers, titles, repeated words, and wording. Do not translate, summarize, explain, infer missing words, or add sound descriptions. Do not silently omit any clearly audible spoken phrase. If a short span is genuinely unintelligible, do not guess its words. Return the transcript with timestamps when the selected response format supports them.";
   for (let attempt = 1; attempt <= 5; attempt += 1) {
     try {
       let requestBody;
@@ -80,11 +80,13 @@ async function transcribeChunk(bytes, filename, apiKey) {
         const form = new FormData();
         form.set("file", new Blob([bytes], { type: "audio/wav" }), filename);
         form.set("model", MODEL);
-        form.set("response_format", "json");
+        const timestampCapable = PROVIDER === "Groq" || /whisper-1/i.test(MODEL);
+        form.set("response_format", timestampCapable ? "verbose_json" : "json");
         form.set("prompt", prompt);
-        if (PROVIDER === "Groq") form.set("language", process.env.GROQ_ASR_LANGUAGE || "zh");
-        else {
-          const languages = (process.env.OPENAI_ASR_LANGUAGES || "zh-cn").split(",").map(value => value.trim()).filter(Boolean);
+        if (timestampCapable) form.append("timestamp_granularities[]", "segment");
+        if (PROVIDER === "Groq" && process.env.GROQ_ASR_LANGUAGE) form.set("language", process.env.GROQ_ASR_LANGUAGE);
+        if (PROVIDER === "OpenAI" && process.env.OPENAI_ASR_LANGUAGES) {
+          const languages = process.env.OPENAI_ASR_LANGUAGES.split(",").map(value => value.trim()).filter(Boolean);
           for (const language of languages) form.append("languages[]", language);
         }
         requestBody = form;
@@ -109,7 +111,7 @@ async function transcribeChunk(bytes, filename, apiKey) {
         ? (payload?.candidates?.[0]?.content?.parts || []).map(part => part.text || "").join("\n").trim()
         : payload.text;
       if (typeof transcript !== "string" || !transcript.trim()) throw new Error(PROVIDER + " speech transcription response did not contain text.");
-      return normalizeSpeech(transcript);
+      return { text: normalizeSpeech(transcript), segments: Array.isArray(payload?.segments) ? payload.segments : null };
     } catch (error) {
       lastError = error;
       if (attempt < 5 && (!error.status || error.status >= 500 || error.status === 429)) {
@@ -122,6 +124,28 @@ async function transcribeChunk(bytes, filename, apiKey) {
   }
   throw lastError || new Error("ASR failed.");
 }
+export function evaluateTranscriptPayload(payload, startMs, endMs) {
+  const timed = Array.isArray(payload?.segments) ? payload.segments : [];
+  if (timed.length) {
+    const candidates = [];
+    for (const segment of timed) {
+      const text = normalizeSpeech(segment?.text);
+      const start = Number(segment?.start);
+      const end = Number(segment?.end);
+      if (!text || !Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
+      const evaluated = evaluateOpenAITranscript(text, startMs + Math.round(start * 1000), startMs + Math.round(end * 1000));
+      if (evaluated.candidate) candidates.push({ ...evaluated.candidate, timingPrecision: "provider-segment" });
+    }
+    if (candidates.length) return { candidates, timingPrecision: "provider-segment" };
+  }
+  const evaluated = evaluateOpenAITranscript(payload?.text, startMs, endMs);
+  return {
+    candidates: evaluated.candidate ? [{ ...evaluated.candidate, timingPrecision: "chunk-estimate" }] : [],
+    timingPrecision: "chunk-estimate",
+    reason: evaluated.reason
+  };
+}
+
 async function hasAudioStream(videoPath) {
   return new Promise((resolve, reject) => {
     const child = spawn("ffprobe", [
@@ -175,14 +199,14 @@ export async function transcribeClearSpeech(videoPath, onProgress = () => {}) {
       const startMs = index * CHUNK_SECONDS * 1000;
       const endMs = startMs + CHUNK_SECONDS * 1000;
       onProgress({ stage: "transcribing", progress: Math.min(95, Math.round(index / files.length * 95)), completedClips: index, totalClips: files.length });
-      const text = await transcribeChunk(bytes, filename, apiKey);
-      const evaluated = evaluateOpenAITranscript(text, startMs, endMs);
-      if (!evaluated.candidate) {
+      const transcript = await transcribeChunk(bytes, filename, apiKey);
+      const evaluated = evaluateTranscriptPayload(transcript, startMs, endMs);
+      if (!evaluated.candidates.length) {
         if (evaluated.reason === "non-speech") rejectedNonSpeech += 1;
         continue;
       }
-      segments.push(evaluated.candidate);
-      console.info("[ASR] ASR chunk", index + 1, "/", files.length, "transcribed; manual verification required.");
+      segments.push(...evaluated.candidates);
+      console.info("[ASR] ASR chunk", index + 1, "/", files.length, "transcribed with", evaluated.timingPrecision, "timing; manual verification required.");
     }
     onProgress({ stage: "completed", progress: 100, completedClips: files.length, totalClips: files.length });
     return {
@@ -199,7 +223,7 @@ export async function transcribeClearSpeech(videoPath, onProgress = () => {}) {
       extractedAudioBytes: totalAudioBytes,
       rejectedOrUnscoredSegments: rejectedNonSpeech,
       rejectedNonSpeech,
-      note: PROVIDER + " transcript chunks have approximate chunk-level timing and no token confidence scores. Every candidate is marked needs-review and must be checked against the original audio before it can be used as verified original script."
+      note: "Provider segment timestamps are used when available; other providers return approximate chunk-level timing. No token confidence is claimed. Every candidate is marked needs-review and must be checked against the original audio before it can be used as verified original script."
     };
   } catch (error) {
     console.error("[ASR] speech transcription failed:", error.message || error);
