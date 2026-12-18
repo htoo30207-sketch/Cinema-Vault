@@ -1544,8 +1544,8 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   const logoAssetId = typeof req.body?.logoAssetId === "string" ? req.body.logoAssetId : "";
   const logoAsset = logoAssetId ? recapAssets.get(logoAssetId) : null;
   const logoWidth = Math.max(5, Math.min(60, Number(req.body?.logoWidth ?? 22)));
-  const logoX = Math.max(3, Math.min(97, Number(req.body?.logoX ?? 50)));
-  const logoY = Math.max(3, Math.min(97, Number(req.body?.logoY ?? 12)));
+  const logoX = Math.max(0, Math.min(100 - logoWidth, Number(req.body?.logoX ?? 50)));
+  const logoY = Math.max(0, Math.min(70, Number(req.body?.logoY ?? 12)));
   const voice = typeof req.body?.voice === "string" ? req.body.voice : "my-MM-ThihaNeural";
   const requestedVoiceId = typeof req.body?.voiceId === "string" ? req.body.voiceId.trim() : "";
   const isGeminiVoice = voice === "gemini:charon";
@@ -1838,7 +1838,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     } else filterParts.push("[0:v]" + baseVideoFilter + overlayAndSubtitle + "[subbed]");
     if (logoAsset) {
       filterParts.push("[2:v]scale=" + Math.round(outputWidth * logoWidth / 100) + ":-1[logo]");
-      filterParts.push("[subbed][logo]overlay=x=(W-w)*" + (logoX / 100).toFixed(3) + ":y=(H-h)*" + (logoY / 100).toFixed(3) + ":format=auto[vout]");
+      filterParts.push("[subbed][logo]overlay=x=W*" + (logoX / 100).toFixed(3) + ":y=H*" + (logoY / 100).toFixed(3) + ":format=auto[vout]");
     } else filterParts.push("[subbed]null[vout]");
     const finalFilterGraph = joinFilterGraph(filterParts);
     console.info("[recap-export] Validated FFmpeg filter graph", jobId, "filters", filterParts.length, "hasEmptyComponent", false);
