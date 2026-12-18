@@ -963,14 +963,27 @@ app.get("/api/tts/voices", async (_req, res) => {
     return res.status(502).json({ error: error.message || "ElevenLabs voice list request failed." });
   }
 });
+const TTS_TONE_TAGS = {
+  neutral: "", happy: "[happy, cheerful delivery]", sad: "[sad]", angry: "[angry]",
+  fearful: "[fearful, anxious delivery]", excited: "[excited]", surprised: "[surprised]",
+  serious: "[serious, restrained delivery]", deep: "[low, deep voice]", calm: "[calm, peaceful delivery]",
+  whispering: "[whispering]", crying: "[crying]", suspenseful: "[tense, suspenseful delivery]",
+  mysterious: "[mysterious, hushed delivery]", confident: "[confident, assertive delivery]",
+  sarcastic: "[sarcastic]", romantic: "[warm, affectionate delivery]", disgusted: "[disgusted]",
+  urgent: "[urgent, hurried delivery]", dramatic: "[dramatic, expressive delivery]"
+};
 app.post("/api/tts", async (req, res) => {
   const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
   const voice = typeof req.body?.voice === "string" ? req.body.voice : "my-MM-ThihaNeural";
+  const tone = typeof req.body?.tone === "string" ? req.body.tone : "neutral";
+  const toneTag = TTS_TONE_TAGS[tone];
+  if (typeof toneTag !== "string") return res.status(400).json({ error: "Unsupported Voice Tone." });
   const isElevenLabsVoice = voice.startsWith("elevenlabs:");
   const elevenLabsVoiceId = isElevenLabsVoice ? voice.slice("elevenlabs:".length) : "";
   const allowedVoices = new Set(["my-MM-ThihaNeural", "it-IT-GiuseppeMultilingualNeural"]);
   if (!allowedVoices.has(voice) && !(isElevenLabsVoice && /^[A-Za-z0-9_-]{8,64}$/.test(elevenLabsVoiceId))) return res.status(400).json({ error: "Unsupported narration voice." });
   if (!text) return res.status(400).json({ error: "Enter Burmese narration text first." });
+  if (!isElevenLabsVoice && tone !== "neutral") return res.status(400).json({ error: "ရွေးထားသော Thiha / Giusepp Edge TTS အသံများတွင် Voice Tone ပြောင်းလဲမှု မရနိုင်ပါ။ Tone ၂၀ မျိုးအတွက် ElevenLabs My Voice 1 သို့မဟုတ် My Voice 2 ကို ရွေးပါ။" });
   if (text.length > (isElevenLabsVoice ? 2000 : 5000)) return res.status(413).json({ error: isElevenLabsVoice ? "ElevenLabs Text to Dialogue supports up to 2,000 characters per request. Split the script into smaller chunks." : "TTS text is limited to 5,000 characters per audio file. Split the script into smaller chunks." });
   const filename = randomUUID() + ".mp3";
   const outputPath = path.join(OUTPUT_DIR, filename);
@@ -983,7 +996,7 @@ app.post("/api/tts", async (req, res) => {
         method: "POST",
         headers: { "xi-api-key": apiKey, "Content-Type": "application/json", Accept: "audio/mpeg" },
         body: JSON.stringify({
-          inputs: [{ text, voice_id: elevenLabsVoiceId }],
+          inputs: [{ text: toneTag ? toneTag + " " + text : text, voice_id: elevenLabsVoiceId }],
           model_id: "eleven_v4",
           language_code: "my"
         })
