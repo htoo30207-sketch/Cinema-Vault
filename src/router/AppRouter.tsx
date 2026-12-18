@@ -5,7 +5,7 @@ import SearchPage from "../pages/Search/SearchPage";
 import WatchPage from "../pages/Watch/WatchPage";
 import ProfilePage from "../pages/Profile/ProfilePage";
 import StudioPage from "../pages/Studio/StudioPage";
-import TimelineEditorPage from "../pages/Studio/TimelineEditorPage";
+import AIRecapTimelineStudio from "../pages/Studio/AIRecapTimelineStudio";
 import AdminPage from "../pages/Admin/AdminPage";
 
 export default function AppRouter() {
@@ -14,7 +14,7 @@ export default function AppRouter() {
       <Routes>
         <Route path="/" element={<StudioPage />} />
         <Route path="/studio" element={<StudioPage />} />
-        <Route path="/studio/timeline" element={<TimelineEditorPage />} />
+        <Route path="/studio/timeline" element={<AIRecapTimelineStudio />} />
         <Route path="/admin" element={<AdminPage />} />
         <Route path="/library" element={<Navigate to="/search" replace />} />
         <Route path="/movie/:slug" element={<MovieDetailPage />} />
