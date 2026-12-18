@@ -60,7 +60,7 @@ export default function StudioPage() {
   const [chatGptImportMessage, setChatGptImportMessage] = useState("");
   const [ttsGenerating, setTtsGenerating] = useState(false);
   const [ttsVoice, setTtsVoice] = useState("my-MM-ThihaNeural");
-  const [elevenLabsVoiceId, setElevenLabsVoiceId] = useState("21m00Tcm4TlvDq8ikWAM");
+  const [elevenLabsVoiceId, setElevenLabsVoiceId] = useState("IKne3meq5aSn9XLyUdCD");
   const [ttsUrl, setTtsUrl] = useState("");
   const [ttsImportedFileName, setTtsImportedFileName] = useState("");
   const [ttsMessage, setTtsMessage] = useState("");
@@ -413,12 +413,12 @@ export default function StudioPage() {
   async function generateThihaTts() {
     if (!script.trim()) { setTtsMessage("Enter narration text before generating audio."); return; }
     if (script.trim().length > (ttsVoice.startsWith("elevenlabs:") ? 2000 : 5000)) { setTtsMessage(ttsVoice.startsWith("elevenlabs:") ? "ElevenLabs supports up to 2,000 characters per request. Split the script into smaller chunks first." : "This script is over 5,000 characters. Split it into smaller chunks first."); return; }
-    if (ttsVoice === "elevenlabs:default" && !/^[A-Za-z0-9_-]{8,64}$/.test(elevenLabsVoiceId.trim())) { setTtsMessage("Enter a valid ElevenLabs Voice ID."); return; }
+    if (ttsVoice === "elevenlabs:custom" && !/^[A-Za-z0-9_-]{8,64}$/.test(elevenLabsVoiceId.trim())) { setTtsMessage("Enter a valid ElevenLabs Voice ID."); return; }
     setTtsGenerating(true); setTtsMessage(""); setTtsUrl(""); setTtsImportedFileName("");
     try {
       const response = await fetch("/api/tts", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: script.trim(), voice: ttsVoice === "elevenlabs:default" ? "elevenlabs:" + elevenLabsVoiceId.trim() : ttsVoice })
+        body: JSON.stringify({ text: script.trim(), voice: ttsVoice === "elevenlabs:custom" ? "elevenlabs:" + elevenLabsVoiceId.trim() : ttsVoice })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "TTS generation failed.");
@@ -610,10 +610,10 @@ export default function StudioPage() {
       <select id="cv-tts-voice-select" className="cv-field" value={ttsVoice} onChange={event => setTtsVoice(event.target.value)}>
         <option value="my-MM-ThihaNeural">Thiha · my-MM-ThihaNeural (Default)</option>
         <option value="it-IT-GiuseppeMultilingualNeural">Giusepp · it-IT-GiuseppeMultilingualNeural</option>
-        <optgroup label="ElevenLabs · Eleven v4"><option value="elevenlabs:default">ElevenLabs · Custom Voice ID</option></optgroup>
+        <optgroup label="ElevenLabs · Eleven v4"><option value="elevenlabs:IKne3meq5aSn9XLyUdCD">My Voice 1</option><option value="elevenlabs:iP95p4xoKVk53GoZ742">My Voice 2</option><option value="elevenlabs:custom">Custom Voice ID</option></optgroup>
       </select>
       <div className="cv-tts-voice"><strong>{ttsVoice.startsWith("elevenlabs:") ? "ElevenLabs · Eleven v4" : ttsVoice}</strong><span>{ttsVoice === "my-MM-ThihaNeural" ? "Thiha · Myanmar Burmese" : ttsVoice === "it-IT-GiuseppeMultilingualNeural" ? "Giusepp · Multilingual Neural" : "ElevenLabs · Eleven v4 · Burmese"}</span></div>
-      {ttsVoice === "elevenlabs:default" && <><label className="cv-field-label" htmlFor="cv-elevenlabs-voice-id">ElevenLabs Voice ID</label><input id="cv-elevenlabs-voice-id" className="cv-field" value={elevenLabsVoiceId} onChange={event => setElevenLabsVoiceId(event.target.value)} placeholder="Paste your ElevenLabs Voice ID" autoComplete="off" /><p className="cv-tool-note">Voice စာရင်း API မလိုဘဲ Voice ID ကို တိုက်ရိုက်သုံးပါတယ်။ Voice ID ကို ElevenLabs ထဲက ကိုယ်သုံးမယ့် Voice ရဲ့ Details မှာ ရယူပါ။</p></>}
+      {ttsVoice === "elevenlabs:custom" && <><label className="cv-field-label" htmlFor="cv-elevenlabs-voice-id">ElevenLabs Voice ID</label><input id="cv-elevenlabs-voice-id" className="cv-field" value={elevenLabsVoiceId} onChange={event => setElevenLabsVoiceId(event.target.value)} placeholder="Paste your ElevenLabs Voice ID" autoComplete="off" /><p className="cv-tool-note">Voice စာရင်း API မလိုဘဲ Voice ID ကို တိုက်ရိုက်သုံးပါတယ်။ Voice ID ကို ElevenLabs ထဲက ကိုယ်သုံးမယ့် Voice ရဲ့ Details မှာ ရယူပါ။</p></>}
       <p className="cv-tool-note">Generate audio from the current script. For reliable processing, each request supports up to 5,000 characters. Split longer scripts into chunks first.</p>
       <div className="cv-tool-actions">
         <a className="cv-button cv-button--secondary" href="https://crikk.com/generate-audio" target="_blank" rel="noreferrer">Crikk Free မှာ အသံထုတ်ရန်</a>
