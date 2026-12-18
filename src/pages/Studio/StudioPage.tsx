@@ -115,7 +115,7 @@ export default function StudioPage() {
     items.sort((a, b) => a.startMs - b.startMs || (a.source === "OCR" ? -1 : 1));
     const seen = new Set<string>();
     return items.filter(item => {
-      const normalized = item.text.normalize("NFKC").toLowerCase().replace(/[\\s\\p{P}\\p{S}]+/gu, "");
+      const normalized = item.text.normalize("NFKC").toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, "");
       if (!normalized || seen.has(normalized)) return false;
       seen.add(normalized);
       return true;
@@ -445,7 +445,17 @@ Return ONLY valid JSON in this exact structure: {"translations":[{"id":1,"text":
       const raw = chatGptTranslationText.trim()
         .replace(/^\x60{3}(?:json)?\s*/i, "")
         .replace(/\s*\x60{3}$/, "");
-      const parsed = JSON.parse(raw);
+      const firstBrace = raw.indexOf("{");
+      const lastBrace = raw.lastIndexOf("}");
+      if (firstBrace < 0 || lastBrace <= firstBrace) throw new Error("မှန်ကန်သော JSON object မတွေ့ပါ။ ChatGPT ကို JSON သာ ပြန်ထုတ်ခိုင်းပြီး ပြန်ကူးထည့်ပါ။");
+      const jsonCandidate = raw.slice(firstBrace, lastBrace + 1).replace(/,\s*([}\]])/g, "$1");
+      let parsed: any;
+      try {
+        parsed = JSON.parse(jsonCandidate);
+      } catch (jsonError) {
+        const message = jsonError instanceof Error ? jsonError.message : "JSON syntax error";
+        throw new Error("JSON ပုံစံမမှန်ပါ။ Trailing comma နဲ့ အပြင်စာသားတွေကို အလိုအလျောက် ပြင်စမ်းပြီးပါပြီ။ ChatGPT မှ JSON ကို ပြန်ကူးပါ။ အသေးစိတ်: " + message);
+      }
       const translations = parsed?.translations;
       if (!Array.isArray(translations)) throw new Error('JSON ထဲမှာ "translations" စာရင်း မတွေ့ပါ။');
       const expected = originalLines.length;
