@@ -36,6 +36,9 @@ export default function AIRecapTimelineStudio() {
   const [logoY, setLogoY] = useState(12);
   const [narration, setNarration] = useState("");
   const [voice, setVoice] = useState("my-MM-ThihaNeural");
+  const [myVoice1Id, setMyVoice1Id] = useState("");
+  const [myVoice2Id, setMyVoice2Id] = useState("");
+  const [customVoiceId, setCustomVoiceId] = useState("");
   const [speed, setSpeed] = useState(1);
   const [volume, setVolume] = useState(1);
   const [subtitleCues, setSubtitleCues] = useState<SubtitleCue[]>([]);
@@ -142,6 +145,8 @@ export default function AIRecapTimelineStudio() {
 
   async function exportProject() {
     if (!video) return;
+    const selectedElevenLabsId = voice === "elevenlabs:myvoice1" ? myVoice1Id : voice === "elevenlabs:myvoice2" ? myVoice2Id : voice === "elevenlabs:custom" ? customVoiceId : "";
+    if (voice.startsWith("elevenlabs:") && !/^[A-Za-z0-9_-]{8,64}$/.test(selectedElevenLabsId)) { setJobMessage("ရွေးထားသော ElevenLabs Voice အတွက် မှန်ကန်သည့် Voice ID ထည့်ပါ။"); return; }
     if (!narration.trim()) { setJobMessage("မြန်မာဇာတ်ကြောင်းစာသား ထည့်ပါ။"); return; }
     if (!generatedCues.length) { setJobMessage("စာကြောင်း ၂၀၀ အထိသာ Export လုပ်နိုင်ပါတယ်။"); return; }
     const normalized = (s: string) => s.normalize("NFC").replace(/[\s\p{P}\p{S}]/gu, "");
@@ -167,7 +172,7 @@ export default function AIRecapTimelineStudio() {
         body: JSON.stringify({
           segments: [{ start: 0, end: video.duration }],
           narrationText: narration.trim(), subtitles: generatedCues,
-          voice, voiceTone, speed, volume, audioAssetIds, logoAssetId,
+          voice, voiceId: voice === "elevenlabs:myvoice1" ? myVoice1Id : voice === "elevenlabs:myvoice2" ? myVoice2Id : voice === "elevenlabs:custom" ? customVoiceId : "", voiceTone, speed, volume, audioAssetIds, logoAssetId,
           logoWidth, logoX, logoY, aspectRatio: aspect, outputSize: Number(resolution),
           subtitleFontSize: subtitleSize, subtitlePosition: subtitleY,
           watermark, watermarkSize, watermarkX, watermarkY, blurMasks: blurMasks.map(({ x, y, width, height }) => ({ x, y, width, height }))
@@ -219,11 +224,14 @@ export default function AIRecapTimelineStudio() {
         }; reader.readAsText(chosen);
       }}/></label>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(150px,1fr))", gap: 12, marginTop: 14 }}>
-        <label className="cv-field-label">Narration Voice<select style={field} value={voice} onChange={e => setVoice(e.target.value)}><option value="my-MM-ThihaNeural">Thiha · Myanmar</option><option value="it-IT-GiuseppeMultilingualNeural">Giuseppe · Multilingual</option></select></label>
-        <label className="cv-field-label">Voice Tone<select style={field} value={voiceTone} onChange={e => setVoiceTone(e.target.value)}><option value="neutral">Normal</option><option value="sad">Sad · ဝမ်းနည်းသံ</option><option value="angry">Angry · ဒေါသသံ</option><option value="deep">Deep · အသံနက်</option><option value="excited">Excited · စိတ်လှုပ်ရှား</option><option value="serious">Serious · လေးနက်</option><option value="dramatic">Dramatic · ဇာတ်လမ်းဆန်</option><option value="calm">Calm · အေးဆေး</option><option value="whispering">Whispering · တိုးတိုး</option><option value="suspenseful">Suspenseful · သည်းထိတ်ရင်ဖို</option></select></label>
+        <label className="cv-field-label">Narration Voice<select style={field} value={voice} onChange={e => setVoice(e.target.value)}><option value="my-MM-ThihaNeural">Thiha · Myanmar</option><option value="it-IT-GiuseppeMultilingualNeural">Giuseppe · Multilingual</option><option value="gemini:charon">Gemini Charon</option><option value="elevenlabs:myvoice1">ElevenLabs · My Voice 1</option><option value="elevenlabs:myvoice2">ElevenLabs · My Voice 2</option><option value="elevenlabs:custom">ElevenLabs · Custom Voice ID</option></select></label>
+        <label className="cv-field-label">Voice Tone<select style={field} value={voiceTone} onChange={e => setVoiceTone(e.target.value)}><option value="neutral">Normal</option><option value="happy">Happy · ပျော်ရွှင်သံ</option><option value="sad">Sad · ဝမ်းနည်းသံ</option><option value="angry">Angry · ဒေါသသံ</option><option value="fearful">Fearful · ကြောက်ရွံ့သံ</option><option value="excited">Excited · စိတ်လှုပ်ရှားသံ</option><option value="surprised">Surprised · အံ့ဩသံ</option><option value="serious">Serious · လေးနက်သံ</option><option value="deep">Deep · အသံနက်</option><option value="calm">Calm · အေးဆေးသံ</option><option value="whispering">Whispering · တိုးတိုးသံ</option><option value="crying">Crying · ငိုသံ</option><option value="suspenseful">Suspenseful · သည်းထိတ်ရင်ဖိုသံ</option><option value="mysterious">Mysterious · လျှို့ဝှက်ဆန်းကြယ်သံ</option><option value="confident">Confident · ယုံကြည်မှုရှိသံ</option><option value="sarcastic">Sarcastic · သရော်သံ</option><option value="romantic">Romantic · နူးညံ့ကြင်နာသံ</option><option value="disgusted">Disgusted · ရွံရှာသံ</option><option value="urgent">Urgent · အရေးတကြီးသံ</option><option value="dramatic">Dramatic · ဇာတ်လမ်းဆန်သံ</option></select></label>
         <label className="cv-field-label">Voice Speed · {speed.toFixed(2)}×<input style={field} type="range" min="0.75" max="1.25" step="0.05" value={speed} onChange={e => setSpeed(Number(e.target.value))}/></label>
         <label className="cv-field-label">Voice Volume · {Math.round(volume * 100)}%<input style={field} type="range" min="0.5" max="1.5" step="0.05" value={volume} onChange={e => setVolume(Number(e.target.value))}/></label>
       </div>
+      {voice === "elevenlabs:myvoice1" && <label className="cv-field-label">My Voice 1 · ElevenLabs Voice ID<input style={field} value={myVoice1Id} onChange={e => setMyVoice1Id(e.target.value.trim())} placeholder="Enter your saved ElevenLabs Voice ID"/></label>}
+      {voice === "elevenlabs:myvoice2" && <label className="cv-field-label">My Voice 2 · ElevenLabs Voice ID<input style={field} value={myVoice2Id} onChange={e => setMyVoice2Id(e.target.value.trim())} placeholder="Enter your saved ElevenLabs Voice ID"/></label>}
+      {voice === "elevenlabs:custom" && <label className="cv-field-label">Custom Voice ID<input style={field} value={customVoiceId} onChange={e => setCustomVoiceId(e.target.value.trim())} placeholder="Enter ElevenLabs Voice ID"/></label>}
       <p className="cv-tool-note">{generatedCues.length} narration/subtitle cues · Voice Tone၊ Speed နဲ့ Volume ကို Export Audio Processing မှာ အသုံးပြုပါတယ်။</p>
     </section>
 
