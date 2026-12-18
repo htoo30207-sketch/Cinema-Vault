@@ -1835,6 +1835,8 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     await updateJob(job).catch(saveError => console.error("Could not persist failed recap job:", saveError.message || saveError));
   } finally {
     await Promise.all(tempFiles.map(file => unlink(file).catch(() => {})));
+    for (const asset of audioAssets) recapAssets.delete(asset.id);
+    if (logoAsset) recapAssets.delete(logoAsset.id);
   }
 });
 
