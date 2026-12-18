@@ -622,6 +622,10 @@ export default function StudioPage() {
       <textarea id="cv-burmese-script" className="cv-script-editor" value={script} onChange={e => { setScript(e.target.value); setSubtitleCues([]); }} placeholder="မြန်မာဇာတ်ကြောင်းကို ဒီနေရာမှာ ရေးပါ သို့မဟုတ် ဘာသာပြန်ပြီး ထည့်သွင်းပါ..."/>
       <div className="cv-studio-meta"><span>{lines.length} script lines {subtitleCues.length ? "· original timing preserved" : ""}</span><button className="cv-outline-button" onClick={copyScript}><Copy size={14}/>{copied ? "Copied" : "Copy script"}</button></div>
       <div className="cv-tool-actions">
+        <button className="cv-button cv-button--primary" onClick={saveProject} disabled={!script.trim()}><FileText size={15}/> ဘာသာပြန် Script သိမ်းမည်</button>
+      </div>
+      {projectMessage && <p className="cv-import-message" role="status">{projectMessage}</p>}
+      <div className="cv-tool-actions">
         <button className="cv-button cv-button--secondary" onClick={() => saveTextFile("recap-script.txt", script, "text/plain;charset=utf-8")} disabled={!script.trim()}><FileText size={15}/> Export TXT</button>
         <button className="cv-button cv-button--primary" onClick={exportSrt} disabled={!script.trim()}><Download size={15}/> Export SRT</button>
       </div>
