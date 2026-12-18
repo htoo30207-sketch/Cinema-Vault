@@ -326,7 +326,7 @@ export default function StudioPage() {
     }
     const payload = {
       sourceLines: originalLines.map((source, index) => ({ id: index + 1, source })),
-      instruction: "Translate every source line into natural spoken Myanmar Burmese. Preserve every ID and line order. Do not omit, merge, summarize, or invent. Return JSON only as {\\"translations\\":[{\\"id\\":1,\\"text\\":\\"မြန်မာဘာသာပြန်စာသား\\"}]}."
+      instruction: "Translate every source line into natural spoken Myanmar Burmese. Preserve every ID and line order. Do not omit, merge, summarize, or invent. Return a JSON object with a translations array; each item must contain its original numeric id and Burmese text."
     };
     try {
       await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
