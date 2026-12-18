@@ -749,7 +749,7 @@ export default function StudioPage() {
       <div className="cv-studio-step"><span>05</span><div><h2>Split planning</h2><p>Organize script lines into recap-sized chunks</p></div></div>
       <label className="cv-field-label" htmlFor="cv-split">Target chunk length</label>
       <select id="cv-split" className="cv-field" value={splitMinutes} onChange={e => setSplitMinutes(e.target.value)}>
-        <option value="1">1 minute</option><option value="3">3 minutes</option><option value="5">5 minutes</option><option value="10">10 minutes</option>
+        <option value="1">1 minute</option><option value="2">2 minutes</option><option value="3">3 minutes</option><option value="4">4 minutes</option><option value="5">5 minutes</option><option value="6">6 minutes</option><option value="7">7 minutes</option><option value="8">8 minutes</option><option value="9">9 minutes</option><option value="10">10 minutes</option>
       </select>
       <div className="cv-chunk-summary"><Scissors size={17}/><strong>{chunks.length}</strong><span>script chunks · approximately {splitMinutes} minute target each</span></div>
       {chunks.length > 0 && <div className="cv-chunk-list">{chunks.map((chunk, index) => <div className="cv-chunk-row" key={index}><span>CHUNK {index + 1}</span><strong>{chunk.length} lines</strong><small>{chunk[0].slice(0, 72)}</small><button className="cv-chunk-export" onClick={() => saveTextFile(`${project.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-chunk-${index + 1}.txt`, chunk.join("\n"), "text/plain;charset=utf-8")} aria-label={`Export chunk ${index + 1}`}><Download size={14}/></button></div>)}</div>}
