@@ -2011,6 +2011,10 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     const subtitleFilename = path.basename(subtitlePath);
     const subtitleInfo = await stat(subtitlePath);
     await persistGeneratedAsset(subtitleFilename, "generated-clips", "application/x-subrip");
+    if (!hasRemoteCatalog) {
+      const subtitleTempIndex = tempFiles.indexOf(subtitlePath);
+      if (subtitleTempIndex >= 0) tempFiles.splice(subtitleTempIndex, 1);
+    }
     job.subtitleFile = { filename: subtitleFilename, url: "/media/" + subtitleFilename, size: subtitleInfo.size };
     job.clips = [{ index: 1, filename: outputFilename, duration: outputDuration, size: info.size, url: "/media/" + outputFilename }];
     job.audioDuration = narrationDuration;
