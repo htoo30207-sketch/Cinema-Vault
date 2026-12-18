@@ -413,7 +413,7 @@ export default function StudioPage() {
 
   async function generateThihaTts() {
     if (!script.trim()) { setTtsMessage("Enter narration text before generating audio."); return; }
-    if (Array.from(script.trim()).length > 100000) { setTtsMessage("ဇာတ်ညွှန်းသည် ကာရိုက်တာ ၁၀၀,၀၀၀ ထက်ကျော်နေပါတယ်။"); return; }
+    if (Array.from(script.trim()).length > 70000) { setTtsMessage("ဇာတ်ညွှန်းသည် ကာရိုက်တာ ၇၀,၀၀၀ ထက်ကျော်နေပါတယ်။"); return; }
     if (ttsVoice === "elevenlabs:custom" && !/^[A-Za-z0-9_-]{8,64}$/.test(elevenLabsVoiceId.trim())) { setTtsMessage("Enter a valid ElevenLabs Voice ID."); return; }
     setTtsGenerating(true); setTtsMessage(""); setTtsUrl(""); setTtsImportedFileName("");
     try {
