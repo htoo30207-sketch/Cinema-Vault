@@ -1569,65 +1569,115 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     const audioCuePaths = [];
     const alignedSubtitles = [];
     let narrationOffsetMs = 0;
-    for (let index = 0; index < subtitles.length; index += 1) {
-      const cue = subtitles[index];
-      const cueMp3 = path.join(OUTPUT_DIR, jobId + "-voice-" + String(index + 1).padStart(3, "0") + ".mp3");
-      const cueWav = path.join(OUTPUT_DIR, jobId + "-voice-" + String(index + 1).padStart(3, "0") + ".wav");
-      tempFiles.push(cueMp3, cueWav);
-      console.info("[recap-export] Generating Thiha speech cue", jobId, index + 1, "of", subtitles.length);
-      await enqueueProcessing(() => new Promise((resolve, reject) => {
-        const timeoutMs = Math.max(30000, Number(process.env.TTS_COMMAND_TIMEOUT_MS) || 120000);
-        const child = spawn("python3", [path.join(ROOT, "server", "tts.py")], { stdio: ["pipe", "ignore", "pipe"] });
-        let stderr = "";
-        let settled = false;
-        let timedOut = false;
-        let killTimer;
-        const timeout = setTimeout(() => {
-          timedOut = true;
-          console.error("[recap-export] Thiha TTS timed out", jobId, "cue", index + 1, "after", timeoutMs, "ms");
-          child.kill("SIGTERM");
-          killTimer = setTimeout(() => child.kill("SIGKILL"), 5000);
-        }, timeoutMs);
-        const finish = error => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timeout);
-          clearTimeout(killTimer);
-          if (error) reject(error);
-          else resolve();
-        };
-        child.stderr.on("data", chunk => { stderr = appendTail(stderr, chunk, 16 * 1024); });
-        child.on("error", error => finish(error));
-        child.on("close", code => {
-          if (timedOut) finish(new Error("Thiha speech generation timed out after " + Math.round(timeoutMs / 1000) + " seconds for subtitle " + (index + 1) + ". " + stderr.slice(-2000)));
-          else if (code === 0) finish();
-          else finish(new Error(stderr.slice(-2500) || "Thiha speech generation failed for subtitle " + (index + 1) + "."));
-        });
-        child.stdin.on("error", error => finish(error));
-        child.stdin.end(JSON.stringify({ text: cue.text, voice, output: cueMp3 }));
-      }), "Thiha TTS cue " + (index + 1));
-      const mp3Info = await stat(cueMp3);
-      if (!mp3Info.size) throw new Error("Thiha returned empty audio for subtitle " + (index + 1) + ".");
-      const cueAudioFilters = [];
-      if (Math.abs(speed - 1) > 0.001) cueAudioFilters.push("atempo=" + speed.toFixed(2));
-      if (Math.abs(volume - 1) > 0.001) cueAudioFilters.push("volume=" + volume.toFixed(2));
-      const cueConvertArgs = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", cueMp3];
-      if (cueAudioFilters.length) cueConvertArgs.push("-filter:a", cueAudioFilters.join(","));
-      cueConvertArgs.push("-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", cueWav);
-      await enqueueProcessing(() => run("ffmpeg", cueConvertArgs));
-      const cueDuration = Number(await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", cueWav]));
-      if (!Number.isFinite(cueDuration) || cueDuration <= 0) throw new Error("Could not measure Thiha audio for subtitle " + (index + 1) + ".");
-      console.info("[recap-export] Thiha cue completed", jobId, index + 1, "chars", Array.from(cue.text).length, "audio seconds", cueDuration.toFixed(3), "mp3 bytes", mp3Info.size);
-      const startMs = Math.round(narrationOffsetMs);
-      narrationOffsetMs += cueDuration * 1000;
-      const endMs = Math.round(narrationOffsetMs);
-      alignedSubtitles.push({ startMs, endMs, text: cue.text });
-      audioCuePaths.push(cueWav);
-      job.completedClips = index + 1;
-      job.progress = Math.round(((index + 1) / job.totalClips) * 35);
-      await updateJob(job);
+    let narrationDuration = 0;
+    const toneFilters = {
+      neutral: [],
+      sad: ["asetrate=24000*0.96", "aresample=24000", "atempo=1.0417", "lowpass=f=5200"],
+      angry: ["equalizer=f=160:t=q:w=1:g=3", "acompressor=threshold=0.08:ratio=3:attack=10:release=100"],
+      deep: ["asetrate=24000*0.90", "aresample=24000", "atempo=1.1111", "equalizer=f=120:t=q:w=1:g=2"],
+      excited: ["highpass=f=120", "equalizer=f=3000:t=q:w=1:g=2", "acompressor=threshold=0.12:ratio=2"],
+      serious: ["lowpass=f=7000", "acompressor=threshold=0.1:ratio=2"],
+      dramatic: ["asetrate=24000*0.94", "aresample=24000", "atempo=1.0638", "equalizer=f=180:t=q:w=1:g=2"],
+      calm: ["lowpass=f=6500", "acompressor=threshold=0.12:ratio=1.5"],
+      whispering: ["lowpass=f=4500", "volume=0.72"],
+      suspenseful: ["asetrate=24000*0.97", "aresample=24000", "atempo=1.0309", "lowpass=f=5000"]
+    };
+    const selectedToneFilters = toneFilters[voiceTone];
+    if (audioAssets.length) {
+      const inputArgs = [];
+      const inputFilters = audioAssets.map((asset, index) => {
+        inputArgs.push("-i", asset.path);
+        return "[" + index + ":a]aresample=24000,aformat=sample_fmts=s16:channel_layouts=mono[a" + index + "]";
+      });
+      const concatInputs = audioAssets.map((_, index) => "[a" + index + "]").join("");
+      const postFilters = [];
+      if (Math.abs(speed - 1) > 0.001) postFilters.push("atempo=" + speed.toFixed(2));
+      if (Math.abs(volume - 1) > 0.001) postFilters.push("volume=" + volume.toFixed(2));
+      postFilters.push(...selectedToneFilters);
+      const filterGraph = inputFilters.join(";") + ";" + concatInputs + "concat=n=" + audioAssets.length + ":v=0:a=1[raw]" +
+        (postFilters.length ? ";[raw]" + postFilters.join(",") + "[out]" : ";[raw]anull[out]");
+      await enqueueProcessing(() => run("ffmpeg", [
+        "-hide_banner", "-loglevel", "error", "-nostdin", "-y", ...inputArgs,
+        "-filter_complex", filterGraph, "-map", "[out]", "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", narrationPath
+      ]));
+      tempFiles.push(narrationPath);
+      narrationDuration = Number(await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", narrationPath]));
+      if (!Number.isFinite(narrationDuration) || narrationDuration <= 0) throw new Error("Uploaded narration audio could not be measured.");
+      narrationOffsetMs = narrationDuration * 1000;
+      const totalWeight = subtitles.reduce((sum, cue) => sum + Math.max(1, Array.from(cue.text).length), 0);
+      let cursor = 0;
+      subtitles.forEach((cue, index) => {
+        const startMs = Math.round(cursor);
+        cursor += index === subtitles.length - 1 ? narrationOffsetMs - cursor : narrationOffsetMs * Math.max(1, Array.from(cue.text).length) / totalWeight;
+        alignedSubtitles.push({ startMs, endMs: Math.round(cursor), text: cue.text });
+      });
+      console.info("[recap-export] Joined uploaded narration tracks", jobId, "tracks", audioAssets.length, "duration", narrationDuration.toFixed(3));
+    } else {
+      const audioCuePaths = [];
+      const alignedSubtitles = [];
+      let narrationOffsetMs = 0;
+      for (let index = 0; index < subtitles.length; index += 1) {
+        const cue = subtitles[index];
+        const cueMp3 = path.join(OUTPUT_DIR, jobId + "-voice-" + String(index + 1).padStart(3, "0") + ".mp3");
+        const cueWav = path.join(OUTPUT_DIR, jobId + "-voice-" + String(index + 1).padStart(3, "0") + ".wav");
+        tempFiles.push(cueMp3, cueWav);
+        console.info("[recap-export] Generating Thiha speech cue", jobId, index + 1, "of", subtitles.length);
+        await enqueueProcessing(() => new Promise((resolve, reject) => {
+          const timeoutMs = Math.max(30000, Number(process.env.TTS_COMMAND_TIMEOUT_MS) || 120000);
+          const child = spawn("python3", [path.join(ROOT, "server", "tts.py")], { stdio: ["pipe", "ignore", "pipe"] });
+          let stderr = "";
+          let settled = false;
+          let timedOut = false;
+          let killTimer;
+          const timeout = setTimeout(() => {
+            timedOut = true;
+            console.error("[recap-export] Thiha TTS timed out", jobId, "cue", index + 1, "after", timeoutMs, "ms");
+            child.kill("SIGTERM");
+            killTimer = setTimeout(() => child.kill("SIGKILL"), 5000);
+          }, timeoutMs);
+          const finish = error => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timeout);
+            clearTimeout(killTimer);
+            if (error) reject(error);
+            else resolve();
+          };
+          child.stderr.on("data", chunk => { stderr = appendTail(stderr, chunk, 16 * 1024); });
+          child.on("error", error => finish(error));
+          child.on("close", code => {
+            if (timedOut) finish(new Error("Thiha speech generation timed out after " + Math.round(timeoutMs / 1000) + " seconds for subtitle " + (index + 1) + ". " + stderr.slice(-2000)));
+            else if (code === 0) finish();
+            else finish(new Error(stderr.slice(-2500) || "Thiha speech generation failed for subtitle " + (index + 1) + "."));
+          });
+          child.stdin.on("error", error => finish(error));
+          child.stdin.end(JSON.stringify({ text: cue.text, voice, output: cueMp3 }));
+        }), "Thiha TTS cue " + (index + 1));
+        const mp3Info = await stat(cueMp3);
+        if (!mp3Info.size) throw new Error("Thiha returned empty audio for subtitle " + (index + 1) + ".");
+        const cueAudioFilters = [];
+        if (Math.abs(speed - 1) > 0.001) cueAudioFilters.push("atempo=" + speed.toFixed(2));
+        if (Math.abs(volume - 1) > 0.001) cueAudioFilters.push("volume=" + volume.toFixed(2));
+        const cueConvertArgs = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", cueMp3];
+        if (cueAudioFilters.length) cueConvertArgs.push("-filter:a", cueAudioFilters.join(","));
+        cueConvertArgs.push("-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", cueWav);
+        await enqueueProcessing(() => run("ffmpeg", cueConvertArgs));
+        const cueDuration = Number(await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", cueWav]));
+        if (!Number.isFinite(cueDuration) || cueDuration <= 0) throw new Error("Could not measure Thiha audio for subtitle " + (index + 1) + ".");
+        console.info("[recap-export] Thiha cue completed", jobId, index + 1, "chars", Array.from(cue.text).length, "audio seconds", cueDuration.toFixed(3), "mp3 bytes", mp3Info.size);
+        const startMs = Math.round(narrationOffsetMs);
+        narrationOffsetMs += cueDuration * 1000;
+        const endMs = Math.round(narrationOffsetMs);
+        alignedSubtitles.push({ startMs, endMs, text: cue.text });
+        audioCuePaths.push(cueWav);
+        job.completedClips = index + 1;
+        job.progress = Math.round(((index + 1) / job.totalClips) * 35);
+        await updateJob(job);
+      }
+  
+      narrationDuration = narrationOffsetMs / 1000;
     }
-    const narrationDuration = narrationOffsetMs / 1000;
+
     if (narrationDuration > totalDuration + 0.25) {
       throw new Error("Thiha narration is " + narrationDuration.toFixed(1) + " seconds, but the selected video timeline is only " + totalDuration.toFixed(1) + " seconds. Add more video duration or shorten the narration so the voice is not cut off.");
     }
