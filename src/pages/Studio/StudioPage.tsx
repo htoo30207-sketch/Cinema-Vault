@@ -608,7 +608,7 @@ export default function StudioPage() {
     <section className="cv-studio-panel">
       <div className="cv-studio-step"><span>06</span><div><h2>Burmese voice narration</h2><p>Choose Thiha, Giusepp, or an ElevenLabs Free Burmese voice</p></div></div>
       <label className="cv-field-label" htmlFor="cv-tts-voice-select">Narration voice</label>
-      <select id="cv-tts-voice-select" className="cv-field" value={ttsVoice} onChange={event => setTtsVoice(event.target.value)}>
+      <select id="cv-tts-voice-select" className="cv-field" value={ttsVoice} onChange={event => { setTtsVoice(event.target.value); if (event.target.value === "gemini:charon") setTtsTone("neutral"); }}>
         <option value="my-MM-ThihaNeural">Thiha · my-MM-ThihaNeural (Default)</option>
         <option value="it-IT-GiuseppeMultilingualNeural">Giusepp · it-IT-GiuseppeMultilingualNeural</option>
         <optgroup label="Google Gemini TTS"><option value="gemini:charon">Charon · Gemini Burmese Narration</option></optgroup>
