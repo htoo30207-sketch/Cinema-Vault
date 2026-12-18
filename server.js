@@ -1711,7 +1711,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
         alignedSubtitles.push({ startMs, endMs: Math.round(cursor), text: cue.text });
       });
       console.info("[recap-export] Mixed uploaded audio timeline", jobId, "tracks", preparedTracks.length, "duration", narrationDuration.toFixed(3), "seconds");
-    }else {
+    } else {
       for (let index = 0; index < subtitles.length; index += 1) {
         const cue = subtitles[index];
         const cueStem = path.join(OUTPUT_DIR, jobId + "-voice-" + String(index + 1).padStart(3, "0"));
