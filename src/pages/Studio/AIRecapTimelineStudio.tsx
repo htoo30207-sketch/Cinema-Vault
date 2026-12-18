@@ -5,6 +5,7 @@ import { parseSubtitleFile, type SubtitleCue } from "../../utils/subtitleParser"
 
 type VideoRecord = { id: string; filename: string; duration: number; size: number; format: string };
 type OutputClip = { filename: string; url: string; duration: number; size: number };
+type SubtitleFile = { filename: string; url: string; size: number };
 const MAX_UPLOAD = 50 * 1024 * 1024;
 const timeLabel = (value: number) => {
   const n = Math.max(0, Number.isFinite(value) ? value : 0);
@@ -59,6 +60,7 @@ export default function AIRecapTimelineStudio() {
   const [jobProgress, setJobProgress] = useState(0);
   const [jobMessage, setJobMessage] = useState("");
   const [exported, setExported] = useState<OutputClip | null>(null);
+  const [subtitleFile, setSubtitleFile] = useState<SubtitleFile | null>(null);
   const previewRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
 
@@ -91,7 +93,8 @@ export default function AIRecapTimelineStudio() {
         if (job.status === "failed") setJobMessage(job.error || "Export မအောင်မြင်ပါ။");
         if (job.status === "completed") {
           if (job.clips?.[0]) setExported(job.clips[0]);
-          setJobMessage("MP4 Export ပြီးပါပြီ။");
+          if (job.subtitleFile?.url) setSubtitleFile(job.subtitleFile);
+          setJobMessage("MP4 နဲ့ အသံအချိန်ကိုက် SRT Export ပြီးပါပြီ။");
         }
       } catch (error) {
         if (active) setJobMessage(error instanceof Error ? error.message : "Export status စစ်မရပါ။");
@@ -215,7 +218,7 @@ export default function AIRecapTimelineStudio() {
     if (normalized(narration) !== normalized(generatedCues.map(c => c.text).join(""))) {
       setJobMessage("Narration နဲ့ Subtitle စာသား မတူပါ။ စာသားတူညီအောင် ပြင်ပါ။"); return;
     }
-    setExported(null); setJobStatus("starting"); setJobMessage("");
+    setExported(null); setSubtitleFile(null); setJobStatus("starting"); setJobMessage("");
     try {
       let audioAssetIds: string[] = [];
       let logoAssetId: string | null = null;
@@ -233,7 +236,10 @@ export default function AIRecapTimelineStudio() {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           segments: [{ start: 0, end: video.duration }],
-          narrationText: narration.trim(), subtitles: generatedCues,
+          narrationText: narration.trim(),
+          // This studio rebuilds subtitle timing from the actual generated voice duration.
+          // Imported source SRT timestamps are references only and must not constrain Burmese storytelling narration.
+          subtitles: generatedCues.map(cue => ({ ...cue, startMs: 0, endMs: 0 })),
           voice, voiceId: voice === "elevenlabs:myvoice1" ? myVoice1Id : voice === "elevenlabs:myvoice2" ? myVoice2Id : voice === "elevenlabs:custom" ? customVoiceId : "", voiceTone, speed, volume, sourceAudioVolume, audioAssetIds, audioAssetTracks: audioTrackSettings.map(item => ({ startSeconds: item.startSeconds.trim() === "" ? null : Number(item.startSeconds), volume: item.volume, kind: item.kind })), logoAssetId,
           logoWidth, logoX, logoY, aspectRatio: aspect, outputSize: Number(resolution),
           subtitleFontSize: subtitleSize, subtitlePosition: subtitleY,
@@ -368,6 +374,7 @@ export default function AIRecapTimelineStudio() {
       {(jobStatus === "processing" || jobStatus === "starting") && <div className="cv-transfer-progress"><div><span><span className="cv-spinner"/> FFmpeg Render</span><strong>{jobProgress}%</strong></div><progress max="100" value={jobProgress}/></div>}
       {jobMessage && <p className="cv-import-message" role="status">{jobMessage}</p>}
       {exported && <a className="cv-button cv-button--secondary cv-timeline-download" href={exported.url} download={exported.filename}><Download size={16}/> Download MP4 · {(exported.size / 1048576).toFixed(1)} MB</a>}
+      {subtitleFile && <a className="cv-button cv-button--secondary cv-timeline-download" href={subtitleFile.url} download={subtitleFile.filename}><Subtitles size={16}/> Download speech-synced SRT · {(subtitleFile.size / 1024).toFixed(1)} KB</a>}
       <p className="cv-tool-note"><WandSparkles size={12} style={{ display: "inline", verticalAlign: "middle" }}/> Export မလုပ်ခင် Preview နဲ့ Setting တွေကို ပြန်စစ်ပါ။ Audio ducking, BGM, transitions နဲ့ keyframe pan/zoom များကို backend မချိတ်ဆက်မချင်း အလုပ်လုပ်နေပြီဟု မယူဆပါနှင့်။</p>
     </section>
     <Link className="cv-back" to="/studio">← Back to Recap Studio</Link>
