@@ -344,13 +344,13 @@ export default function StudioPage() {
       return combined.join("\n");
     });
     setChatGptTranslationText("");
-    setChatGptImportMessage(`မူရင်းစာသား ${clean.length} ကြောင်းကို Step 03 ထဲ ထည့်ပြီးပါပြီ။ ChatGPT အတွက် Copy လုပ်နိုင်ပါပြီ။`);
+    setChatGptImportMessage(`မူရင်းစာသား ${clean.length} ကြောင်းကို Step 02 ထဲ ထည့်ပြီးပါပြီ။ ChatGPT အတွက် Copy လုပ်နိုင်ပါပြီ။`);
   }
 
   async function copyOriginalForChatGPT() {
     const originalLines = getOriginalLines();
     if (!originalLines.length) {
-      setChatGptImportMessage("ဘာသာပြန်ရန် မူရင်းစာကြောင်း မရှိသေးပါ။ Step 02 မှ အတည်ပြုထားသော OCR/ASR စာသားကို အရင်ထည့်ပါ။");
+      setChatGptImportMessage("ဘာသာပြန်ရန် မူရင်းစာကြောင်း မရှိသေးပါ။ Step 01 မှ အတည်ပြုထားသော OCR/ASR စာသားကို အရင်ထည့်ပါ။");
       return;
     }
     const payload = {
@@ -539,7 +539,7 @@ export default function StudioPage() {
     </div>
 
     <section className="cv-studio-panel">
-      <div className="cv-studio-step"><span>01</span><div><h2>Start a project</h2><p>Project details and source video</p></div></div>
+      <div className="cv-studio-step"><div><h2>Project setup</h2><p>Project details and source video</p></div></div>
       <label className="cv-field-label" htmlFor="cv-project-name">Project name</label>
       <input id="cv-project-name" className="cv-field" value={project} onChange={e => setProject(e.target.value)} placeholder="Enter project name"/>
       <div className="cv-project-actions"><button className="cv-button cv-button--primary" onClick={saveProject}>Save project</button><span>Saved locally on this device</span></div>
@@ -567,7 +567,7 @@ export default function StudioPage() {
     </section>
 
     <section className="cv-studio-panel">
-      <div className="cv-studio-step"><span>02</span><div><h2>Import original subtitles</h2><p>Read timed subtitle text from an SRT or WebVTT file</p></div></div>
+      <div className="cv-studio-step"><span>01</span><div><h2>Import original subtitles</h2><p>Read timed subtitle text from an SRT or WebVTT file</p></div></div>
       <label className="cv-upload-zone cv-subtitle-upload">
         <Subtitles size={22}/><strong>Choose subtitle file</strong><span>.srt or .vtt · maximum 5 MB</span>
         <input type="file" accept=".srt,.vtt,text/vtt,application/x-subrip" onChange={e => handleSubtitleFile(e.target.files?.[0])}/>
@@ -598,28 +598,29 @@ export default function StudioPage() {
     </section>
 
     <section className="cv-studio-panel">
-      <div className="cv-studio-step"><span>03</span><div><h2>Prepare your script</h2><p>Paste or write narration, one subtitle line per row</p></div></div>
+      <div className="cv-studio-step"><span>02</span><div><h2>Prepare your script</h2><p>စစ်ဆေးအတည်ပြုပြီးသော မူရင်းစာသားကို အစဉ်လိုက် ပြင်ဆင်ပါ</p></div></div>
       <label className="cv-field-label" htmlFor="cv-source-text">မူရင်းဇာတ်လမ်းစာသား (တရုတ်စာ / အခြားဘာသာ)</label>
-      <textarea id="cv-source-text" className="cv-script-editor" value={sourceText} onChange={e => { setSourceText(e.target.value); setChatGptImportMessage(""); }} placeholder="ဘာသာပြန်လိုတဲ့ မူရင်းဇာတ်လမ်းစာသားကို ဒီနေရာမှာ ထည့်ပါ..." />
+      <textarea id="cv-source-text" className="cv-script-editor" value={sourceText} onChange={e => { setSourceText(e.target.value); setChatGptImportMessage(""); }} placeholder="Step 01 မှ ရရှိသော မူရင်းစာသားကို ဒီနေရာမှာ စစ်ဆေးပြင်ဆင်ပါ..." />
       <div className="cv-tool-actions">
         <button className="cv-button cv-button--secondary" onClick={copyOriginalForChatGPT} disabled={!sourceText.trim()}><Copy size={15}/> ChatGPT အတွက် မူရင်း Script Copy</button>
       </div>
-      <label className="cv-field-label" htmlFor="cv-chatgpt-translation">ChatGPT မှ ပြန်ရလာသော JSON ဘာသာပြန်စာသား</label>
+      {chatGptImportMessage && <p className="cv-import-message" role="status">{chatGptImportMessage}</p>}
+    </section>
+
+    <section className="cv-studio-panel">
+      <div className="cv-studio-step"><span>03</span><div><h2>ChatGPT မှ ပြန်ရလာသော JSON ဘာသာပြန်စာသား</h2><p>Step 02 မှ မူရင်းစာသားကို ChatGPT သို့ပို့ပြီး ပြန်ရလာသော JSON ကိုသာ ဒီနေရာတွင် ထည့်ပါ</p></div></div>
+      <label className="cv-field-label" htmlFor="cv-chatgpt-translation">ChatGPT JSON ဘာသာပြန်စာသား</label>
       <textarea id="cv-chatgpt-translation" className="cv-script-editor" value={chatGptTranslationText} onChange={e => setChatGptTranslationText(e.target.value)} placeholder='{"translations":[{"id":1,"text":"မြန်မာဘာသာပြန်စာသား"}]}' />
       <div className="cv-tool-actions">
-        <button className="cv-button cv-button--primary" onClick={importChatGPTTranslation} disabled={!sourceText.trim() || !chatGptTranslationText.trim()}>ChatGPT ဘာသာပြန် Script ပြန်ထည့်မည်</button>
+        <button className="cv-button cv-button--primary" onClick={importChatGPTTranslation} disabled={!sourceText.trim() || !chatGptTranslationText.trim()}>JSON ဘာသာပြန်စာသားကို အတည်ပြုပြီး ထည့်မည်</button>
       </div>
       {chatGptImportMessage && <p className="cv-import-message" role="status">{chatGptImportMessage}</p>}
-      <div className="cv-tool-actions">
-        <button className="cv-button cv-button--primary" onClick={translateSourceText} disabled={!sourceText.trim() || translationBusy}>
-          {translationBusy ? "အခမဲ့ AI ဖြင့် ဘာသာပြန်နေသည်..." : "အခမဲ့ AI ဖြင့် မြန်မာဘာသာပြန်မည်"}
-        </button>
-      </div>
-      {translationBusy && <div className="cv-transfer-progress" role="status" aria-live="polite"><div><span>အခမဲ့ AI မြန်မာဘာသာပြန်နေသည် · ခန့်မှန်းတိုးတက်မှု</span><strong>{translationProgress}%</strong></div><progress max="100" value={translationProgress}/></div>}
-      {!translationBusy && translationProgress === 100 && <div className="cv-transfer-progress" role="status"><div><span>အခမဲ့ AI ဘာသာပြန်ပြီးပါပြီ</span><strong>100%</strong></div><progress max="100" value={100}/></div>}
-      {translationMessage && <p className="cv-import-message" role="status">{translationMessage}</p>}
-      <label className="cv-field-label" htmlFor="cv-burmese-script">မြန်မာဇာတ်ကြောင်း / Thiha အသံထုတ်မည့်စာသား</label>
-      <textarea id="cv-burmese-script" className="cv-script-editor" value={script} onChange={e => { setScript(e.target.value); setSubtitleCues([]); }} placeholder="မြန်မာဇာတ်ကြောင်းကို ဒီနေရာမှာ ရေးပါ သို့မဟုတ် ဘာသာပြန်ပြီး ထည့်သွင်းပါ..."/>
+      <p className="cv-tool-note">ID အားလုံးမှန်ကန်ပြီး မူရင်းစာကြောင်းအရေအတွက်နှင့် ကိုက်ညီမှသာ Step 04 သို့ ထည့်သွင်းမည်။ ID ပျောက်ခြင်း၊ ထပ်ခြင်း၊ စာသားလွတ်ခြင်းရှိပါက မူရင်းစာသားကို မပြောင်းပါ။</p>
+    </section>
+
+    <section className="cv-studio-panel">
+      <div className="cv-studio-step"><span>04</span><div><h2>မြန်မာဇာတ်ကြောင်း / Thiha အသံထုတ်မည့်စာသား</h2><p>Step 03 မှ အောင်မြင်စွာ အတည်ပြုထားသော မြန်မာဘာသာပြန်စာသား</p></div></div>
+      <textarea id="cv-burmese-script" className="cv-script-editor" value={script} onChange={e => { setScript(e.target.value); setSubtitleCues([]); }} placeholder="Step 03 မှ အတည်ပြုထားသော မြန်မာဇာတ်ကြောင်းကို ဒီနေရာမှာ စစ်ဆေးပြင်ဆင်ပါ..."/>
       <div className="cv-studio-meta"><span>{lines.length} script lines {subtitleCues.length ? "· original timing preserved" : ""}</span><button className="cv-outline-button" onClick={copyScript}><Copy size={14}/>{copied ? "Copied" : "Copy script"}</button></div>
       <div className="cv-tool-actions">
         <button className="cv-button cv-button--primary" onClick={saveProject} disabled={!script.trim()}><FileText size={15}/> ဘာသာပြန် Script သိမ်းမည်</button>
@@ -633,18 +634,18 @@ export default function StudioPage() {
     </section>
 
     <section className="cv-studio-panel">
-      <div className="cv-studio-step"><span>04</span><div><h2>Split planning</h2><p>Organize script lines into recap-sized chunks</p></div></div>
+      <div className="cv-studio-step"><span>05</span><div><h2>Split planning</h2><p>Organize script lines into recap-sized chunks</p></div></div>
       <label className="cv-field-label" htmlFor="cv-split">Target chunk length</label>
       <select id="cv-split" className="cv-field" value={splitMinutes} onChange={e => setSplitMinutes(e.target.value)}>
         <option value="1">1 minute</option><option value="3">3 minutes</option><option value="5">5 minutes</option><option value="10">10 minutes</option>
       </select>
       <div className="cv-chunk-summary"><Scissors size={17}/><strong>{chunks.length}</strong><span>script chunks · approximately {splitMinutes} minute target each</span></div>
       {chunks.length > 0 && <div className="cv-chunk-list">{chunks.map((chunk, index) => <div className="cv-chunk-row" key={index}><span>CHUNK {index + 1}</span><strong>{chunk.length} lines</strong><small>{chunk[0].slice(0, 72)}</small><button className="cv-chunk-export" onClick={() => saveTextFile(`${project.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-chunk-${index + 1}.txt`, chunk.join("\n"), "text/plain;charset=utf-8")} aria-label={`Export chunk ${index + 1}`}><Download size={14}/></button></div>)}</div>}
-      <p className="cv-tool-note">Script chunks are planning only. Use the FFmpeg button in Step 01 to physically split the uploaded video into real MP4 files.</p>
+      <p className="cv-tool-note">Script chunks are planning only. Use the FFmpeg button in Project setup to physically split the uploaded video into real MP4 files.</p>
     </section>
 
     <section className="cv-studio-panel">
-      <div className="cv-studio-step"><span>05</span><div><h2>Burmese voice narration</h2><p>Generate speech with Microsoft Edge TTS · Thiha voice</p></div></div>
+      <div className="cv-studio-step"><span>06</span><div><h2>Burmese voice narration</h2><p>Generate speech with Microsoft Edge TTS · Thiha voice</p></div></div>
       <div className="cv-tts-voice"><strong>my-MM-ThihaNeural</strong><span>Thiha · Myanmar Burmese</span></div>
       <p className="cv-tool-note">Generate audio from the current script. For reliable processing, each request supports up to 5,000 characters. Split longer scripts into chunks first.</p>
       <div className="cv-tool-actions">
