@@ -1797,11 +1797,19 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     const outputHeight = aspectRatio === "9:16" ? Math.round(outputSize * 16 / 9) : aspectRatio === "16:9" ? outputSize : outputSize;
     const marginV = Math.max(20, Math.round(outputHeight * subtitlePosition / 100));
     const subtitleFilter = "subtitles=filename='" + escapedSubtitlePath + "':charenc=UTF-8:force_style='FontName=Noto Sans Myanmar,FontSize=" + subtitleFontSize + ",Outline=2,Shadow=1,Alignment=2,MarginV=" + marginV + "'";
-    const baseVideoFilter = "scale=" + outputWidth + ":" + outputHeight + ":force_original_aspect_ratio=increase,crop=" + outputWidth + ":" + outputHeight + ",fps=30," + (outputDuration > totalDuration ? "tpad=stop_mode=clone:stop_duration=" + (outputDuration - totalDuration).toFixed(3) : "null");
-    let finalVideoFilter = baseVideoFilter + "," + subtitleFilter;
+    const baseVideoFilters = [
+      "scale=" + outputWidth + ":" + outputHeight + ":force_original_aspect_ratio=increase",
+      "crop=" + outputWidth + ":" + outputHeight,
+      "fps=30"
+    ];
+    if (outputDuration > totalDuration) baseVideoFilters.push("tpad=stop_mode=clone:stop_duration=" + (outputDuration - totalDuration).toFixed(3));
     const safeWatermark = watermark.replace(/\\/g, "\\\\").replace(/:/g, "\\:").replace(/'/g, "\\'").replace(/%/g, "\\%").replace(/,/g, "\\,");
     const watermarkYExpression = "h-text_h-h*" + (watermarkY / 100).toFixed(3);
-    const overlayAndSubtitle = (watermark ? ",drawtext=text='" + safeWatermark + "':fontsize=" + watermarkSize + ":fontcolor=white:borderw=2:bordercolor=black@0.65:x=(w-text_w)*" + (watermarkX / 100).toFixed(3) + ":y=" + watermarkYExpression : "") + "," + subtitleFilter;
+    const designVideoFilters = [];
+    if (watermark) designVideoFilters.push("drawtext=text='" + safeWatermark + "':fontsize=" + watermarkSize + ":fontcolor=white:borderw=2:bordercolor=black@0.65:x=(w-text_w)*" + (watermarkX / 100).toFixed(3) + ":y=" + watermarkYExpression);
+    designVideoFilters.push(subtitleFilter);
+    const baseVideoFilter = baseVideoFilters.filter(Boolean).join(",");
+    const overlayAndSubtitle = designVideoFilters.filter(Boolean).join(",");
     console.info("[recap-export] Muxing full narration with blur masks and subtitles", jobId, "duration", narrationDuration, "masks", blurMasks.length);
     const finalArgs = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-filter_threads", "1", "-threads", "1", "-i", joinedPath, "-i", narrationPath];
     if (logoAsset) finalArgs.push("-i", logoAsset.path);
