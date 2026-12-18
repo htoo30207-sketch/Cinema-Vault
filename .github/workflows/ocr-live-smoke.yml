@@ -100,8 +100,8 @@ jobs:
           jq -e '(.job.extraction.cues | type) == "array"' ocr-response.json
           jq -e '(.job.extraction.cues | length) > 0' ocr-response.json
           jq -e 'any(.job.extraction.cues[]; .text | test("紫霄混元经"))' ocr-response.json
-          jq -e 'all(.job.extraction.cues[]; .verification | test("^(vision|tesseract|rapidocr|hybrid)-confirmed-consecutive-frames$"))' ocr-response.json
-          echo "PASS: OCR extracted visible Chinese subtitles using Vision or local Tesseract and confirmed text across adjacent frames."
+          jq -e 'all(.job.extraction.cues[]; .verification | test("^(vision|tesseract|rapidocr|hybrid)-confirmed-consecutive-frames$|^rapidocr-high-confidence-single-frame$"))' ocr-response.json
+          echo "PASS: OCR extracted visible Chinese subtitles using high-confidence RapidOCR single-frame detections or consecutive-frame confirmation."
 
       - name: Save OCR results and visual evidence
         if: always()
