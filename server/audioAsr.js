@@ -5,9 +5,9 @@ import path from "node:path";
 import { getProviderRetryDelayMs } from "./providerRetry.js";
 
 const CHUNK_SECONDS = Math.max(10, Math.min(20, Number(process.env.OPENAI_ASR_CHUNK_SECONDS) || 15));
-const PROVIDER = process.env.GROQ_API_KEY ? "Groq" : "OpenAI";
-const MODEL = PROVIDER === "Groq" ? (process.env.GROQ_ASR_MODEL || "whisper-large-v3") : (process.env.OPENAI_ASR_MODEL || "gpt-4o-mini-transcribe");
-const API_URL = PROVIDER === "Groq" ? "https://api.groq.com/openai/v1/audio/transcriptions" : "https://api.openai.com/v1/audio/transcriptions";
+const PROVIDER = process.env.GEMINI_API_KEY ? "Gemini" : process.env.GROQ_API_KEY ? "Groq" : "OpenAI";
+const MODEL = PROVIDER === "Gemini" ? (process.env.GEMINI_ASR_MODEL || "gemini-2.5-flash") : PROVIDER === "Groq" ? (process.env.GROQ_ASR_MODEL || "whisper-large-v3") : (process.env.OPENAI_ASR_MODEL || "gpt-4o-mini-transcribe");
+const API_URL = PROVIDER === "Gemini" ? "https://generativelanguage.googleapis.com/v1beta/models/" + MODEL + ":generateContent" : PROVIDER === "Groq" ? "https://api.groq.com/openai/v1/audio/transcriptions" : "https://api.openai.com/v1/audio/transcriptions";
 
 function run(command, args, timeoutMs = 180000) {
   return new Promise((resolve, reject) => {
@@ -66,29 +66,35 @@ export function evaluateOpenAITranscript(text, startMs, endMs) {
 
 async function transcribeChunk(bytes, filename, apiKey) {
   let lastError;
+  const prompt = "Transcribe only clearly audible speech in this audio, exactly in its original language and writing system. This is likely dialogue from a Chinese-language film. Preserve names, numbers, titles, and wording. Do not translate, summarize, explain, infer missing words, or add sound descriptions. If speech is not intelligible, omit it. Return only the transcript text.";
   for (let attempt = 1; attempt <= 5; attempt += 1) {
     try {
-      const form = new FormData();
-      form.set("file", new Blob([bytes], { type: "audio/wav" }), filename);
-      form.set("model", MODEL);
-      form.set("response_format", "json");
-      form.set("prompt", "Transcribe the audible speech exactly in its original language and writing system. This is likely dialogue from a Chinese-language film. Preserve names, numbers, titles, and wording. Do not translate, summarize, explain, infer missing words, or add sound descriptions. If speech is not intelligible, omit it.");
-      if (PROVIDER === "Groq") {
-        form.set("language", process.env.GROQ_ASR_LANGUAGE || "zh");
+      let requestBody;
+      let headers;
+      if (PROVIDER === "Gemini") {
+        requestBody = JSON.stringify({ contents: [{ role: "user", parts: [
+          { text: prompt }, { inline_data: { mime_type: "audio/wav", data: bytes.toString("base64") } }
+        ] }], generationConfig: { temperature: 0, maxOutputTokens: 4096 } });
+        headers = { "x-goog-api-key": apiKey, "Content-Type": "application/json" };
       } else {
-        const languages = (process.env.OPENAI_ASR_LANGUAGES || "zh-cn").split(",").map(value => value.trim()).filter(Boolean);
-        for (const language of languages) form.append("languages[]", language);
+        const form = new FormData();
+        form.set("file", new Blob([bytes], { type: "audio/wav" }), filename);
+        form.set("model", MODEL);
+        form.set("response_format", "json");
+        form.set("prompt", prompt);
+        if (PROVIDER === "Groq") form.set("language", process.env.GROQ_ASR_LANGUAGE || "zh");
+        else {
+          const languages = (process.env.OPENAI_ASR_LANGUAGES || "zh-cn").split(",").map(value => value.trim()).filter(Boolean);
+          for (const language of languages) form.append("languages[]", language);
+        }
+        requestBody = form;
+        headers = { Authorization: "Bearer " + apiKey };
       }
-      const response = await fetch(API_URL, {
-        method: "POST",
-        headers: { Authorization: "Bearer " + apiKey },
-        body: form,
-        signal: AbortSignal.timeout(120000)
-      });
+      const response = await fetch(API_URL, { method: "POST", headers, body: requestBody, signal: AbortSignal.timeout(120000) });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) {
-        const detail = payload?.error?.message || "speech transcription request failed.";
-        const error = new Error("ASR (" + response.status + "): " + detail.slice(0, 500));
+        const detail = payload?.error?.message || payload?.error?.status || "speech transcription request failed.";
+        const error = new Error(PROVIDER + " ASR (" + response.status + "): " + String(detail).slice(0, 500));
         error.status = response.status;
         if ((response.status === 429 || response.status >= 500) && attempt < 5) {
           lastError = error;
@@ -99,8 +105,11 @@ async function transcribeChunk(bytes, filename, apiKey) {
         }
         throw error;
       }
-      if (typeof payload.text !== "string") throw new Error("speech transcription response did not contain text.");
-      return normalizeSpeech(payload.text);
+      const transcript = PROVIDER === "Gemini"
+        ? (payload?.candidates?.[0]?.content?.parts || []).map(part => part.text || "").join("\n").trim()
+        : payload.text;
+      if (typeof transcript !== "string" || !transcript.trim()) throw new Error(PROVIDER + " speech transcription response did not contain text.");
+      return normalizeSpeech(transcript);
     } catch (error) {
       lastError = error;
       if (attempt < 5 && (!error.status || error.status >= 500 || error.status === 429)) {
@@ -113,7 +122,6 @@ async function transcribeChunk(bytes, filename, apiKey) {
   }
   throw lastError || new Error("ASR failed.");
 }
-
 async function hasAudioStream(videoPath) {
   return new Promise((resolve, reject) => {
     const child = spawn("ffprobe", [
@@ -134,8 +142,8 @@ async function hasAudioStream(videoPath) {
 }
 
 export async function transcribeClearSpeech(videoPath, onProgress = () => {}) {
-  const apiKey = PROVIDER === "Groq" ? process.env.GROQ_API_KEY : process.env.OPENAI_API_KEY;
-  if (!apiKey) throw new Error("Set GROQ_API_KEY or OPENAI_API_KEY to enable speech transcription.");
+  const apiKey = PROVIDER === "Gemini" ? process.env.GEMINI_API_KEY : PROVIDER === "Groq" ? process.env.GROQ_API_KEY : process.env.OPENAI_API_KEY;
+  if (!apiKey) throw new Error("Set GEMINI_API_KEY (preferred), GROQ_API_KEY, or OPENAI_API_KEY to enable speech transcription.");
   const audioPresent = await hasAudioStream(videoPath);
   if (!audioPresent) {
     throw new Error("This video has no audio track. ASR cannot transcribe speech from a silent video. Upload the original video with its audio, or use a separate audio file.");
@@ -178,7 +186,7 @@ export async function transcribeClearSpeech(videoPath, onProgress = () => {}) {
     }
     onProgress({ stage: "completed", progress: 100, completedClips: files.length, totalClips: files.length });
     return {
-      engine: "Groq Whisper / OpenAI Transcription",
+      engine: PROVIDER === "Gemini" ? "Google Gemini Audio Transcription" : "Groq Whisper / OpenAI Transcription",
       model: MODEL,
       languageMode: PROVIDER === "Groq" ? (process.env.GROQ_ASR_LANGUAGE || "zh") : (process.env.OPENAI_ASR_LANGUAGES || "automatic"),
       chunkSeconds: CHUNK_SECONDS,
@@ -191,7 +199,7 @@ export async function transcribeClearSpeech(videoPath, onProgress = () => {}) {
       extractedAudioBytes: totalAudioBytes,
       rejectedOrUnscoredSegments: rejectedNonSpeech,
       rejectedNonSpeech,
-      note: "OpenAI transcript chunks have approximate chunk-level timing and no token confidence scores. Every candidate is marked needs-review and must be checked against the original audio before it can be used as verified original script."
+      note: PROVIDER + " transcript chunks have approximate chunk-level timing and no token confidence scores. Every candidate is marked needs-review and must be checked against the original audio before it can be used as verified original script."
     };
   } catch (error) {
     console.error("[ASR] speech transcription failed:", error.message || error);
