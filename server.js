@@ -1878,12 +1878,21 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     const sourceHasAudio = (JSON.parse(sourceAudioProbe).streams || []).length > 0;
     filterParts.push("[1:a:0]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[narration]");
     const audioMixLabels = [];
+    // FFmpeg filter outputs are single-consumer labels. Split narration once for
+    // the final mix and once for each sidechain compressor that needs it.
+    const narrationBranches = ["narrationmix"];
+    const sourceDuckingBranch = sourceHasAudio && sourceAudioVolume > 0 ? "narrationduck_source" : null;
+    if (sourceDuckingBranch) narrationBranches.push(sourceDuckingBranch);
+    extraAudioTracks.forEach((track, index) => {
+      if (track.settings.kind === "bgm") narrationBranches.push("narrationduck_bgm_" + index);
+    });
+    filterParts.push("[narration]asplit=" + narrationBranches.length + narrationBranches.map(label => "[" + label + "]").join(""));
     if (sourceHasAudio && sourceAudioVolume > 0) {
       filterParts.push("[0:a:0]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=" + sourceAudioVolume.toFixed(2) + "[original]");
-      filterParts.push("[original][narration]sidechaincompress=threshold=0.025:ratio=8:attack=20:release=350[ducked]");
+      filterParts.push("[original][" + sourceDuckingBranch + "]sidechaincompress=threshold=0.025:ratio=8:attack=20:release=350[ducked]");
       audioMixLabels.push("[ducked]");
     }
-    audioMixLabels.push("[narration]");
+    audioMixLabels.push("[narrationmix]");
     extraAudioTracks.forEach((track, index) => {
       const startSeconds = track.settings.startSeconds === null ? 0 : track.settings.startSeconds;
       const delayMs = Math.round(startSeconds * 1000);
@@ -1891,7 +1900,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       filterParts.push("[" + track.inputIndex + ":a:0]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,adelay=" + delayMs + ":all=1,volume=" + track.settings.volume.toFixed(2) + ",apad=whole_dur=" + outputDuration.toFixed(3) + ",atrim=duration=" + outputDuration.toFixed(3) + "[" + label + "]");
       if (track.settings.kind === "bgm") {
         const duckedLabel = "bgmduck" + index;
-        filterParts.push("[" + label + "][narration]sidechaincompress=threshold=0.025:ratio=6:attack=25:release=400[" + duckedLabel + "]");
+        filterParts.push("[" + label + "][narrationduck_bgm_" + index + "]sidechaincompress=threshold=0.025:ratio=6:attack=25:release=400[" + duckedLabel + "]");
         audioMixLabels.push("[" + duckedLabel + "]");
       } else {
         audioMixLabels.push("[" + label + "]");
