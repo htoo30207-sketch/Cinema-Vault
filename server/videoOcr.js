@@ -18,6 +18,8 @@ const FRAMES_PER_REQUEST = 1;
 // the common 7k TPM limit instead of exhausting all retries in a burst.
 const GROQ_REQUEST_INTERVAL_MS = Math.max(10000, Number(process.env.GROQ_OCR_MIN_INTERVAL_MS) || 22000);
 let lastGroqRequestAt = 0;
+const quotaExhaustedProviders = new Set();
+const providerCooldownUntil = new Map();
 async function waitForGroqRequestSlot(provider) {
   if (provider.kind !== "groq") return;
   const waitMs = Math.max(0, GROQ_REQUEST_INTERVAL_MS - (Date.now() - lastGroqRequestAt));
@@ -168,6 +170,15 @@ async function recognizeFramesWithFallback(frames) {
   if (!PROVIDERS.length) throw new Error("Set GROQ_API_KEY, GEMINI_API_KEY, or OPENAI_API_KEY to enable subtitle OCR.");
   let lastError;
   for (const provider of PROVIDERS) {
+    const providerKey = provider.kind + ":" + provider.model;
+    if (quotaExhaustedProviders.has(providerKey)) {
+      console.warn("[OCR] Skipping quota-exhausted provider for the rest of this process:", provider.name, provider.model);
+      continue;
+    }
+    if ((providerCooldownUntil.get(providerKey) || 0) > Date.now()) {
+      console.warn("[OCR] Skipping provider during its rate-limit cooldown:", provider.name, provider.model);
+      continue;
+    }
     // A quota/rate-limit response is not retried against the exhausted provider:
     // immediately move to the next configured provider to avoid long OCR stalls.
     for (let attempt = 1; attempt <= 2; attempt += 1) {
@@ -177,6 +188,10 @@ async function recognizeFramesWithFallback(frames) {
         return { texts, provider: provider.name, model: provider.model };
       } catch (error) {
         lastError = error;
+        if (error.status === 429) {
+          if (/quota exceeded|per day|daily.{0,20}limit/iu.test(error.message || "")) quotaExhaustedProviders.add(providerKey);
+          else providerCooldownUntil.set(providerKey, Date.now() + 60000);
+        }
         const retryable = error.status === 429 || error.status >= 500 || error.status === 408 || !error.status;
         console.warn("[OCR] Provider failed:", provider.name, error.message || error);
         if (error.status === 429 || !retryable || attempt === 2) break;
