@@ -287,13 +287,34 @@ export default function AIRecapTimelineStudio() {
       <label className="cv-field-label">မြန်မာဇာတ်ကြောင်းစာသား</label>
       <textarea className="cv-script-editor" value={narration} onChange={e => { setNarration(e.target.value); setSubtitleCues([]); }} placeholder="ဇာတ်ကြောင်းစာသားကို ဒီမှာထည့်ပါ။" />
       <label className="cv-upload-zone cv-subtitle-upload"><Subtitles size={20}/><strong>Import TXT / SRT / VTT</strong><span>Subtitle သို့မဟုတ် Narration Script ထည့်ပါ</span><input type="file" accept=".txt,.srt,.vtt,text/plain,text/vtt,application/x-subrip" onChange={e => {
-        const chosen = e.target.files?.[0]; if (!chosen) return;
-        if (chosen.size > 5 * 1024 * 1024) { setJobMessage("စာတန်းဖိုင် 5 MB ထက် မကျော်ရပါ။"); return; }
-        const reader = new FileReader(); reader.onload = () => {
-          const raw = String(reader.result || "").replace(/^\uFEFF/, "");
-          if (/\.txt$/i.test(chosen.name) || chosen.type === "text/plain") { setNarration(raw.trim()); setSubtitleCues([]); }
-          else { const cues = parseSubtitleFile(raw); setSubtitleCues(cues); if (cues.length && !narration.trim()) setNarration(cues.map(c => c.text).join(" ")); }
-        }; reader.readAsText(chosen);
+        const input = e.currentTarget;
+        const chosen = input.files?.[0]; if (!chosen) return;
+        setJobMessage("");
+        if (chosen.size > 5 * 1024 * 1024) { setJobMessage("စာတန်းဖိုင် 5 MB ထက် မကျော်ရပါ။"); input.value = ""; return; }
+        const extension = chosen.name.split(".").pop()?.toLowerCase();
+        const reader = new FileReader();
+        reader.onload = () => {
+          const raw = String(reader.result || "").replace(/^\\uFEFF/, "");
+          if (extension === "txt") {
+            setNarration(raw.trim()); setSubtitleCues([]);
+            setJobMessage(raw.trim() ? "TXT ဖိုင် ဖတ်ယူပြီးပါပြီ။" : "TXT ဖိုင်ထဲမှာ စာသားမတွေ့ပါ။");
+          } else if (extension === "srt" || extension === "vtt" || chosen.type === "text/vtt" || chosen.type === "application/x-subrip") {
+            const cues = parseSubtitleFile(raw);
+            if (!cues.length) {
+              setSubtitleCues([]);
+              setJobMessage("SRT/VTT ဖိုင်ကို ဖတ်မရပါ။ အချိန်ပုံစံပါသော မှန်ကန်သည့် Subtitle ဖိုင်ကို ရွေးပါ။");
+            } else {
+              setSubtitleCues(cues);
+              setNarration(cues.map(c => c.text).join(" "));
+              setJobMessage(cues.length + " ခုသော Subtitle စာကြောင်းများကို အချိန်အမှတ်များနှင့်အတူ ဖတ်ယူပြီးပါပြီ။");
+            }
+          } else {
+            setJobMessage("TXT, SRT သို့မဟုတ် VTT ဖိုင်သာ ထည့်နိုင်ပါတယ်။");
+          }
+          input.value = "";
+        };
+        reader.onerror = () => { setJobMessage("ဖိုင်ကို ဖတ်မရပါ။ နောက်တစ်ကြိမ် ပြန်ရွေးပါ။"); input.value = ""; };
+        reader.readAsText(chosen);
       }}/></label>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(150px,1fr))", gap: 12, marginTop: 14 }}>
         <label className="cv-field-label">Narration Voice<select style={field} value={voice} onChange={e => setVoice(e.target.value)}><option value="my-MM-ThihaNeural">Thiha · Myanmar</option><option value="it-IT-GiuseppeMultilingualNeural">Giuseppe · Multilingual</option><option value="gemini:charon">Gemini Charon</option><option value="elevenlabs:myvoice1">ElevenLabs · My Voice 1</option><option value="elevenlabs:myvoice2">ElevenLabs · My Voice 2</option><option value="elevenlabs:custom">ElevenLabs · Custom Voice ID</option></select></label>
