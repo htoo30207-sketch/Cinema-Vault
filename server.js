@@ -1398,10 +1398,10 @@ app.post("/api/videos/:videoId/split", async (req, res) => {
       console.info("[recap-export] Encoding source segment", jobId, index + 1);
       await enqueueProcessing(() => run("ffmpeg", [
         "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
-        "-filter_threads", "1", "-threads", "1",
+        "-filter_threads", "0", "-threads", "0",
         "-ss", String(start), "-i", video.path, "-t", String(duration),
         "-map", "0:v:0?", "-map", "0:a:0?", "-sn",
-        "-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-crf", "23",
+        "-c:v", "libx264", "-preset", "ultrafast", "-threads", "0", "-crf", "23",
         "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
         outputPath
       ]));
@@ -1463,10 +1463,10 @@ app.post("/api/videos/:videoId/timeline-export", async (req, res) => {
       segmentPaths.push(segmentPath);
       await enqueueProcessing(() => run("ffmpeg", [
         "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
-        "-filter_threads", "1", "-threads", "1",
+        "-filter_threads", "0", "-threads", "0",
         "-ss", String(segment.start), "-i", video.path, "-t", String(segment.end - segment.start),
         "-map", "0:v:0", "-map", "0:a:0?",
-        "-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-crf", "23",
+        "-c:v", "libx264", "-preset", "ultrafast", "-threads", "0", "-crf", "23",
         "-c:a", "aac", "-b:a", "128k", "-avoid_negative_ts", "make_zero",
         "-movflags", "+faststart", segmentPath
       ]));
@@ -1787,7 +1787,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     const baseVideoFilter = joinFilterChain(baseVideoFilters);
     const overlayDesign = joinFilterChain(designVideoFilters);
     console.info("[recap-export] Muxing full narration with blur masks and subtitles", jobId, "duration", narrationDuration, "masks", blurMasks.length);
-    const finalArgs = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-filter_complex_threads", "2", "-threads", "2", "-i", joinedPath, "-i", narrationPath];
+    const finalArgs = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-filter_complex_threads", "0", "-threads", "0", "-i", joinedPath, "-i", narrationPath];
     if (logoAsset) finalArgs.push("-i", logoAsset.path);
     const filterParts = [];
     let currentLabel = "0:v";
@@ -1819,7 +1819,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     console.info("[recap-export] Validated FFmpeg filter graph", jobId, "filters", filterParts.length, "hasEmptyComponent", false);
     finalArgs.push("-filter_complex", finalFilterGraph, "-map", "[vout]", "-map", "1:a:0");
     finalArgs.push(
-      "-c:v", "libx264", "-preset", "ultrafast", "-threads", "2", "-crf", "23", "-pix_fmt", "yuv420p",
+      "-c:v", "libx264", "-preset", "ultrafast", "-threads", "0", "-crf", "23", "-pix_fmt", "yuv420p",
       "-c:a", "aac", "-b:a", "160k", "-t", String(outputDuration),
       "-movflags", "+faststart", outputPath
     );
