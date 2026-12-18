@@ -56,7 +56,7 @@ Before returning the result, check every ID against its own source. Confirm the 
 
 OUTPUT FORMAT — REQUIRED BY CINEMA VAULT IMPORT
 Return valid JSON only with exactly one top-level translations array. Include exactly one object per input ID, in original order, with only its original numeric id and one single-line Burmese text string. Do not include [CHECK], [CAST], [WHO], block headings, timestamps, source fields, style fields, confidence, notes, explanations, Markdown fences, comments, or any text outside JSON. These checks must be completed internally because Cinema Vault imports the translations array directly. Keep every text value on one physical line. Do not return empty text unless the entire source ID is genuinely unintelligible and requires manual verification.`
-
+  },
   dramatic: {
     label: "Dramatic Recap · ရင်ခုန်စိတ်လှုပ်ရှား",
     instruction: "Use Dramatic Recap: deliver vivid, energetic, emotionally engaging spoken Burmese suitable for a movie recap. Emphasize tension only where the source supports it. Never add events, exaggerate facts, or change the meaning."
