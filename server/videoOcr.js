@@ -235,7 +235,7 @@ export async function extractClearSubtitleText(videoPath, intervalSeconds = 1, o
     for (let offset = 0; offset < files.length;) {
       // RapidOCR is installed in the production image and is much faster than
       // making one paid/rate-limited vision request per sampled frame.
-      const batchSize = 40;
+      const batchSize = 120; // Load RapidOCR once per larger batch to reduce model-startup overhead.
       const batchFiles = files.slice(offset, offset + batchSize);
       const frames = batchFiles.map((name, localIndex) => ({
         id: offset + localIndex + 1,
