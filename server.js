@@ -8,6 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { extractClearSubtitleText } from "./server/videoOcr.js";
 import { transcribeClearSpeech } from "./server/audioAsr.js";
+import { joinFilterChain, joinFilterGraph } from "./server/ffmpegFilters.js";
 
 const app = express();
 const PORT = Number(process.env.PORT || 10000);
@@ -1193,7 +1194,7 @@ app.post("/api/tts", async (req, res) => {
       if (Math.abs(speed - 1) > 0.001) filters.push("atempo=" + speed.toFixed(2));
       if (Math.abs(volume - 1) > 0.001) filters.push("volume=" + volume.toFixed(2));
       const ffmpegArgs = ["-y", "-i", rawOutputPath];
-      if (filters.length) ffmpegArgs.push("-filter:a", filters.join(","));
+      if (filters.length) ffmpegArgs.push("-filter:a", joinFilterChain(filters));
       ffmpegArgs.push("-codec:a", "libmp3lame", "-q:a", "2", outputPath);
       await run("ffmpeg", ffmpegArgs, { timeoutMs: 10 * 60 * 1000 });
       if (!(await stat(outputPath)).size) throw new Error("Adjusted narration audio is empty.");
@@ -1657,8 +1658,11 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       if (Math.abs(speed - 1) > 0.001) postFilters.push("atempo=" + speed.toFixed(2));
       if (Math.abs(volume - 1) > 0.001) postFilters.push("volume=" + volume.toFixed(2));
       postFilters.push(...selectedToneFilters);
-      const filterGraph = inputFilters.join(";") + ";" + concatInputs + "concat=n=" + audioAssets.length + ":v=0:a=1[raw]" +
-        (postFilters.length ? ";[raw]" + postFilters.join(",") + "[out]" : ";[raw]anull[out]");
+      const filterGraph = joinFilterGraph([
+        ...inputFilters,
+        concatInputs + "concat=n=" + audioAssets.length + ":v=0:a=1[raw]",
+        "[raw]" + (postFilters.length ? joinFilterChain(postFilters) : "anull") + "[out]"
+      ]);
       await enqueueProcessing(() => run("ffmpeg", [
         "-hide_banner", "-loglevel", "error", "-nostdin", "-y", ...inputArgs,
         "-filter_complex", filterGraph, "-map", "[out]", "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", narrationPath
@@ -1702,7 +1706,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
         if (Math.abs(volume - 1) > 0.001) cueAudioFilters.push("volume=" + volume.toFixed(2));
         if (!isGeminiVoice && !isElevenLabsVoice) cueAudioFilters.push(...selectedToneFilters);
         const cueConvertArgs = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", cueRaw];
-        if (cueAudioFilters.length) cueConvertArgs.push("-filter:a", cueAudioFilters.join(","));
+        if (cueAudioFilters.length) cueConvertArgs.push("-filter:a", joinFilterChain(cueAudioFilters));
         cueConvertArgs.push("-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", cueWav);
         await enqueueProcessing(() => run("ffmpeg", cueConvertArgs));
         const cueDuration = Number(await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", cueWav]));
@@ -1808,8 +1812,8 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     const designVideoFilters = [];
     if (watermark) designVideoFilters.push("drawtext=text='" + safeWatermark + "':fontsize=" + watermarkSize + ":fontcolor=white:borderw=2:bordercolor=black@0.65:x=(w-text_w)*" + (watermarkX / 100).toFixed(3) + ":y=" + watermarkYExpression);
     designVideoFilters.push(subtitleFilter);
-    const baseVideoFilter = baseVideoFilters.filter(Boolean).join(",");
-    const overlayAndSubtitle = designVideoFilters.filter(Boolean).join(",");
+    const baseVideoFilter = joinFilterChain(baseVideoFilters);
+    const overlayAndSubtitle = joinFilterChain(designVideoFilters);
     console.info("[recap-export] Muxing full narration with blur masks and subtitles", jobId, "duration", narrationDuration, "masks", blurMasks.length);
     const finalArgs = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-filter_threads", "1", "-threads", "1", "-i", joinedPath, "-i", narrationPath];
     if (logoAsset) finalArgs.push("-i", logoAsset.path);
@@ -1836,7 +1840,9 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       filterParts.push("[2:v]scale=" + Math.round(outputWidth * logoWidth / 100) + ":-1[logo]");
       filterParts.push("[subbed][logo]overlay=x=(W-w)*" + (logoX / 100).toFixed(3) + ":y=(H-h)*" + (logoY / 100).toFixed(3) + ":format=auto[vout]");
     } else filterParts.push("[subbed]null[vout]");
-    finalArgs.push("-filter_complex", filterParts.join(";"), "-map", "[vout]", "-map", "1:a:0");
+    const finalFilterGraph = joinFilterGraph(filterParts);
+    console.info("[recap-export] Validated FFmpeg filter graph", jobId, "filters", filterParts.length, "hasEmptyComponent", false);
+    finalArgs.push("-filter_complex", finalFilterGraph, "-map", "[vout]", "-map", "1:a:0");
     finalArgs.push(
       "-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-crf", "23", "-pix_fmt", "yuv420p",
       "-c:a", "aac", "-b:a", "160k", "-t", String(outputDuration),
