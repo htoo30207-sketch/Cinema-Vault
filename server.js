@@ -63,7 +63,13 @@ const upload = multer({
     cb(null, true);
   }
 });
+const recapAssetUpload = multer({
+  storage,
+  limits: { fileSize: 100 * 1024 * 1024, files: 11 }
+});
 
+
+const recapAssets = new Map();
 const videos = new Map();
 const jobs = new Map();
 const videoRestoreTasks = new Map();
@@ -1233,6 +1239,28 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
+app.post("/api/recap-assets", (req, res) => {
+  recapAssetUpload.fields([{ name: "narrationAudio", maxCount: 10 }, { name: "logo", maxCount: 1 }])(req, res, error => {
+    if (error) return res.status(error.code === "LIMIT_FILE_SIZE" ? 413 : 400).json({ error: error.message || "Recap asset upload failed." });
+    const audioFiles = req.files?.narrationAudio || [];
+    const logoFiles = req.files?.logo || [];
+    if (!audioFiles.length && !logoFiles.length) return res.status(400).json({ error: "Choose narration audio or a logo first." });
+    const audioExtensions = new Set([".mp3", ".wav", ".m4a", ".aac"]);
+    const imageExtensions = new Set([".png", ".jpg", ".jpeg", ".webp"]);
+    const invalid = [...audioFiles.map(file => ({ file, allowed: audioExtensions, label: "audio" })), ...logoFiles.map(file => ({ file, allowed: imageExtensions, label: "logo" }))].find(item => !item.allowed.has(path.extname(item.file.originalname).toLowerCase()));
+    if (invalid) {
+      for (const file of [...audioFiles, ...logoFiles]) unlink(file.path).catch(() => {});
+      return res.status(400).json({ error: "Unsupported " + invalid.label + " file format." });
+    }
+    const store = (file, kind) => {
+      const id = randomUUID();
+      recapAssets.set(id, { id, kind, path: file.path, filename: file.originalname });
+      return { id, filename: file.originalname, size: file.size };
+    };
+    res.status(201).json({ audioAssets: audioFiles.map(file => store(file, "audio")), logoAsset: logoFiles[0] ? store(logoFiles[0], "logo") : null });
+  });
+});
+
 app.post("/api/upload", (req, res) => {
   upload.single("video")(req, res, async error => {
     if (error) {
@@ -1505,6 +1533,14 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   const narrationText = typeof req.body?.narrationText === "string" ? req.body.narrationText.trim() : "";
   const requested = req.body?.segments;
   const suppliedCues = req.body?.subtitles;
+  const voiceTone = typeof req.body?.voiceTone === "string" ? req.body.voiceTone : "neutral";
+  const audioAssetIds = Array.isArray(req.body?.audioAssetIds) ? req.body.audioAssetIds.slice(0, 10) : [];
+  const audioAssets = audioAssetIds.map(id => recapAssets.get(id));
+  const logoAssetId = typeof req.body?.logoAssetId === "string" ? req.body.logoAssetId : "";
+  const logoAsset = logoAssetId ? recapAssets.get(logoAssetId) : null;
+  const logoWidth = Math.max(5, Math.min(60, Number(req.body?.logoWidth ?? 22)));
+  const logoX = Math.max(3, Math.min(97, Number(req.body?.logoX ?? 50)));
+  const logoY = Math.max(3, Math.min(97, Number(req.body?.logoY ?? 12)));
   const voice = typeof req.body?.voice === "string" ? req.body.voice : "my-MM-ThihaNeural";
   const speed = Number(req.body?.speed ?? 1);
   const volume = Number(req.body?.volume ?? 1);
@@ -1517,6 +1553,10 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   const watermarkX = Math.max(3, Math.min(97, Number(req.body?.watermarkX ?? 50)));
   const watermarkY = Math.max(3, Math.min(97, Number(req.body?.watermarkY ?? 12)));
   const allowedRecapVoices = new Set(["my-MM-ThihaNeural", "it-IT-GiuseppeMultilingualNeural"]);
+  const allowedTones = new Set(["neutral", "sad", "angry", "deep", "excited", "serious", "dramatic", "calm", "whispering", "suspenseful"]);
+  if (!allowedTones.has(voiceTone)) return res.status(400).json({ error: "Unsupported Voice Tone." });
+  if (audioAssetIds.length > 10 || audioAssets.some(asset => !asset || asset.kind !== "audio")) return res.status(400).json({ error: "Narration audio upload expired or invalid. Upload the audio files again." });
+  if (logoAssetId && (!logoAsset || logoAsset.kind !== "logo")) return res.status(400).json({ error: "Logo upload expired or invalid. Upload the logo again." });
   if (!allowedRecapVoices.has(voice)) return res.status(400).json({ error: "Unsupported narration voice for recap export." });
   if (!Number.isFinite(speed) || speed < 0.75 || speed > 1.25) return res.status(400).json({ error: "Voice Speed သည် 0.75× မှ 1.25× အတွင်း ဖြစ်ရပါမယ်။" });
   if (!Number.isFinite(volume) || volume < 0.5 || volume > 1.5) return res.status(400).json({ error: "Voice Volume သည် 50% မှ 150% အတွင်း ဖြစ်ရပါမယ်။" });
@@ -1525,7 +1565,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     ? suppliedCues
     : splitNarrationIntoCues(narrationText);
   if (!narrationText) return res.status(400).json({ error: "Add the Burmese narration script before exporting." });
-  if (narrationText.length > 5000) return res.status(413).json({ error: "Thiha narration is limited to 5,000 characters per export." });
+  if (narrationText.length > 70000) return res.status(413).json({ error: "Narration script is limited to 70,000 characters per export." });
   if (!Array.isArray(requested) || requested.length < 1 || requested.length > 40) return res.status(400).json({ error: "Add between 1 and 40 timeline clips before exporting." });
   const segments = requested.map(item => ({ start: Number(item?.start), end: Number(item?.end) }));
   if (segments.some(item => !Number.isFinite(item.start) || !Number.isFinite(item.end) || item.start < 0 || item.end <= item.start || item.end > video.duration)) {
@@ -1558,7 +1598,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   try { await saveJob(job); } catch (error) { return res.status(503).json({ error: error.message || "Could not save recap job." }); }
   res.status(202).json({ job: { id: jobId, status: job.status, totalClips: job.totalClips, progress: 0 } });
 
-  const tempFiles = [];
+  const tempFiles = [...audioAssets.map(asset => asset.path), ...(logoAsset ? [logoAsset.path] : [])];
   const outputFilename = jobId + "-recap.mp4";
   const outputPath = path.join(OUTPUT_DIR, outputFilename);
   const subtitlePath = path.join(OUTPUT_DIR, jobId + "-burmese.srt");
@@ -1658,6 +1698,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
         const cueAudioFilters = [];
         if (Math.abs(speed - 1) > 0.001) cueAudioFilters.push("atempo=" + speed.toFixed(2));
         if (Math.abs(volume - 1) > 0.001) cueAudioFilters.push("volume=" + volume.toFixed(2));
+        cueAudioFilters.push(...selectedToneFilters);
         const cueConvertArgs = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", cueMp3];
         if (cueAudioFilters.length) cueConvertArgs.push("-filter:a", cueAudioFilters.join(","));
         cueConvertArgs.push("-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", cueWav);
@@ -1684,7 +1725,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     const minimumVoiceCoverage = Number(process.env.RECAP_MIN_VOICE_COVERAGE) || 0.75;
     const voiceCoverage = narrationDuration / totalDuration;
     console.info("[recap-export] Thiha narration coverage", jobId, "voice seconds", narrationDuration.toFixed(3), "timeline seconds", totalDuration.toFixed(3), "coverage", (voiceCoverage * 100).toFixed(1) + "%", "minimum", (minimumVoiceCoverage * 100).toFixed(1) + "%");
-    if (voiceCoverage < minimumVoiceCoverage) {
+    if (!audioAssets.length && voiceCoverage < minimumVoiceCoverage) {
       throw new Error("Thiha အသံက ဗီဒီယိုအချိန်ရဲ့ " + (voiceCoverage * 100).toFixed(1) + "% ပဲရှိပါတယ်။ ဇာတ်ညွှန်းအပြည့်မပါသေးနိုင်လို့ Export ကို ရပ်ထားပါတယ်။ ၅၉ စက္ကန့်ဗီဒီယိုအတွက် စာကြောင်း ၂ ကြောင်းလို စာသားတိုနဲ့ မထုတ်ပါနဲ့။ ဇာတ်ကြောင်းအပြည့်အစုံကို ထည့်ပြီး ပြန် Export လုပ်ပါ။");
     }
 
@@ -1753,26 +1794,35 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     const outputHeight = aspectRatio === "9:16" ? Math.round(outputSize * 16 / 9) : aspectRatio === "16:9" ? outputSize : outputSize;
     const marginV = Math.max(20, Math.round(outputHeight * subtitlePosition / 100));
     const subtitleFilter = "subtitles=filename='" + escapedSubtitlePath + "':charenc=UTF-8:force_style='FontName=Noto Sans Myanmar,FontSize=" + subtitleFontSize + ",Outline=2,Shadow=1,Alignment=2,MarginV=" + marginV + "'";
-    let finalVideoFilter = "scale=" + outputWidth + ":" + outputHeight + ":force_original_aspect_ratio=increase,crop=" + outputWidth + ":" + outputHeight + ",fps=30," + subtitleFilter;
+    let finalVideoFilter = "scale=" + outputWidth + ":" + outputHeight + ":force_original_aspect_ratio=increase,crop=" + outputWidth + ":" + outputHeight + ",fps=30," + (outputDuration > totalDuration ? "tpad=stop_mode=clone:stop_duration=" + (outputDuration - totalDuration).toFixed(3) + "," : "") + subtitleFilter;
     if (watermark) {
       const safeWatermark = watermark.replace(/\\/g, "\\\\").replace(/:/g, "\\:").replace(/'/g, "\\'").replace(/%/g, "\\%").replace(/,/g, "\\,");
       const watermarkYExpression = "h-text_h-h*" + (watermarkY / 100).toFixed(3);
       finalVideoFilter += ",drawtext=text='" + safeWatermark + "':fontsize=" + watermarkSize + ":fontcolor=white:borderw=2:bordercolor=black@0.65:x=(w-text_w)*" + (watermarkX / 100).toFixed(3) + ":y=" + watermarkYExpression;
     }
     console.info("[recap-export] Muxing measured Thiha audio and speech-aligned Burmese subtitles", jobId, "voice duration", narrationDuration);
-    await enqueueProcessing(() => run("ffmpeg", [
+    const finalArgs = [
       "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
       "-filter_threads", "1", "-threads", "1",
-      "-i", joinedPath, "-i", narrationPath,
-      "-vf", finalVideoFilter, "-map", "0:v:0", "-map", "1:a:0",
+      "-i", joinedPath, "-i", narrationPath
+    ];
+    if (logoAsset) {
+      finalArgs.push("-i", logoAsset.path,
+        "-filter_complex", "[0:v]" + finalVideoFilter + "[base];[2:v]scale=" + Math.round(outputWidth * logoWidth / 100) + ":-1[logo];[base][logo]overlay=x=(W-w)*" + (logoX / 100).toFixed(3) + ":y=(H-h)*" + (logoY / 100).toFixed(3) + ":format=auto[vout]",
+        "-map", "[vout]", "-map", "1:a:0");
+    } else {
+      finalArgs.push("-vf", finalVideoFilter, "-map", "0:v:0", "-map", "1:a:0");
+    }
+    finalArgs.push(
       "-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-crf", "23", "-pix_fmt", "yuv420p",
-      "-c:a", "aac", "-b:a", "160k", "-t", String(totalDuration),
+      "-c:a", "aac", "-b:a", "160k", "-t", String(outputDuration),
       "-movflags", "+faststart", outputPath
-    ]));
+    );
+    await enqueueProcessing(() => run("ffmpeg", finalArgs));
     const info = await stat(outputPath);
     if (!info.size) throw new Error("FFmpeg produced an empty final MP4.");
     await persistGeneratedAsset(outputFilename, "generated-clips", "video/mp4");
-    job.clips = [{ index: 1, filename: outputFilename, duration: totalDuration, size: info.size, url: "/media/" + outputFilename }];
+    job.clips = [{ index: 1, filename: outputFilename, duration: outputDuration, size: info.size, url: "/media/" + outputFilename }];
     job.audioDuration = narrationDuration;
     job.subtitleCueCount = alignedSubtitles.length;
     job.audioSubtitleTiming = "speech-aligned";
