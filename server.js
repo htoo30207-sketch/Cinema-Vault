@@ -971,7 +971,7 @@ app.post("/api/tts", async (req, res) => {
   const allowedVoices = new Set(["my-MM-ThihaNeural", "it-IT-GiuseppeMultilingualNeural"]);
   if (!allowedVoices.has(voice) && !(isElevenLabsVoice && /^[A-Za-z0-9_-]{8,64}$/.test(elevenLabsVoiceId))) return res.status(400).json({ error: "Unsupported narration voice." });
   if (!text) return res.status(400).json({ error: "Enter Burmese narration text first." });
-  if (text.length > 5000) return res.status(413).json({ error: "TTS text is limited to 5,000 characters per audio file. Split the script into smaller chunks." });
+  if (text.length > (isElevenLabsVoice ? 2000 : 5000)) return res.status(413).json({ error: isElevenLabsVoice ? "ElevenLabs Text to Dialogue supports up to 2,000 characters per request. Split the script into smaller chunks." : "TTS text is limited to 5,000 characters per audio file. Split the script into smaller chunks." });
   const filename = randomUUID() + ".mp3";
   const outputPath = path.join(OUTPUT_DIR, filename);
   try {
@@ -979,10 +979,14 @@ app.post("/api/tts", async (req, res) => {
       const apiKey = getElevenLabsApiKey();
       if (!apiKey) return res.status(503).json({ error: "ElevenLabs Free API key မထည့်ရသေးပါ။ Railway Variables ထဲတွင် ELEVENLABS_API_KEY ထည့်ပါ။" });
       console.info("[tts] Starting ElevenLabs Burmese TTS", filename);
-      const elevenResponse = await fetch("https://api.elevenlabs.io/v1/text-to-speech/" + encodeURIComponent(elevenLabsVoiceId) + "?output_format=mp3_44100_128", {
+      const elevenResponse = await fetch("https://api.elevenlabs.io/v1/text-to-dialogue?output_format=mp3_44100_128", {
         method: "POST",
         headers: { "xi-api-key": apiKey, "Content-Type": "application/json", Accept: "audio/mpeg" },
-        body: JSON.stringify({ text, model_id: "eleven_v4" })
+        body: JSON.stringify({
+          inputs: [{ text, voice_id: elevenLabsVoiceId }],
+          model_id: "eleven_v4",
+          language_code: "my"
+        })
       });
       if (!elevenResponse.ok) {
         const errorBody = await elevenResponse.text();
