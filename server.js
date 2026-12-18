@@ -1503,7 +1503,9 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   const video = videos.get(req.params.videoId);
   if (!video) return res.status(404).json({ error: "Uploaded video not found." });
   const narrationText = typeof req.body?.narrationText === "string" ? req.body.narrationText.trim() : "";
-  const requested = req.body?.segments;
+  const requested = Array.isArray(req.body?.segments) && req.body.segments.length
+    ? req.body.segments
+    : [{ start: 0, end: video.duration }];
   const suppliedCues = req.body?.subtitles;
   const voice = typeof req.body?.voice === "string" ? req.body.voice : "my-MM-ThihaNeural";
   const speed = Number(req.body?.speed ?? 1);
@@ -1526,7 +1528,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     : splitNarrationIntoCues(narrationText);
   if (!narrationText) return res.status(400).json({ error: "Add the Burmese narration script before exporting." });
   if (narrationText.length > 5000) return res.status(413).json({ error: "Thiha narration is limited to 5,000 characters per export." });
-  if (!Array.isArray(requested) || requested.length < 1 || requested.length > 40) return res.status(400).json({ error: "Add between 1 and 40 timeline clips before exporting." });
+  if (!Array.isArray(requested) || requested.length !== 1) return res.status(400).json({ error: "Recap export uses the complete uploaded video as one source." });
   const segments = requested.map(item => ({ start: Number(item?.start), end: Number(item?.end) }));
   if (segments.some(item => !Number.isFinite(item.start) || !Number.isFinite(item.end) || item.start < 0 || item.end <= item.start || item.end > video.duration)) {
     return res.status(400).json({ error: "Each clip must have a valid start and end time within the source video." });
