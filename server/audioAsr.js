@@ -212,7 +212,7 @@ export async function transcribeClearSpeech(videoPath, onProgress = () => {}) {
     return {
       engine: PROVIDER === "Gemini" ? "Google Gemini Audio Transcription" : "Groq Whisper / OpenAI Transcription",
       model: MODEL,
-      languageMode: PROVIDER === "Groq" ? (process.env.GROQ_ASR_LANGUAGE || "zh") : (process.env.OPENAI_ASR_LANGUAGES || "automatic"),
+      languageMode: PROVIDER === "Groq" ? (process.env.GROQ_ASR_LANGUAGE || "automatic") : (process.env.OPENAI_ASR_LANGUAGES || "automatic"),
       chunkSeconds: CHUNK_SECONDS,
       reviewRequired: segments.length > 0,
       segments,
