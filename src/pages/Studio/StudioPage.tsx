@@ -59,6 +59,8 @@ export default function StudioPage() {
   const [translationBusy, setTranslationBusy] = useState(false);
   const [translationProgress, setTranslationProgress] = useState(0);
   const [translationMessage, setTranslationMessage] = useState("");
+  const [chatGptTranslationText, setChatGptTranslationText] = useState("");
+  const [chatGptImportMessage, setChatGptImportMessage] = useState("");
   const [ttsGenerating, setTtsGenerating] = useState(false);
   const [ttsUrl, setTtsUrl] = useState("");
   const [ttsMessage, setTtsMessage] = useState("");
@@ -316,6 +318,56 @@ export default function StudioPage() {
     setAsrMessage("အသုံးပြုသူကိုယ်တိုင် အတည်ပြုရွေးချယ်ထားတဲ့ ASR စာကြောင်းများကိုသာ Script ထဲ ထည့်ပြီးပါပြီ။");
   }
 
+  async function copyOriginalForChatGPT() {
+    const originalLines = sourceText.split(/\r?\n/).filter(line => line.trim().length > 0);
+    if (!originalLines.length) {
+      setChatGptImportMessage("ဘာသာပြန်ရန် မူရင်းစာကြောင်း မရှိသေးပါ။");
+      return;
+    }
+    const payload = {
+      sourceLines: originalLines.map((source, index) => ({ id: index + 1, source })),
+      instruction: "Translate every source line into natural spoken Myanmar Burmese. Preserve every ID and line order. Do not omit, merge, summarize, or invent. Return a JSON object with a translations array; each item must contain its original numeric id and Burmese text."
+    };
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
+      setChatGptImportMessage(`မူရင်းစာကြောင်း ${originalLines.length} ကြောင်းကို ID များနဲ့ Copy လုပ်ပြီးပါပြီ။ ChatGPT ထဲမှာ ဘာသာပြန်ပြီး JSON ရလဒ်ကို အောက်ကနေရာမှာ ပြန်ထည့်ပါ။`);
+    } catch {
+      setChatGptImportMessage("Clipboard ခွင့်ပြုချက်မရပါ။ မူရင်းစာသားကို ရွေးပြီး Copy လုပ်ပါ။");
+    }
+  }
+
+  function importChatGPTTranslation() {
+    const originalLines = sourceText.split(/\r?\n/).filter(line => line.trim().length > 0);
+    if (!originalLines.length) {
+      setChatGptImportMessage("မူရင်း Script ကို အရင်ထည့်ပါ။");
+      return;
+    }
+    try {
+      const raw = chatGptTranslationText.trim()
+        .replace(/^\x60{3}(?:json)?\s*/i, "")
+        .replace(/\s*\x60{3}$/, "");
+      const parsed = JSON.parse(raw);
+      const translations = parsed?.translations;
+      if (!Array.isArray(translations) || translations.length !== originalLines.length) {
+        throw new Error(`မူရင်း ${originalLines.length} ကြောင်းရှိပေမဲ့ ဘာသာပြန် ${Array.isArray(translations) ? translations.length : 0} ကြောင်းသာ ရရှိပါတယ်။`);
+      }
+      const output = translations.map((item: { id?: unknown; text?: unknown }, index: number) => {
+        if (item?.id !== index + 1) throw new Error(`ID ${index + 1} မမှန်ပါ။ ID အစီအစဉ်ကို မပြောင်းပါနဲ့။`);
+        if (typeof item.text !== "string" || !item.text.trim()) throw new Error(`ID ${index + 1} ဘာသာပြန်စာသား လွတ်နေပါတယ်။`);
+        const value = item.text.trim();
+        if (!/[\u1000-\u109F\uAA60-\uAA7F\uA9E0-\uA9FF]/.test(value) || /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/.test(value)) {
+          throw new Error(`ID ${index + 1} မှာ မြန်မာဘာသာပြန်စာသား မပြည့်စုံပါ။`);
+        }
+        return value;
+      });
+      setScript(output.join("\n"));
+      setSubtitleCues([]);
+      setChatGptImportMessage(`အောင်မြင်ပါပြီ။ မူရင်း ${originalLines.length} ကြောင်းလုံးကို ID အစီအစဉ်အတိုင်း ထည့်သွင်းပြီးပါပြီ။ မူရင်း Script ကို မပြောင်းထားပါ။`);
+    } catch (error) {
+      setChatGptImportMessage(error instanceof Error ? error.message : "ChatGPT ဘာသာပြန်ရလဒ်ကို ဖတ်မရပါ။ မူရင်း Script ကို မပြောင်းထားပါ။");
+    }
+  }
+
   async function translateSourceText() {
     if (!sourceText.trim()) { setTranslationMessage("ဘာသာပြန်မည့် မူရင်းစာသားကို အရင်ထည့်ပါ။"); return; }
     setTranslationBusy(true);
@@ -334,7 +386,7 @@ export default function StudioPage() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "အခမဲ့ AI ဘာသာပြန်မှု မအောင်မြင်ပါ။");
       if (typeof data.translatedText !== "string" || !data.translatedText.trim()) throw new Error("ဘာသာပြန်စာသား မရရှိပါ။");
-      const translatedLines = data.translatedText.trim().split(/\\r?\\n/).filter((line: string) => line.trim());
+      const translatedLines = data.translatedText.trim().split(/\r?\n/).filter((line: string) => line.trim());
       const expectedCount = Number(data.sourceLineCount);
       const translatedCount = Number(data.translatedLineCount);
       if (!Number.isInteger(expectedCount) || !Number.isInteger(translatedCount) ||
@@ -503,7 +555,16 @@ export default function StudioPage() {
     <section className="cv-studio-panel">
       <div className="cv-studio-step"><span>03</span><div><h2>Prepare your script</h2><p>Paste or write narration, one subtitle line per row</p></div></div>
       <label className="cv-field-label" htmlFor="cv-source-text">မူရင်းဇာတ်လမ်းစာသား (တရုတ်စာ / အခြားဘာသာ)</label>
-      <textarea id="cv-source-text" className="cv-script-editor" value={sourceText} onChange={e => setSourceText(e.target.value)} placeholder="ဘာသာပြန်လိုတဲ့ မူရင်းဇာတ်လမ်းစာသားကို ဒီနေရာမှာ ထည့်ပါ..." />
+      <textarea id="cv-source-text" className="cv-script-editor" value={sourceText} onChange={e => { setSourceText(e.target.value); setChatGptImportMessage(""); }} placeholder="ဘာသာပြန်လိုတဲ့ မူရင်းဇာတ်လမ်းစာသားကို ဒီနေရာမှာ ထည့်ပါ..." />
+      <div className="cv-tool-actions">
+        <button className="cv-button cv-button--secondary" onClick={copyOriginalForChatGPT} disabled={!sourceText.trim()}><Copy size={15}/> ChatGPT အတွက် မူရင်း Script Copy</button>
+      </div>
+      <label className="cv-field-label" htmlFor="cv-chatgpt-translation">ChatGPT မှ ပြန်ရလာသော JSON ဘာသာပြန်စာသား</label>
+      <textarea id="cv-chatgpt-translation" className="cv-script-editor" value={chatGptTranslationText} onChange={e => setChatGptTranslationText(e.target.value)} placeholder='{"translations":[{"id":1,"text":"မြန်မာဘာသာပြန်စာသား"}]}' />
+      <div className="cv-tool-actions">
+        <button className="cv-button cv-button--primary" onClick={importChatGPTTranslation} disabled={!sourceText.trim() || !chatGptTranslationText.trim()}>ChatGPT ဘာသာပြန် Script ပြန်ထည့်မည်</button>
+      </div>
+      {chatGptImportMessage && <p className="cv-import-message" role="status">{chatGptImportMessage}</p>}
       <div className="cv-tool-actions">
         <button className="cv-button cv-button--primary" onClick={translateSourceText} disabled={!sourceText.trim() || translationBusy}>
           {translationBusy ? "အခမဲ့ AI ဖြင့် ဘာသာပြန်နေသည်..." : "အခမဲ့ AI ဖြင့် မြန်မာဘာသာပြန်မည်"}
