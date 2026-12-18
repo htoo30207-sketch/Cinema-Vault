@@ -413,7 +413,7 @@ export default function StudioPage() {
 
   async function generateThihaTts() {
     if (!script.trim()) { setTtsMessage("Enter narration text before generating audio."); return; }
-    if (script.trim().length > (ttsVoice.startsWith("elevenlabs:") ? 2000 : 5000)) { setTtsMessage(ttsVoice.startsWith("elevenlabs:") ? "ElevenLabs supports up to 2,000 characters per request. Split the script into smaller chunks first." : "This script is over 5,000 characters. Split it into smaller chunks first."); return; }
+    if (Array.from(script.trim()).length > 100000) { setTtsMessage("ဇာတ်ညွှန်းသည် ကာရိုက်တာ ၁၀၀,၀၀၀ ထက်ကျော်နေပါတယ်။"); return; }
     if (ttsVoice === "elevenlabs:custom" && !/^[A-Za-z0-9_-]{8,64}$/.test(elevenLabsVoiceId.trim())) { setTtsMessage("Enter a valid ElevenLabs Voice ID."); return; }
     setTtsGenerating(true); setTtsMessage(""); setTtsUrl(""); setTtsImportedFileName("");
     try {
@@ -659,7 +659,7 @@ export default function StudioPage() {
       <p className="cv-tool-note">Tone ၂၀ မျိုးကို ElevenLabs My Voice 1, My Voice 2 နှင့် Custom Voice ID တွင် အသုံးပြုနိုင်သည်။ Thiha / Giusepp Edge TTS တွင် Tone ပြောင်းလဲမှု မထောက်ပံ့ပါ။</p>
       <div className="cv-tts-voice"><strong>{ttsVoice.startsWith("elevenlabs:") ? "ElevenLabs · Eleven v4" : ttsVoice}</strong><span>{ttsVoice === "my-MM-ThihaNeural" ? "Thiha · Myanmar Burmese" : ttsVoice === "it-IT-GiuseppeMultilingualNeural" ? "Giusepp · Multilingual Neural" : "ElevenLabs · Eleven v4 · Burmese"}</span></div>
       {ttsVoice === "elevenlabs:custom" && <><label className="cv-field-label" htmlFor="cv-elevenlabs-voice-id">ElevenLabs Voice ID</label><input id="cv-elevenlabs-voice-id" className="cv-field" value={elevenLabsVoiceId} onChange={event => setElevenLabsVoiceId(event.target.value)} placeholder="Paste your ElevenLabs Voice ID" autoComplete="off" /><p className="cv-tool-note">Voice စာရင်း API မလိုဘဲ Voice ID ကို တိုက်ရိုက်သုံးပါတယ်။ Voice ID ကို ElevenLabs ထဲက ကိုယ်သုံးမယ့် Voice ရဲ့ Details မှာ ရယူပါ။</p></>}
-      <p className="cv-tool-note">Generate audio from the current script. For reliable processing, each request supports up to 5,000 characters. Split longer scripts into chunks first.</p>
+      <p className="cv-tool-note">စာသားရှည်လျားပါက စနစ်က အလိုအလျောက် အပိုင်းခွဲပြီး အသံထုတ်ကာ MP3 တစ်ဖိုင်တည်း ပြန်ဆက်ပေးပါမည်။</p>
       <div className="cv-tool-actions">
         <a className="cv-button cv-button--secondary" href="https://crikk.com/generate-audio" target="_blank" rel="noreferrer">Crikk Free မှာ အသံထုတ်ရန်</a>
       </div>
