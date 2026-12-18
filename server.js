@@ -923,20 +923,41 @@ app.post("/api/translate", async (req, res) => {
     return res.status(error.status || 503).json({ error: error.message || "အခမဲ့ AI ဘာသာပြန်မှု မအောင်မြင်ပါ။" });
   }
 });
+const getElevenLabsApiKey = () => String(process.env.ELEVENLABS_API_KEY || "")
+  .trim()
+  .replace(/^Bearer\\s+/i, "")
+  .replace(/^["']|["']$/g, "");
+
+const getElevenLabsErrorMessage = data => {
+  const detail = data?.detail;
+  if (typeof detail === "string") return detail;
+  if (detail && typeof detail === "object") return [detail.status, detail.message].filter(Boolean).join(": ");
+  return data?.message || "Unknown ElevenLabs API error.";
+};
+
 app.get("/api/tts/voices", async (_req, res) => {
-  const apiKey = process.env.ELEVENLABS_API_KEY || "";
+  const apiKey = getElevenLabsApiKey();
   if (!apiKey) return res.status(503).json({ error: "ElevenLabs Free ချိတ်ဆက်ရန် Railway Variables ထဲတွင် ELEVENLABS_API_KEY ထည့်ရန် လိုအပ်ပါတယ်။" });
   try {
     const response = await fetch("https://api.elevenlabs.io/v2/voices?category=premade&page_size=100", {
-      headers: { "xi-api-key": apiKey }
+      headers: { "xi-api-key": apiKey, Accept: "application/json" }
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) return res.status(response.status).json({ error: data.detail?.message || data.detail || data.message || "ElevenLabs voice list ကို မရယူနိုင်ပါ။" });
+    if (!response.ok) {
+      const upstreamMessage = getElevenLabsErrorMessage(data);
+      console.error("[tts] ElevenLabs voice catalog request rejected", response.status, upstreamMessage);
+      const message = response.status === 401
+        ? "ElevenLabs API Key ကို လက်မခံပါ။ Key မှန်မမှန်နှင့် ElevenLabs API Key permissions ကို စစ်ပါ။ Railway Variables ထဲက ELEVENLABS_API_KEY ကို ပြန်ထည့်ပါ။"
+        : "ElevenLabs voice list မရပါ (" + response.status + "): " + upstreamMessage;
+      return res.status(response.status).json({ error: message });
+    }
     const voices = (Array.isArray(data.voices) ? data.voices : [])
       .filter(voice => voice && voice.category === "premade" && typeof voice.voice_id === "string" && typeof voice.name === "string")
       .map(voice => ({ id: voice.voice_id, name: voice.name }));
+    console.info("[tts] ElevenLabs voice catalog loaded", voices.length, "voices");
     return res.set("Cache-Control", "no-store").json({ voices });
   } catch (error) {
+    console.error("[tts] ElevenLabs voice catalog request failed", error.message || error);
     return res.status(502).json({ error: error.message || "ElevenLabs voice list request failed." });
   }
 });
@@ -953,7 +974,7 @@ app.post("/api/tts", async (req, res) => {
   const outputPath = path.join(OUTPUT_DIR, filename);
   try {
     if (isElevenLabsVoice) {
-      const apiKey = process.env.ELEVENLABS_API_KEY || "";
+      const apiKey = getElevenLabsApiKey();
       if (!apiKey) return res.status(503).json({ error: "ElevenLabs Free API key မထည့်ရသေးပါ။ Railway Variables ထဲတွင် ELEVENLABS_API_KEY ထည့်ပါ။" });
       console.info("[tts] Starting ElevenLabs Burmese TTS", filename);
       const elevenResponse = await fetch("https://api.elevenlabs.io/v1/text-to-speech/" + encodeURIComponent(elevenLabsVoiceId) + "?output_format=mp3_44100_128", {
@@ -963,12 +984,14 @@ app.post("/api/tts", async (req, res) => {
       });
       if (!elevenResponse.ok) {
         const errorBody = await elevenResponse.text();
-        let message = errorBody.slice(0, 1200);
-        try {
-          const parsed = JSON.parse(errorBody);
-          message = parsed.detail?.message || parsed.detail?.status || parsed.message || message;
-        } catch {}
-        throw new Error("ElevenLabs TTS (" + elevenResponse.status + "): " + message);
+        let parsed = {};
+        try { parsed = JSON.parse(errorBody); } catch {}
+        const upstreamMessage = getElevenLabsErrorMessage(parsed) || errorBody.slice(0, 500);
+        console.error("[tts] ElevenLabs audio request rejected", elevenResponse.status, upstreamMessage);
+        const message = elevenResponse.status === 401
+          ? "ElevenLabs API Key ကို လက်မခံပါ။ API Key မှန်ကန်မှုနှင့် Text to Speech permission ကို စစ်ပါ။"
+          : "ElevenLabs TTS (" + elevenResponse.status + "): " + upstreamMessage;
+        throw new Error(message);
       }
       const audioBytes = Buffer.from(await elevenResponse.arrayBuffer());
       if (!audioBytes.length || (audioBytes.subarray(0, 3).toString("ascii") !== "ID3" && !(audioBytes[0] === 0xff && (audioBytes[1] & 0xe0) === 0xe0))) {
