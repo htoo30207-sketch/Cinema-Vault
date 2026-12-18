@@ -1091,7 +1091,7 @@ app.post("/api/tts", async (req, res) => {
     mkdirSync(workDir, { recursive: true });
     await enqueueProcessing(async () => {
       for (let index = 0; index < chunks.length; index++) {
-        const chunkPath = path.join(workDir, "part-" + String(index + 1).padStart(4, "0") + ".mp3");
+        const chunkPath = path.join(workDir, "part-" + String(index + 1).padStart(4, "0") + (isGeminiVoice ? ".wav" : ".mp3"));
         if (isGeminiVoice) {
           await generateGeminiTtsChunk(chunks[index], chunkPath);
         } else if (isElevenLabsVoice) {
