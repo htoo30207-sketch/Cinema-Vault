@@ -986,6 +986,41 @@ function splitTtsText(text, limit) {
   return chunks;
 }
 
+async function generateGeminiTtsChunk(text, outputPath) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) throw new Error("Gemini API Key မရှိပါ။ Railway Variables ထဲမှာ GEMINI_API_KEY ကို စစ်ပါ။");
+  const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-tts:generateContent", {
+    method: "POST",
+    headers: { "x-goog-api-key": apiKey, "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({
+      contents: [{ role: "user", parts: [{ text }] }],
+      generationConfig: {
+        responseModalities: ["AUDIO"],
+        speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Charon" } } }
+      }
+    }),
+    signal: AbortSignal.timeout(180000)
+  });
+  const payloadText = await response.text();
+  let payload = {};
+  try { payload = JSON.parse(payloadText); } catch {}
+  if (!response.ok) {
+    const detail = payload?.error?.message || payloadText.slice(0, 700);
+    throw new Error("Gemini Charon TTS မအောင်မြင်ပါ (" + response.status + "): " + detail);
+  }
+  const parts = payload?.candidates?.[0]?.content?.parts || [];
+  const audioPart = parts.find(part => part?.inlineData?.data && /^audio\//i.test(part.inlineData.mimeType || ""));
+  if (!audioPart) {
+    const reason = payload?.candidates?.[0]?.finishReason || payload?.promptFeedback?.blockReason || "audio output missing";
+    throw new Error("Gemini Charon မှ အသံဖိုင်မရရှိပါ။ အကြောင်းရင်း: " + reason);
+  }
+  const bytes = Buffer.from(audioPart.inlineData.data, "base64");
+  if (bytes.length < 44 || bytes.subarray(0, 4).toString("ascii") !== "RIFF" || bytes.subarray(8, 12).toString("ascii") !== "WAVE") {
+    throw new Error("Gemini Charon က WAV အသံဖိုင်ပုံစံ မမှန်ကန်သော data ပြန်ပေးခဲ့ပါတယ်။");
+  }
+  await writeFile(outputPath, bytes);
+}
+
 async function generateEdgeTtsChunk(text, voice, outputPath) {
   await new Promise((resolve, reject) => {
     const timeoutMs = Math.max(30000, Number(process.env.TTS_COMMAND_TIMEOUT_MS) || 120000);
@@ -1036,15 +1071,18 @@ app.post("/api/tts", async (req, res) => {
   const toneTag = TTS_TONE_TAGS[tone];
   if (typeof toneTag !== "string") return res.status(400).json({ error: "Unsupported Voice Tone." });
   const isElevenLabsVoice = voice.startsWith("elevenlabs:");
+  const isGeminiVoice = voice === "gemini:charon";
   const voiceId = isElevenLabsVoice ? voice.slice("elevenlabs:".length) : "";
-  const allowedVoices = new Set(["my-MM-ThihaNeural", "it-IT-GiuseppeMultilingualNeural"]);
+  const allowedVoices = new Set(["my-MM-ThihaNeural", "it-IT-GiuseppeMultilingualNeural", "gemini:charon"]);
   if (!allowedVoices.has(voice) && !(isElevenLabsVoice && /^[A-Za-z0-9_-]{8,64}$/.test(voiceId))) return res.status(400).json({ error: "Unsupported narration voice." });
   if (!text) return res.status(400).json({ error: "Enter Burmese narration text first." });
   if (Array.from(text).length > 70000) return res.status(413).json({ error: "ဇာတ်ညွှန်းသည် ကာရိုက်တာ ၇၀,၀၀၀ ထက်ကျော်နေပါတယ်။" });
   if (!isElevenLabsVoice && tone !== "neutral") return res.status(400).json({ error: "Thiha / Giusepp Edge TTS တွင် Voice Tone ပြောင်းလဲမှု မရနိုင်ပါ။ ElevenLabs ကိုရွေးပါ။" });
   if (isElevenLabsVoice && !getElevenLabsApiKey()) return res.status(503).json({ error: "ElevenLabs API key မထည့်ရသေးပါ။" });
+  if (isGeminiVoice && !process.env.GEMINI_API_KEY) return res.status(503).json({ error: "Gemini API key မထည့်ရသေးပါ။ Railway Variables ထဲက GEMINI_API_KEY ကို စစ်ပါ။" });
+  if (isGeminiVoice && tone !== "neutral") return res.status(400).json({ error: "Gemini Charon တွင် လက်ရှိ Neutral narration သာ အသုံးပြုနိုင်ပါတယ်။" });
 
-  const chunks = splitTtsText(text, isElevenLabsVoice ? 1800 : 4500);
+  const chunks = splitTtsText(text, isElevenLabsVoice || isGeminiVoice ? 1800 : 4500);
   const filename = randomUUID() + ".mp3";
   const outputPath = path.join(OUTPUT_DIR, filename);
   const workDir = path.join(OUTPUT_DIR, randomUUID());
@@ -1054,7 +1092,9 @@ app.post("/api/tts", async (req, res) => {
     await enqueueProcessing(async () => {
       for (let index = 0; index < chunks.length; index++) {
         const chunkPath = path.join(workDir, "part-" + String(index + 1).padStart(4, "0") + ".mp3");
-        if (isElevenLabsVoice) {
+        if (isGeminiVoice) {
+          await generateGeminiTtsChunk(chunks[index], chunkPath);
+        } else if (isElevenLabsVoice) {
           const response = await fetch("https://api.elevenlabs.io/v1/text-to-dialogue?output_format=mp3_44100_128", {
             method: "POST",
             headers: { "xi-api-key": getElevenLabsApiKey(), "Content-Type": "application/json", Accept: "audio/mpeg" },
@@ -1076,7 +1116,13 @@ app.post("/api/tts", async (req, res) => {
         chunkPaths.push(chunkPath);
         console.info("[tts] Generated chunk", index + 1, "of", chunks.length);
       }
-      if (chunkPaths.length === 1) await rename(chunkPaths[0], outputPath);
+      if (isGeminiVoice) {
+        if (chunkPaths.length === 1) {
+          await run("ffmpeg", ["-y", "-i", chunkPaths[0], "-codec:a", "libmp3lame", "-q:a", "2", outputPath], { timeoutMs: 10 * 60 * 1000 });
+        } else {
+          await joinTtsChunks(chunkPaths, outputPath, workDir);
+        }
+      } else if (chunkPaths.length === 1) await rename(chunkPaths[0], outputPath);
       else await joinTtsChunks(chunkPaths, outputPath, workDir);
     }, "chunked " + voice + " TTS");
     const info = await stat(outputPath);
