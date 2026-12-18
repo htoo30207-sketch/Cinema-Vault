@@ -1,0 +1,271 @@
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { Link } from "react-router-dom";
+import { ArrowDown, ArrowUp, Download, Film, Plus, Scissors, Subtitles, Trash2, Upload, WandSparkles } from "lucide-react";
+import { parseSubtitleFile, type SubtitleCue } from "../../utils/subtitleParser";
+
+type VideoRecord = { id: string; filename: string; duration: number; size: number; format: string };
+type Segment = { id: string; start: number; end: number };
+type OutputClip = { filename: string; url: string; duration: number; size: number };
+const MAX_UPLOAD = 50 * 1024 * 1024;
+const timeLabel = (value: number) => {
+  const n = Math.max(0, Number.isFinite(value) ? value : 0);
+  return `${Math.floor(n / 60).toString().padStart(2, "0")}:${(n % 60).toFixed(1).padStart(4, "0")}`;
+};
+const newSegment = (start: number, end: number): Segment => ({ id: crypto.randomUUID(), start, end });
+function splitScript(value: string): SubtitleCue[] {
+  const sentences = value.replace(/\r/g, "").trim().split(/(?<=[။!?])\s*|\n+/u).map(x => x.trim()).filter(Boolean);
+  if (!sentences.length || sentences.length > 200) return [];
+  return sentences.map((text, i) => ({ id: i + 1, startMs: 0, endMs: 0, text }));
+}
+
+const panel: CSSProperties = { margin: "16px 0", padding: 18, borderRadius: 16, border: "1px solid #ffffff18", background: "#12141d" };
+const field: CSSProperties = { width: "100%", minWidth: 0, minHeight: 42, padding: "9px 11px", borderRadius: 9, border: "1px solid #ffffff24", background: "#090b12", color: "#f5f5f7", fontSize: 12 };
+const button: CSSProperties = { display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 7, minHeight: 40, padding: "9px 13px", border: 0, borderRadius: 9, background: "#e83e53", color: "white", fontWeight: 700, fontSize: 11 };
+
+export default function AIRecapTimelineStudio() {
+  const [file, setFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState("");
+  const [duration, setDuration] = useState(0);
+  const [video, setVideo] = useState<VideoRecord | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [message, setMessage] = useState("");
+  const [segments, setSegments] = useState<Segment[]>([]);
+  const [trimStart, setTrimStart] = useState("0");
+  const [trimEnd, setTrimEnd] = useState("");
+  const [narration, setNarration] = useState("");
+  const [voice, setVoice] = useState("my-MM-ThihaNeural");
+  const [speed, setSpeed] = useState(1);
+  const [volume, setVolume] = useState(1);
+  const [subtitleCues, setSubtitleCues] = useState<SubtitleCue[]>([]);
+  const [subtitleSize, setSubtitleSize] = useState(22);
+  const [subtitleY, setSubtitleY] = useState(8);
+  const [aspect, setAspect] = useState("9:16");
+  const [resolution, setResolution] = useState("720");
+  const [watermark, setWatermark] = useState("");
+  const [watermarkSize, setWatermarkSize] = useState(22);
+  const [watermarkX, setWatermarkX] = useState(50);
+  const [watermarkY, setWatermarkY] = useState(12);
+  const [jobId, setJobId] = useState("");
+  const [jobStatus, setJobStatus] = useState("");
+  const [jobProgress, setJobProgress] = useState(0);
+  const [jobMessage, setJobMessage] = useState("");
+  const [exported, setExported] = useState<OutputClip | null>(null);
+  const previewRef = useRef<HTMLDivElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+
+  useEffect(() => {
+    if (!file) { setPreviewUrl(""); setDuration(0); return; }
+    const url = URL.createObjectURL(file);
+    setPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+
+  useEffect(() => {
+    if (!jobId || jobStatus === "completed" || jobStatus === "failed") return;
+    let active = true;
+    const poll = async () => {
+      try {
+        const response = await fetch(`/api/jobs/${jobId}`, { cache: "no-store" });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Export status မရပါ။");
+        if (!active) return;
+        const job = data.job;
+        setJobStatus(job.status);
+        setJobProgress(Number(job.progress || 0));
+        if (job.status === "failed") setJobMessage(job.error || "Export မအောင်မြင်ပါ။");
+        if (job.status === "completed") {
+          if (job.clips?.[0]) setExported(job.clips[0]);
+          setJobMessage("MP4 Export ပြီးပါပြီ။");
+        }
+      } catch (error) {
+        if (active) setJobMessage(error instanceof Error ? error.message : "Export status စစ်မရပါ။");
+      }
+    };
+    const timer = window.setInterval(poll, 1800);
+    poll();
+    return () => { active = false; window.clearInterval(timer); };
+  }, [jobId, jobStatus]);
+
+  const totalDuration = useMemo(() => segments.reduce((sum, item) => sum + Math.max(0, item.end - item.start), 0), [segments]);
+  const generatedCues = useMemo(() => subtitleCues.length ? subtitleCues : splitScript(narration), [subtitleCues, narration]);
+
+  async function uploadSource() {
+    if (!file) return;
+    if (file.size > MAX_UPLOAD) { setMessage("ဗီဒီယိုဖိုင် 50 MB ထက် မကျော်ရပါ။"); return; }
+    setUploading(true); setUploadProgress(0); setMessage(""); setVideo(null); setSegments([]);
+    try {
+      const form = new FormData(); form.append("video", file);
+      const result = await new Promise<any>((resolve, reject) => {
+        const request = new XMLHttpRequest();
+        request.open("POST", "/api/upload");
+        request.upload.onprogress = event => { if (event.lengthComputable) setUploadProgress(Math.round(event.loaded / event.total * 100)); };
+        request.onload = () => {
+          let body: any = {};
+          try { body = JSON.parse(request.responseText || "{}"); } catch {}
+          if (request.status >= 200 && request.status < 300) resolve(body);
+          else reject(new Error(body.error || "Video upload မအောင်မြင်ပါ။"));
+        };
+        request.onerror = () => reject(new Error("Network error during upload."));
+        request.send(form);
+      });
+      setVideo(result.video); setDuration(result.video.duration);
+      setTrimStart("0"); setTrimEnd(String(result.video.duration));
+      setSegments([newSegment(0, result.video.duration)]);
+      setMessage("Video Upload အောင်မြင်ပါပြီ။");
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Upload မအောင်မြင်ပါ။"); }
+    finally { setUploading(false); }
+  }
+
+  function addClip() {
+    if (!video) return;
+    const start = Number(trimStart), end = Number(trimEnd);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end > duration || end <= start) {
+      setMessage("Clip Start / End အချိန်ကို ပြန်စစ်ပါ။"); return;
+    }
+    setSegments(items => [...items, newSegment(start, end)]); setMessage("");
+  }
+
+  function moveClip(index: number, direction: -1 | 1) {
+    setSegments(items => {
+      const target = index + direction;
+      if (target < 0 || target >= items.length) return items;
+      const copy = [...items]; [copy[index], copy[target]] = [copy[target], copy[index]]; return copy;
+    });
+  }
+
+  function dragOverlay(event: ReactPointerEvent<HTMLDivElement>, target: "subtitle" | "watermark") {
+    const element = previewRef.current;
+    if (!element) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const rect = element.getBoundingClientRect();
+    const update = (e: PointerEvent) => {
+      const x = Math.max(3, Math.min(97, (e.clientX - rect.left) / rect.width * 100));
+      const y = Math.max(3, Math.min(97, (e.clientY - rect.top) / rect.height * 100));
+      if (target === "subtitle") setSubtitleY(100 - y);
+      else { setWatermarkX(x); setWatermarkY(100 - y); }
+    };
+    const move = (e: PointerEvent) => update(e);
+    const stop = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", stop); };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", stop);
+  }
+
+  async function exportProject() {
+    if (!video || !segments.length) return;
+    if (!narration.trim()) { setJobMessage("မြန်မာဇာတ်ကြောင်းစာသား ထည့်ပါ။"); return; }
+    if (!generatedCues.length) { setJobMessage("စာကြောင်း ၂၀၀ အထိသာ Export လုပ်နိုင်ပါတယ်။"); return; }
+    const normalized = (s: string) => s.normalize("NFC").replace(/[\s\p{P}\p{S}]/gu, "");
+    if (normalized(narration) !== normalized(generatedCues.map(c => c.text).join(""))) {
+      setJobMessage("Narration နဲ့ Subtitle စာသား မတူပါ။ စာသားတူညီအောင် ပြင်ပါ။"); return;
+    }
+    setExported(null); setJobStatus("starting"); setJobMessage("");
+    try {
+      const response = await fetch(`/api/videos/${video.id}/recap-export`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          segments: segments.map(({ start, end }) => ({ start, end })),
+          narrationText: narration.trim(), subtitles: generatedCues,
+          voice, speed, volume, aspectRatio: aspect, outputSize: Number(resolution),
+          subtitleFontSize: subtitleSize, subtitlePosition: subtitleY,
+          watermark, watermarkSize, watermarkX, watermarkY
+        })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Export စတင်မရပါ။");
+      setJobId(data.job.id); setJobStatus("processing"); setJobProgress(0);
+      setJobMessage("Video၊ Narration နဲ့ Subtitle ကို FFmpeg ဖြင့် ပေါင်းစပ်နေပါတယ်။");
+    } catch (error) {
+      setJobStatus("failed"); setJobMessage(error instanceof Error ? error.message : "Export မအောင်မြင်ပါ။");
+    }
+  }
+
+  const sectionTitle = (number: string, title: string, note: string) => <div style={{ display: "flex", gap: 12, alignItems: "center", marginBottom: 16 }}><span style={{ width: 36, height: 36, display: "grid", placeItems: "center", borderRadius: 10, background: "#2b1720", color: "#ff6572", fontWeight: 800 }}>{number}</span><div><h2 style={{ margin: 0, fontSize: 16 }}>{title}</h2><p style={{ margin: "4px 0 0", color: "#999cab", fontSize: 10 }}>{note}</p></div></div>;
+
+  return <div className="cv-page cv-studio cv-timeline-page" style={{ maxWidth: 980 }}>
+    <div className="cv-page-heading"><span className="cv-kicker"><Film size={14}/> AI VIDEO PRODUCTION</span><h1 style={{ fontSize: "clamp(30px,6vw,46px)" }}>AI Recap Timeline Studio</h1><p className="cv-muted">Preview, arrange clips, position subtitles and watermark, select narration voice, then export one MP4.</p></div>
+
+    <section style={panel}>
+      {sectionTitle("01", "Import & Live Preview", "MP4 / MOV / M4V / WebM / MKV · အများဆုံး 50 MB")}
+      <label className="cv-upload-zone"><Upload size={22}/><strong>{file?.name || "Choose source video"}</strong><span>ဗီဒီယိုဖိုင်ရွေးပြီး Upload လုပ်ပါ</span><input type="file" accept="video/mp4,video/quicktime,video/webm,video/x-matroska,video/*" onChange={e => { setFile(e.target.files?.[0] || null); setVideo(null); setSegments([]); setExported(null); }}/></label>
+      <div className="cv-tool-actions"><button style={button} onClick={uploadSource} disabled={!file || uploading}><Upload size={14}/>{uploading ? "Uploading…" : "Upload video"}</button>{video && <span className="cv-timeline-source">{video.filename} · {timeLabel(video.duration)}</span>}</div>
+      {uploading && <div className="cv-transfer-progress"><div><span>Upload progress</span><strong>{uploadProgress}%</strong></div><progress max="100" value={uploadProgress}/></div>}
+      {previewUrl && <div ref={previewRef} style={{ position: "relative", width: "100%", maxWidth: 560, margin: "16px auto 0", aspectRatio: aspect.replace(":", "/"), background: "#000", overflow: "hidden", borderRadius: 12, border: "1px solid #ffffff22" }}>
+        <video ref={videoRef} src={previewUrl} controls playsInline onLoadedMetadata={e => setDuration(e.currentTarget.duration)} style={{ width: "100%", height: "100%", objectFit: "cover" }}/>
+        <div onPointerDown={e => dragOverlay(e, "subtitle")} style={{ position: "absolute", left: "50%", bottom: `${subtitleY}%`, transform: "translate(-50%,50%)", maxWidth: "90%", padding: "3px 7px", color: "white", background: "#000a", fontSize: subtitleSize, textAlign: "center", lineHeight: 1.35, cursor: "move", touchAction: "none", userSelect: "none", border: "1px dashed #ff6471", textShadow: "0 1px 3px #000" }}>{generatedCues[0]?.text || "စာတန်းကို ဒီမှာရွှေ့ပါ"}</div>
+        {watermark.trim() && <div onPointerDown={e => dragOverlay(e, "watermark")} style={{ position: "absolute", left: `${watermarkX}%`, bottom: `${watermarkY}%`, transform: "translate(-50%,50%)", color: "white", fontWeight: 800, fontSize: watermarkSize, textShadow: "0 1px 4px #000", cursor: "move", touchAction: "none", userSelect: "none", border: "1px dashed #ff6471", padding: 4 }}>{watermark}</div>}
+      </div>}
+      {message && <p className="cv-import-message" role="status">{message}</p>}
+      <p className="cv-tool-note">Preview ပေါ်က စာတန်းနဲ့ Watermark ကို လက်နဲ့ဆွဲရွှေ့နိုင်ပါတယ်။ Export မှာလည်း ဒီ Position နဲ့ Size ကို အသုံးပြုရန် ချိတ်ဆက်ထားပါတယ်။</p>
+    </section>
+
+    <section style={panel}>
+      {sectionTitle("02", "Timeline & Clip Editing", "အချိန်အတိအကျဖြတ်၊ Split Range ထည့်၊ အစီအစဉ်ပြောင်းပါ")}
+      <div className="cv-timeline-range">
+        <label><span>Start (seconds)</span><input style={field} type="number" min="0" max={duration || undefined} step="0.1" value={trimStart} onChange={e => setTrimStart(e.target.value)} disabled={!video}/></label>
+        <label><span>End (seconds)</span><input style={field} type="number" min="0" max={duration || undefined} step="0.1" value={trimEnd} onChange={e => setTrimEnd(e.target.value)} disabled={!video}/></label>
+        <button style={button} onClick={addClip} disabled={!video}><Plus size={14}/> Add clip</button>
+      </div>
+      <div className="cv-timeline-list" style={{ marginTop: 14 }}>
+        {!segments.length && <div className="cv-empty">Video Upload ပြီးနောက် Clip Range ထည့်ပါ။</div>}
+        {segments.map((clip, i) => <div className="cv-timeline-item" key={clip.id}>
+          <div className="cv-timeline-item-head"><strong>CLIP {String(i + 1).padStart(2, "0")}</strong><span>{timeLabel(clip.end - clip.start)}</span></div>
+          <div className="cv-timeline-item-fields">
+            <label>In <input type="number" min="0" max={duration} step="0.1" value={clip.start} onChange={e => setSegments(items => items.map(x => x.id === clip.id ? { ...x, start: Number(e.target.value) } : x))}/></label>
+            <label>Out <input type="number" min="0" max={duration} step="0.1" value={clip.end} onChange={e => setSegments(items => items.map(x => x.id === clip.id ? { ...x, end: Number(e.target.value) } : x))}/></label>
+            <div className="cv-timeline-controls"><button aria-label="Move clip up" onClick={() => moveClip(i, -1)} disabled={i === 0}><ArrowUp size={15}/></button><button aria-label="Move clip down" onClick={() => moveClip(i, 1)} disabled={i === segments.length - 1}><ArrowDown size={15}/></button><button aria-label="Remove clip" onClick={() => setSegments(items => items.filter(x => x.id !== clip.id))}><Trash2 size={15}/></button></div>
+          </div>
+          <div className="cv-timeline-track"><i style={{ left: `${duration ? clip.start / duration * 100 : 0}%`, width: `${duration ? Math.max(0, (clip.end - clip.start) / duration * 100) : 0}%` }}/></div>
+        </div>)}
+      </div>
+      <div className="cv-timeline-summary"><span>{segments.length} clips</span><strong>{timeLabel(totalDuration)} total</strong></div>
+    </section>
+
+    <section style={panel}>
+      {sectionTitle("03", "Narration & Subtitle", "Narration အသံ၊ Speed၊ Volume နဲ့ စာတန်းကို ချိန်ညှိပါ")}
+      <label className="cv-field-label">မြန်မာဇာတ်ကြောင်းစာသား</label>
+      <textarea className="cv-script-editor" value={narration} onChange={e => { setNarration(e.target.value); setSubtitleCues([]); }} placeholder="ဇာတ်ကြောင်းစာသားကို ဒီမှာထည့်ပါ။" />
+      <label className="cv-upload-zone cv-subtitle-upload"><Subtitles size={20}/><strong>Import TXT / SRT / VTT</strong><span>Subtitle သို့မဟုတ် Narration Script ထည့်ပါ</span><input type="file" accept=".txt,.srt,.vtt,text/plain,text/vtt,application/x-subrip" onChange={e => {
+        const chosen = e.target.files?.[0]; if (!chosen) return;
+        if (chosen.size > 5 * 1024 * 1024) { setJobMessage("စာတန်းဖိုင် 5 MB ထက် မကျော်ရပါ။"); return; }
+        const reader = new FileReader(); reader.onload = () => {
+          const raw = String(reader.result || "").replace(/^\uFEFF/, "");
+          if (/\.txt$/i.test(chosen.name) || chosen.type === "text/plain") { setNarration(raw.trim()); setSubtitleCues([]); }
+          else { const cues = parseSubtitleFile(raw); setSubtitleCues(cues); if (cues.length && !narration.trim()) setNarration(cues.map(c => c.text).join(" ")); }
+        }; reader.readAsText(chosen);
+      }}/></label>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(150px,1fr))", gap: 12, marginTop: 14 }}>
+        <label className="cv-field-label">Narration Voice<select style={field} value={voice} onChange={e => setVoice(e.target.value)}><option value="my-MM-ThihaNeural">Thiha · Myanmar</option><option value="it-IT-GiuseppeMultilingualNeural">Giuseppe · Multilingual</option></select></label>
+        <label className="cv-field-label">Voice Speed · {speed.toFixed(2)}×<input style={field} type="range" min="0.75" max="1.25" step="0.05" value={speed} onChange={e => setSpeed(Number(e.target.value))}/></label>
+        <label className="cv-field-label">Voice Volume · {Math.round(volume * 100)}%<input style={field} type="range" min="0.5" max="1.5" step="0.05" value={volume} onChange={e => setVolume(Number(e.target.value))}/></label>
+      </div>
+      <p className="cv-tool-note">{generatedCues.length} narration/subtitle cues · အသံရွေးချယ်မှုကို Export အထိ ပို့ပေးပါတယ်။ Provider မရနိုင်ပါက Export မှာ Error ပြပါမယ်။</p>
+    </section>
+
+    <section style={panel}>
+      {sectionTitle("04", "Preview Design & Output", "Preview နဲ့ Export တူညီစေရန် Video Ratio၊ Size၊ Subtitle နဲ့ Watermark")}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(140px,1fr))", gap: 12 }}>
+        <label className="cv-field-label">Aspect Ratio<select style={field} value={aspect} onChange={e => setAspect(e.target.value)}><option>9:16</option><option>16:9</option><option>1:1</option></select></label>
+        <label className="cv-field-label">Output Size<select style={field} value={resolution} onChange={e => setResolution(e.target.value)}><option value="720">720p</option><option value="1080">1080p</option></select></label>
+        <label className="cv-field-label">Subtitle Size · {subtitleSize}<input style={field} type="range" min="14" max="42" value={subtitleSize} onChange={e => setSubtitleSize(Number(e.target.value))}/></label>
+        <label className="cv-field-label">Subtitle Vertical Position · {subtitleY}%<input style={field} type="range" min="2" max="40" value={subtitleY} onChange={e => setSubtitleY(Number(e.target.value))}/></label>
+      </div>
+      <label className="cv-field-label">Watermark Text</label><input style={field} value={watermark} onChange={e => setWatermark(e.target.value)} placeholder="ကိုယ့် Channel နာမည် ထည့်နိုင်ပါတယ်"/>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(140px,1fr))", gap: 12, marginTop: 10 }}>
+        <label className="cv-field-label">Watermark Size · {watermarkSize}<input style={field} type="range" min="10" max="48" value={watermarkSize} onChange={e => setWatermarkSize(Number(e.target.value))}/></label>
+        <label className="cv-field-label">Watermark X · {watermarkX}%<input style={field} type="range" min="3" max="97" value={watermarkX} onChange={e => setWatermarkX(Number(e.target.value))}/></label>
+        <label className="cv-field-label">Watermark Y · {watermarkY}%<input style={field} type="range" min="3" max="97" value={watermarkY} onChange={e => setWatermarkY(Number(e.target.value))}/></label>
+      </div>
+    </section>
+
+    <section style={panel}>
+      {sectionTitle("05", "AI-Assisted Export", "Selected clips + voice + subtitle layout + output format ကို MP4 တစ်ဖိုင်တည်းထုတ်ပါ")}
+      <button style={button} onClick={exportProject} disabled={!video || !segments.length || !narration.trim() || jobStatus === "processing" || jobStatus === "starting"}><Scissors size={15}/>{jobStatus === "processing" || jobStatus === "starting" ? "Rendering…" : "Export final recap MP4"}</button>
+      {(jobStatus === "processing" || jobStatus === "starting") && <div className="cv-transfer-progress"><div><span><span className="cv-spinner"/> FFmpeg Render</span><strong>{jobProgress}%</strong></div><progress max="100" value={jobProgress}/></div>}
+      {jobMessage && <p className="cv-import-message" role="status">{jobMessage}</p>}
+      {exported && <a className="cv-button cv-button--secondary cv-timeline-download" href={exported.url} download={exported.filename}><Download size={16}/> Download MP4 · {(exported.size / 1048576).toFixed(1)} MB</a>}
+      <p className="cv-tool-note"><WandSparkles size={12} style={{ display: "inline", verticalAlign: "middle" }}/> Export မလုပ်ခင် Preview နဲ့ Setting တွေကို ပြန်စစ်ပါ။ Audio ducking, BGM, transitions နဲ့ keyframe pan/zoom များကို backend မချိတ်ဆက်မချင်း အလုပ်လုပ်နေပြီဟု မယူဆပါနှင့်။</p>
+    </section>
+    <Link className="cv-back" to="/studio">← Back to Recap Studio</Link>
+  </div>;
+}

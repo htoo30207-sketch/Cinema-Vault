@@ -584,7 +584,7 @@ Return ONLY valid JSON in this exact structure: {"translations":[{"id":1,"text":
     <div className="cv-page-heading">
       <span className="cv-kicker"><Clapperboard size={14}/> MOVIE RECAP WORKSPACE</span>
       <h1>Recap Studio</h1>
-      <p className="cv-muted">Bring in a video and subtitle source, then prepare your narration and export files.</p><div className="cv-tool-actions"><Link className="cv-button cv-button--secondary cv-studio-timeline-link" to="/studio/timeline"><Film size={15}/> Open Timeline Editor</Link><Link className="cv-button cv-button--secondary cv-studio-timeline-link" to="/admin">Manage Movies & Episodes</Link></div>
+      <p className="cv-muted">Bring in a video and subtitle source, then prepare your narration and export files.</p><div className="cv-tool-actions"><Link className="cv-button cv-button--secondary cv-studio-timeline-link" to="/studio/timeline"><Film size={15}/> Open AI Recap Timeline Studio</Link><Link className="cv-button cv-button--secondary cv-studio-timeline-link" to="/admin">Manage Movies & Episodes</Link></div>
     </div>
 
     <section className="cv-studio-panel">
@@ -787,7 +787,7 @@ Return ONLY valid JSON in this exact structure: {"translations":[{"id":1,"text":
       {ttsMessage && <p className="cv-import-message" role="status">{ttsMessage}</p>}
     </section>
 
-    <section className="cv-studio-next"><Film size={22}/><div><strong>Continue editing</strong><p>Use free AI translation in the script editor, then review the Burmese narration before generating Thiha voice audio, speech-aligned Burmese subtitles, and a final MP4.</p><Link className="cv-button cv-button--secondary" to="/studio/timeline">Open Timeline Editor</Link></div></section>
+    <section className="cv-studio-next"><Film size={22}/><div><strong>Continue editing</strong><p>Use free AI translation in the script editor, then review the Burmese narration before generating Thiha voice audio, speech-aligned Burmese subtitles, and a final MP4.</p><Link className="cv-button cv-button--secondary" to="/studio/timeline">Open AI Recap Timeline Studio</Link></div></section>
     <Link className="cv-back" to="/">← Back to Cinema Vault</Link>
   </div>;
 }
