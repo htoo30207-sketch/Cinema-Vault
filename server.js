@@ -1605,8 +1605,16 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   if (!Array.isArray(cues) || cues.length < 1 || cues.length > 200) return res.status(400).json({ error: "The full narration could not be split into 1–200 speech lines. Shorten the script or split it into complete sentences." });
   const subtitles = cues.map((cue, index) => ({
     id: index + 1,
-    text: typeof cue?.text === "string" ? cue.text.replace(/\r?\n/g, " ").trim() : ""
+    text: typeof cue?.text === "string" ? cue.text.replace(/\r?\n/g, " ").trim() : "",
+    startMs: Number(cue?.startMs),
+    endMs: Number(cue?.endMs)
   }));
+  // SRT/VTT imports carry source-video timestamps. Preserve those timestamps
+  // instead of rebuilding every caption/audio cue from narration character count.
+  const hasTimedSubtitleCues = subtitles.every(cue =>
+    Number.isFinite(cue.startMs) && Number.isFinite(cue.endMs) &&
+    cue.startMs >= 0 && cue.endMs > cue.startMs
+  );
   if (subtitles.some(cue => !cue.text || cue.text.length > 500)) {
     return res.status(400).json({ error: "Every Burmese subtitle line must contain readable text (maximum 500 characters)." });
   }
@@ -1619,6 +1627,15 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     });
   }
   const totalDuration = segments.reduce((sum, item) => sum + item.end - item.start, 0);
+  if (hasTimedSubtitleCues) {
+    let previousStartMs = -1;
+    for (const cue of subtitles) {
+      if (cue.startMs < previousStartMs || cue.endMs > totalDuration * 1000 + 50) {
+        return res.status(400).json({ error: "SRT အချိန်တံဆိပ်များသည် ဗီဒီယိုအချိန်အတွင်း အစဉ်လိုက်ရှိရပါမယ်။ SRT ကို ပြန်စစ်ပြီး Import လုပ်ပါ။" });
+      }
+      previousStartMs = cue.startMs;
+    }
+  }
   if (totalDuration > 3600) return res.status(413).json({ error: "A single recap export is limited to 60 minutes." });
   try { await ensureVideoAvailable(video); }
   catch (error) { return res.status(503).json({ error: error.message || "Source video could not be restored." }); }
@@ -1746,9 +1763,32 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
         const cueDuration = Number(await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", cueWav]));
         if (!Number.isFinite(cueDuration) || cueDuration <= 0) throw new Error("Could not measure Thiha audio for subtitle " + (index + 1) + ".");
         console.info("[recap-export] Narration cue completed", jobId, index + 1, "voice", voice, "tone", voiceTone, "chars", Array.from(cue.text).length, "audio seconds", cueDuration.toFixed(3), "raw bytes", rawInfo.size);
+        if (hasTimedSubtitleCues) {
+          const requestedStartMs = cue.startMs;
+          if (requestedStartMs < narrationOffsetMs - 50) {
+            throw new Error("SRT cue " + (index + 1) + " overlaps the previous generated voice line. Increase the gap between SRT cues or shorten the narration so each line fits its scene.");
+          }
+          if (requestedStartMs > narrationOffsetMs) {
+            const silenceMs = requestedStartMs - narrationOffsetMs;
+            const silencePath = cueStem + ".gap.wav";
+            tempFiles.push(silencePath);
+            await enqueueProcessing(() => run("ffmpeg", [
+              "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+              "-f", "lavfi", "-i", "anullsrc=channel_layout=mono:sample_rate=24000",
+              "-t", (silenceMs / 1000).toFixed(3), "-ar", "24000", "-ac", "1",
+              "-c:a", "pcm_s16le", silencePath
+            ]), "create SRT scene-alignment silence gap");
+            audioCuePaths.push(silencePath);
+            narrationOffsetMs = requestedStartMs;
+          }
+        }
         const startMs = Math.round(narrationOffsetMs);
         narrationOffsetMs += cueDuration * 1000;
         const endMs = Math.round(narrationOffsetMs);
+        if (hasTimedSubtitleCues && index < subtitles.length - 1 &&
+            endMs > subtitles[index + 1].startMs + 50) {
+          throw new Error("SRT cue " + (index + 1) + " voice is longer than the time available before the next scene. Add more time to that SRT cue or shorten its Burmese narration.");
+        }
         alignedSubtitles.push({ startMs, endMs, text: cue.text });
         audioCuePaths.push(cueWav);
         job.completedClips = index + 1;
@@ -1775,9 +1815,13 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     }
     const outputDuration = Math.max(totalDuration, narrationDuration, soundEffectEndSeconds);
     if (outputDuration > 3600) throw new Error("Final video and audio timeline cannot exceed 60 minutes.");
-    // Keep moving source footage visible for the complete narration instead of
-    // freezing the final frame when TTS is longer than the uploaded video.
-    const videoStretchFactor = outputDuration / totalDuration;
+    if (hasTimedSubtitleCues && narrationDuration > totalDuration + 0.05) {
+      throw new Error("SRT အချိန်နဲ့ အသံဖိုင်အရှည်က ဗီဒီယိုအချိန်ထက် ကျော်နေပါတယ်။ SRT အချိန်ကို ပြန်ချိန်ပြီး Export လုပ်ပါ။");
+    }
+    // With imported SRT/VTT, cue start times are already tied to source scenes.
+    // Never stretch the whole movie to fit narration: that would move every scene
+    // away from its imported subtitle timestamp.
+    const videoStretchFactor = hasTimedSubtitleCues ? 1 : outputDuration / totalDuration;
     const sourceAudioTempoFilters = [];
     let sourceAudioTempo = 1 / videoStretchFactor;
     while (sourceAudioTempo < 0.5) {
