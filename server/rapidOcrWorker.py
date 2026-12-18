@@ -28,7 +28,7 @@ def main():
             for text, score in zip(texts, scores):
                 value = str(text or "").strip()
                 confidence = float(score)
-                if value and confidence >= 0.65:
+                if value and confidence >= 0.90:
                     accepted.append(value)
                     accepted_scores.append(confidence)
             results.append({
