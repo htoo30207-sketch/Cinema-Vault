@@ -1099,6 +1099,10 @@ const TTS_TONE_TAGS = {
 app.post("/api/tts", async (req, res) => {
   const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
   const voice = typeof req.body?.voice === "string" ? req.body.voice : "my-MM-ThihaNeural";
+  const requestedVoiceId = typeof req.body?.voiceId === "string" ? req.body.voiceId.trim() : "";
+  const isGeminiVoice = voice === "gemini:charon";
+  const isElevenLabsVoice = voice.startsWith("elevenlabs:");
+  const elevenLabsVoiceId = isElevenLabsVoice ? requestedVoiceId : "";
   const tone = typeof req.body?.tone === "string" ? req.body.tone : "neutral";
   const toneTag = TTS_TONE_TAGS[tone];
   const speed = Number(req.body?.speed ?? 1);
@@ -1554,12 +1558,14 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   const watermarkY = Math.max(3, Math.min(97, Number(req.body?.watermarkY ?? 12)));
   const requestedMasks = Array.isArray(req.body?.blurMasks) ? req.body.blurMasks.slice(0, 8) : [];
   const blurMasks = requestedMasks.map(mask => ({ x: Math.max(0, Math.min(97, Number(mask?.x) || 0)), y: Math.max(0, Math.min(97, Number(mask?.y) || 0)), width: Math.max(3, Math.min(100, Number(mask?.width) || 3)), height: Math.max(3, Math.min(100, Number(mask?.height) || 3)) }));
-  const allowedRecapVoices = new Set(["my-MM-ThihaNeural", "it-IT-GiuseppeMultilingualNeural"]);
-  const allowedTones = new Set(["neutral", "sad", "angry", "deep", "excited", "serious", "dramatic", "calm", "whispering", "suspenseful"]);
+  const allowedRecapVoices = new Set(["my-MM-ThihaNeural", "it-IT-GiuseppeMultilingualNeural", "gemini:charon"]);
+  const allowedTones = new Set(["neutral", "happy", "sad", "angry", "fearful", "excited", "surprised", "serious", "deep", "calm", "whispering", "crying", "suspenseful", "mysterious", "confident", "sarcastic", "romantic", "disgusted", "urgent", "dramatic"]);
   if (!allowedTones.has(voiceTone)) return res.status(400).json({ error: "Unsupported Voice Tone." });
   if (audioAssetIds.length > 10 || audioAssets.some(asset => !asset || asset.kind !== "audio")) return res.status(400).json({ error: "Narration audio upload expired or invalid. Upload the audio files again." });
   if (logoAssetId && (!logoAsset || logoAsset.kind !== "logo")) return res.status(400).json({ error: "Logo upload expired or invalid. Upload the logo again." });
-  if (!allowedRecapVoices.has(voice)) return res.status(400).json({ error: "Unsupported narration voice for recap export." });
+  if (!allowedRecapVoices.has(voice) && !(isElevenLabsVoice && /^[A-Za-z0-9_-]{8,64}$/.test(elevenLabsVoiceId))) return res.status(400).json({ error: "Unsupported narration voice for recap export." });
+  if (isElevenLabsVoice && !getElevenLabsApiKey()) return res.status(503).json({ error: "ElevenLabs API key မထည့်ရသေးပါ။" });
+  if (isGeminiVoice && !process.env.GEMINI_API_KEY) return res.status(503).json({ error: "Gemini API key မထည့်ရသေးပါ။" });
   if (!Number.isFinite(speed) || speed < 0.75 || speed > 1.25) return res.status(400).json({ error: "Voice Speed သည် 0.75× မှ 1.25× အတွင်း ဖြစ်ရပါမယ်။" });
   if (!Number.isFinite(volume) || volume < 0.5 || volume > 1.5) return res.status(400).json({ error: "Voice Volume သည် 50% မှ 150% အတွင်း ဖြစ်ရပါမယ်။" });
   if (![720, 1080].includes(outputSize)) return res.status(400).json({ error: "Output Size သည် 720p သို့မဟုတ် 1080p ဖြစ်ရပါမယ်။" });
@@ -1613,16 +1619,25 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     let narrationOffsetMs = 0;
     let narrationDuration = 0;
     const toneFilters = {
-      neutral: [],
+      neutral: [], happy: ["asetrate=25200", "aresample=24000", "atempo=0.9524", "highpass=f=120"],
       sad: ["asetrate=23040", "aresample=24000", "atempo=1.0417", "lowpass=f=5200"],
       angry: ["equalizer=f=160:t=q:w=1:g=3", "acompressor=threshold=0.08:ratio=3:attack=10:release=100"],
-      deep: ["asetrate=21600", "aresample=24000", "atempo=1.1111", "equalizer=f=120:t=q:w=1:g=2"],
+      fearful: ["asetrate=25680", "aresample=24000", "atempo=0.9346", "highpass=f=180"],
       excited: ["highpass=f=120", "equalizer=f=3000:t=q:w=1:g=2", "acompressor=threshold=0.12:ratio=2"],
+      surprised: ["asetrate=26400", "aresample=24000", "atempo=0.9091", "equalizer=f=3000:t=q:w=1:g=2"],
       serious: ["lowpass=f=7000", "acompressor=threshold=0.1:ratio=2"],
-      dramatic: ["asetrate=22560", "aresample=24000", "atempo=1.0638", "equalizer=f=180:t=q:w=1:g=2"],
+      deep: ["asetrate=21600", "aresample=24000", "atempo=1.1111", "equalizer=f=120:t=q:w=1:g=2"],
       calm: ["lowpass=f=6500", "acompressor=threshold=0.12:ratio=1.5"],
       whispering: ["lowpass=f=4500", "volume=0.72"],
-      suspenseful: ["asetrate=23280", "aresample=24000", "atempo=1.0309", "lowpass=f=5000"]
+      crying: ["asetrate=23520", "aresample=24000", "atempo=1.0204", "lowpass=f=5400"],
+      suspenseful: ["asetrate=23280", "aresample=24000", "atempo=1.0309", "lowpass=f=5000"],
+      mysterious: ["asetrate=23040", "aresample=24000", "atempo=1.0417", "lowpass=f=4300"],
+      confident: ["asetrate=24720", "aresample=24000", "atempo=0.9709", "equalizer=f=2200:t=q:w=1:g=2"],
+      sarcastic: ["asetrate=24480", "aresample=24000", "atempo=0.9804", "equalizer=f=1500:t=q:w=1:g=2"],
+      romantic: ["asetrate=23520", "aresample=24000", "atempo=1.0204", "lowpass=f=6000"],
+      disgusted: ["asetrate=22560", "aresample=24000", "atempo=1.0638", "lowpass=f=4800"],
+      urgent: ["asetrate=25920", "aresample=24000", "atempo=0.9259", "highpass=f=120"],
+      dramatic: ["asetrate=22560", "aresample=24000", "atempo=1.0638", "equalizer=f=180:t=q:w=1:g=2"]
     };
     const selectedToneFilters = toneFilters[voiceTone];
     if (audioAssets.length) {
@@ -1657,11 +1672,33 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     } else {
       for (let index = 0; index < subtitles.length; index += 1) {
         const cue = subtitles[index];
-        const cueMp3 = path.join(OUTPUT_DIR, jobId + "-voice-" + String(index + 1).padStart(3, "0") + ".mp3");
-        const cueWav = path.join(OUTPUT_DIR, jobId + "-voice-" + String(index + 1).padStart(3, "0") + ".wav");
-        tempFiles.push(cueMp3, cueWav);
-        console.info("[recap-export] Generating Thiha speech cue", jobId, index + 1, "of", subtitles.length);
-        await enqueueProcessing(() => new Promise((resolve, reject) => {
+        const cueStem = path.join(OUTPUT_DIR, jobId + "-voice-" + String(index + 1).padStart(3, "0"));
+        const cueRaw = cueStem + (isGeminiVoice ? ".raw.wav" : ".raw.mp3");
+        const cueWav = cueStem + ".wav";
+        tempFiles.push(cueRaw, cueWav);
+        console.info("[recap-export] Generating narration speech cue", jobId, index + 1, "of", subtitles.length, "voice", voice, "tone", voiceTone);
+        await enqueueProcessing(async () => {
+          if (isGeminiVoice) { await generateGeminiTtsChunk(cue.text, voiceTone, cueRaw); return; }
+          if (isElevenLabsVoice) {
+            const toneTag = TTS_TONE_TAGS[voiceTone] || "";
+            const response = await fetch("https://api.elevenlabs.io/v1/text-to-dialogue?output_format=mp3_44100_128", { method: "POST", headers: { "xi-api-key": getElevenLabsApiKey(), "Content-Type": "application/json", Accept: "audio/mpeg" }, body: JSON.stringify({ inputs: [{ text: (toneTag ? toneTag + " " : "") + cue.text, voice_id: elevenLabsVoiceId }], model_id: "eleven_v4", language_code: "my" }), signal: AbortSignal.timeout(180000) });
+            if (!response.ok) { const body = await response.text(); let parsed = {}; try { parsed = JSON.parse(body); } catch {} throw new Error("ElevenLabs narration failed (" + response.status + "): " + (getElevenLabsErrorMessage(parsed) || body.slice(0, 350))); }
+            const bytes = Buffer.from(await response.arrayBuffer());
+            if (!bytes.length || (bytes.subarray(0, 3).toString("ascii") !== "ID3" && !(bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0))) throw new Error("ElevenLabs returned invalid audio data.");
+            await writeFile(cueRaw, bytes); return;
+          }
+          await generateEdgeTtsChunk(cue.text, voice, cueRaw);
+        });
+        const rawInfo = await stat(cueRaw);
+        if (!rawInfo.size) throw new Error("Selected narration voice returned empty audio for subtitle " + (index + 1) + ".");
+        const cueAudioFilters = [];
+        if (Math.abs(speed - 1) > 0.001) cueAudioFilters.push("atempo=" + speed.toFixed(2));
+        if (Math.abs(volume - 1) > 0.001) cueAudioFilters.push("volume=" + volume.toFixed(2));
+        if (!isGeminiVoice && !isElevenLabsVoice) cueAudioFilters.push(...selectedToneFilters);
+        const cueConvertArgs = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", cueRaw];
+        if (cueAudioFilters.length) cueConvertArgs.push("-filter:a", cueAudioFilters.join(","));
+        cueConvertArgs.push("-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", cueWav);
+        await enqueueProcessing(() => run("ffmpeg", cueConvertArgs));
           const timeoutMs = Math.max(30000, Number(process.env.TTS_COMMAND_TIMEOUT_MS) || 120000);
           const child = spawn("python3", [path.join(ROOT, "server", "tts.py")], { stdio: ["pipe", "ignore", "pipe"] });
           let stderr = "";
@@ -1692,16 +1729,6 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
           child.stdin.on("error", error => finish(error));
           child.stdin.end(JSON.stringify({ text: cue.text, voice, output: cueMp3 }));
         }), "Thiha TTS cue " + (index + 1));
-        const mp3Info = await stat(cueMp3);
-        if (!mp3Info.size) throw new Error("Thiha returned empty audio for subtitle " + (index + 1) + ".");
-        const cueAudioFilters = [];
-        if (Math.abs(speed - 1) > 0.001) cueAudioFilters.push("atempo=" + speed.toFixed(2));
-        if (Math.abs(volume - 1) > 0.001) cueAudioFilters.push("volume=" + volume.toFixed(2));
-        cueAudioFilters.push(...selectedToneFilters);
-        const cueConvertArgs = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", cueMp3];
-        if (cueAudioFilters.length) cueConvertArgs.push("-filter:a", cueAudioFilters.join(","));
-        cueConvertArgs.push("-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", cueWav);
-        await enqueueProcessing(() => run("ffmpeg", cueConvertArgs));
         const cueDuration = Number(await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", cueWav]));
         if (!Number.isFinite(cueDuration) || cueDuration <= 0) throw new Error("Could not measure Thiha audio for subtitle " + (index + 1) + ".");
         console.info("[recap-export] Thiha cue completed", jobId, index + 1, "chars", Array.from(cue.text).length, "audio seconds", cueDuration.toFixed(3), "mp3 bytes", mp3Info.size);
