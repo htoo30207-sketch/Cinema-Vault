@@ -1823,6 +1823,14 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     console.info("[recap-export] Muxing full narration with blur masks and subtitles", jobId, "duration", narrationDuration, "masks", blurMasks.length);
     const finalArgs = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-filter_complex_threads", "0", "-threads", "0", "-i", joinedPath, "-i", narrationPath];
     if (logoAsset) finalArgs.push("-i", logoAsset.path);
+    let nextAudioInputIndex = logoAsset ? 3 : 2;
+    const extraAudioTracks = audioAssets.map((asset, index) => ({ asset, settings: audioTrackSettings[index], assetIndex: index }))
+      .filter(item => item.settings && item.settings.kind !== "narration")
+      .map(item => {
+        if (item.settings.kind === "bgm") finalArgs.push("-stream_loop", "-1");
+        finalArgs.push("-i", item.asset.path);
+        return { ...item, inputIndex: nextAudioInputIndex++ };
+      });
     const filterParts = [];
     let currentLabel = "0:v";
     if (blurMasks.length) {
@@ -1854,13 +1862,27 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     ]);
     const sourceHasAudio = (JSON.parse(sourceAudioProbe).streams || []).length > 0;
     filterParts.push("[1:a:0]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[narration]");
+    const audioMixLabels = [];
     if (sourceHasAudio && sourceAudioVolume > 0) {
       filterParts.push("[0:a:0]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=" + sourceAudioVolume.toFixed(2) + "[original]");
       filterParts.push("[original][narration]sidechaincompress=threshold=0.025:ratio=8:attack=20:release=350[ducked]");
-      filterParts.push("[ducked][narration]amix=inputs=2:duration=longest:dropout_transition=2:normalize=0,alimiter=limit=0.95,apad=whole_dur=" + outputDuration.toFixed(3) + ",atrim=duration=" + outputDuration.toFixed(3) + "[aout]");
-    } else {
-      filterParts.push("[narration]alimiter=limit=0.95,apad=whole_dur=" + outputDuration.toFixed(3) + ",atrim=duration=" + outputDuration.toFixed(3) + "[aout]");
+      audioMixLabels.push("[ducked]");
     }
+    audioMixLabels.push("[narration]");
+    extraAudioTracks.forEach((track, index) => {
+      const startSeconds = track.settings.startSeconds === null ? 0 : track.settings.startSeconds;
+      const delayMs = Math.round(startSeconds * 1000);
+      const label = "extraaudio" + index;
+      filterParts.push("[" + track.inputIndex + ":a:0]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,adelay=" + delayMs + ":all=1,volume=" + track.settings.volume.toFixed(2) + ",apad=whole_dur=" + outputDuration.toFixed(3) + ",atrim=duration=" + outputDuration.toFixed(3) + "[" + label + "]");
+      if (track.settings.kind === "bgm") {
+        const duckedLabel = "bgmduck" + index;
+        filterParts.push("[" + label + "][narration]sidechaincompress=threshold=0.025:ratio=6:attack=25:release=400[" + duckedLabel + "]");
+        audioMixLabels.push("[" + duckedLabel + "]");
+      } else {
+        audioMixLabels.push("[" + label + "]");
+      }
+    });
+    filterParts.push(audioMixLabels.join("") + "amix=inputs=" + audioMixLabels.length + ":duration=longest:dropout_transition=2:normalize=0,alimiter=limit=0.95,apad=whole_dur=" + outputDuration.toFixed(3) + ",atrim=duration=" + outputDuration.toFixed(3) + "[aout]");
     const finalFilterGraph = joinFilterGraph(filterParts);
     console.info("[recap-export] Validated FFmpeg filter graph", jobId, "filters", filterParts.length, "hasEmptyComponent", false);
     finalArgs.push("-filter_complex", finalFilterGraph, "-map", "[vout]", "-map", "[aout]");
