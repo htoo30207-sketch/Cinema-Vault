@@ -28,6 +28,7 @@ export default function AIRecapTimelineStudio() {
   const [uploadProgress, setUploadProgress] = useState(0);
   const [message, setMessage] = useState("");
   const [narrationAudioFiles, setNarrationAudioFiles] = useState<File[]>([]);
+  const [audioTrackSettings, setAudioTrackSettings] = useState<Array<{ startSeconds: string; volume: number }>>([]);
   const [logoFile, setLogoFile] = useState<File | null>(null);
   const [logoPreviewUrl, setLogoPreviewUrl] = useState("");
   const [voiceTone, setVoiceTone] = useState("neutral");
@@ -232,7 +233,7 @@ export default function AIRecapTimelineStudio() {
         body: JSON.stringify({
           segments: [{ start: 0, end: video.duration }],
           narrationText: narration.trim(), subtitles: generatedCues,
-          voice, voiceId: voice === "elevenlabs:myvoice1" ? myVoice1Id : voice === "elevenlabs:myvoice2" ? myVoice2Id : voice === "elevenlabs:custom" ? customVoiceId : "", voiceTone, speed, volume, sourceAudioVolume, audioAssetIds, logoAssetId,
+          voice, voiceId: voice === "elevenlabs:myvoice1" ? myVoice1Id : voice === "elevenlabs:myvoice2" ? myVoice2Id : voice === "elevenlabs:custom" ? customVoiceId : "", voiceTone, speed, volume, sourceAudioVolume, audioAssetIds, audioAssetTracks: audioTrackSettings.map(item => ({ startSeconds: item.startSeconds.trim() === "" ? null : Number(item.startSeconds), volume: item.volume })), logoAssetId,
           logoWidth, logoX, logoY, aspectRatio: aspect, outputSize: Number(resolution),
           subtitleFontSize: subtitleSize, subtitlePosition: subtitleY,
           watermark, watermarkSize, watermarkX, watermarkY, blurMasks: blurMasks.map(({ x, y, width, height }) => ({ x, y, width, height }))
@@ -270,8 +271,19 @@ export default function AIRecapTimelineStudio() {
 
     <section style={panel}>
       {sectionTitle("02", "Narration & Subtitle", "Narration အသံ၊ Speed၊ Volume နဲ့ စာတန်းကို ချိန်ညှိပါ")}
-      <label className="cv-upload-zone cv-subtitle-upload"><AudioLines size={20}/><strong>Upload narration audio (MP3 / WAV / M4A)</strong><span>ဖိုင်များစွာရွေးနိုင်ပြီး ရွေးထားသည့်အစဉ်အတိုင်း Export ထုတ်ပါမယ်</span><input type="file" accept="audio/mpeg,audio/mp3,audio/wav,audio/x-wav,audio/mp4,audio/m4a,.mp3,.wav,.m4a,.aac" multiple onChange={e => setNarrationAudioFiles(Array.from(e.target.files || []))}/></label>
-      {narrationAudioFiles.length > 0 && <p className="cv-tool-note">{narrationAudioFiles.length} audio files selected · {narrationAudioFiles.map(x => x.name).join(" → ")}</p>}
+      <label className="cv-upload-zone cv-subtitle-upload"><AudioLines size={20}/><strong>Upload narration audio (MP3 / WAV / M4A)</strong><span>ဖိုင်များစွာရွေးနိုင်ပြီး ရွေးထားသည့်အစဉ်အတိုင်း Export ထုတ်ပါမယ်</span><input type="file" accept="audio/mpeg,audio/mp3,audio/wav,audio/x-wav,audio/mp4,audio/m4a,.mp3,.wav,.m4a,.aac" multiple onChange={e => { const files = Array.from(e.target.files || []); setNarrationAudioFiles(files); setAudioTrackSettings(files.map(() => ({ startSeconds: "", volume: 1 }))); }}/></label>
+      {narrationAudioFiles.length > 0 && <p className="cv-tool-note">{narrationAudioFiles.length} audio files selected · {narrationAudioFiles.map(x => x.name).join(" → ")}</p>
+      {narrationAudioFiles.length > 0 && <div style={{ marginTop: 10, padding: 12, border: "1px solid #ffffff20", borderRadius: 10 }}>
+        <strong style={{ fontSize: 12 }}>Independent Audio Timeline</strong>
+        <p className="cv-tool-note">Start Time ကို အလွတ်ထားလျှင် ယခင်ဖိုင်ပြီးဆုံးချိန်မှ အလိုအလျောက် ဆက်မည်။ တူညီသော Start Time ထည့်လျှင် အသံများ ထပ်ဖွင့်မည်။ Volume ကို Track တစ်ခုချင်းစီ ချိန်နိုင်သည်။</p>
+        {narrationAudioFiles.map((track, index) => {
+          const setting = audioTrackSettings[index] || { startSeconds: "", volume: 1 };
+          return <div key={index} style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) minmax(100px,0.7fr)", gap: 8, alignItems: "end", padding: "10px 0", borderTop: "1px solid #ffffff14" }}>
+            <div style={{ minWidth: 0 }}><strong style={{ display: "block", fontSize: 11, overflowWrap: "anywhere" }}>Track {index + 1} · {track.name}</strong><label className="cv-field-label">Start Time (seconds)<input style={field} type="number" min="0" max="3600" step="0.1" placeholder="Auto / sequential" value={setting.startSeconds} onChange={e => setAudioTrackSettings(items => items.map((item, i) => i === index ? { ...item, startSeconds: e.target.value } : item))}/></label></div>
+            <label className="cv-field-label">Track Volume · {Math.round(setting.volume * 100)}%<input style={field} type="range" min="0" max="2" step="0.05" value={setting.volume} onChange={e => setAudioTrackSettings(items => items.map((item, i) => i === index ? { ...item, volume: Number(e.target.value) } : item))}/></label>
+          </div>;
+        })}
+      </div>}}
       <label className="cv-field-label">မြန်မာဇာတ်ကြောင်းစာသား</label>
       <textarea className="cv-script-editor" value={narration} onChange={e => { setNarration(e.target.value); setSubtitleCues([]); }} placeholder="ဇာတ်ကြောင်းစာသားကို ဒီမှာထည့်ပါ။" />
       <label className="cv-upload-zone cv-subtitle-upload"><Subtitles size={20}/><strong>Import TXT / SRT / VTT</strong><span>Subtitle သို့မဟုတ် Narration Script ထည့်ပါ</span><input type="file" accept=".txt,.srt,.vtt,text/plain,text/vtt,application/x-subrip" onChange={e => {
