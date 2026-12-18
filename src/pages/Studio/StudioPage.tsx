@@ -104,7 +104,6 @@ export default function StudioPage() {
   const [asrProgress, setAsrProgress] = useState(0);
   const [asrStage, setAsrStage] = useState("");
   const [asrResults, setAsrResults] = useState<{ text: string; startMs: number; endMs: number; confidence: number | null; verification?: string }[]>([]);
-  const [asrSelectedIndices, setAsrSelectedIndices] = useState<number[]>([]);
   const [asrMessage, setAsrMessage] = useState("");
   const [combinedSelectedKeys, setCombinedSelectedKeys] = useState<string[]>([]);
   const combinedCandidates = useMemo(() => {
@@ -207,7 +206,6 @@ export default function StudioPage() {
         setAsrProgress(Number(data.job.progress || 0)); setAsrStage(data.job.stage || "processing");
         if (data.job.status === "completed") {
           setAsrResults(data.job.transcription?.segments || []);
-          setAsrSelectedIndices([]);
           const count = Number(data.job.transcription?.candidateSegments ?? data.job.transcription?.segments?.length ?? 0);
           const accepted = Number(data.job.transcription?.acceptedSegments || 0);
           const review = Number(data.job.transcription?.reviewSegments || 0);
@@ -347,49 +345,6 @@ export default function StudioPage() {
     addVerifiedOriginalLinesToSource(selected);
     setCombinedSelectedKeys([]);
     setSourceStatusMessage(`OCR + ASR ပေါင်းစပ်ပြီး အတည်ပြုရွေးထားသော ${selected.length} ကြောင်းကို အချိန်အစဉ်အတိုင်း Step 02 ထဲ ထည့်ပြီးပါပြီ။`);
-  }
-
-  async function extractVideoOcr() {
-    if (!uploadedVideo) { setOcrMessage("Upload a video to the server first."); return; }
-    setOcrBusy(true); setOcrProgress(0); setOcrStage("queued"); setOcrMessage(""); setOcrResults([]);
-    try {
-      const response = await fetch(`/api/videos/${uploadedVideo.id}/ocr`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ intervalSeconds: 1 }) });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Subtitle OCR failed.");
-      setOcrJobId(data.job.id); setOcrMessage("OCR started. Live progress is shown below.");
-    } catch (error) {
-      setOcrMessage(error instanceof Error ? error.message : "Could not extract subtitles from this video.");
-      setOcrBusy(false);
-    }
-  }
-
-  function addOcrTextToOriginalSource() {
-    addVerifiedOriginalLinesToSource(ocrResults.map(item => item.text));
-    setOcrMessage("ရှင်းလင်းပြီးသား OCR မူရင်းစာသားကို Step 02 သို့ ထည့်ပြီးပါပြီ။");
-  }
-
-
-  async function transcribeVideoAudio() {
-    if (!uploadedVideo) { setAsrMessage("Upload a video to the server first."); return; }
-    setAsrBusy(true); setAsrProgress(0); setAsrStage("queued"); setAsrMessage("Starting server-side ASR..."); setAsrResults([]);
-    try {
-      const response = await fetch(`/api/videos/${uploadedVideo.id}/asr`, { method: "POST" });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Could not start speech transcription.");
-      setAsrJobId(data.job.id);
-      setAsrMessage("ASR is processing on the server. Results will appear here automatically.");
-    } catch (error) {
-      setAsrMessage(error instanceof Error ? error.message : "Could not start speech transcription.");
-      setAsrBusy(false);
-    }
-  }
-
-  function addAsrTextToOriginalSource() {
-    const selected = asrResults.filter((_, index) => asrSelectedIndices.includes(index)).map(item => item.text);
-    if (!selected.length) { setAsrMessage("မူရင်းအသံနဲ့ တိုက်စစ်ပြီး မှန်ကန်ကြောင်း အတည်ပြုထားတဲ့ စာကြောင်းတွေကို အရင်ရွေးပါ။"); return; }
-    addVerifiedOriginalLinesToSource(selected);
-    setAsrSelectedIndices([]);
-    setAsrMessage("အတည်ပြုထားတဲ့ ASR မူရင်းစာသားကို Step 02 သို့ ထည့်ပြီးပါပြီ။");
   }
 
   function getOriginalLines() {
@@ -685,9 +640,9 @@ Return ONLY valid JSON in this exact structure: {"translations":[{"id":1,"text":
         <button className="cv-button cv-button--primary" onClick={extractVideoSources} disabled={!uploadedVideo || ocrBusy || asrBusy}><FileText size={15}/><Video size={15}/>{ocrBusy || asrBusy ? "OCR + ASR ပေါင်းစပ်ထုတ်ယူနေသည်..." : "OCR + ASR ကို အလိုအလျောက် ပေါင်းထုတ်မည်"}</button>
       </div>
       {(ocrBusy || asrBusy) && <div className="cv-transfer-progress" role="status">
-        {ocrBusy && <div><span>OCR · ၀.၅ စက္ကန့်ခြား Video စာတန်းဖတ်ခြင်း</span><strong>{ocrProgress}%</strong></div>}
+        {ocrBusy && <div><span>OCR · {ocrStage === "recognizing" ? "စာတန်းဖတ်နေသည်" : ocrStage === "extracting-frames" ? "Frame ထုတ်နေသည်" : "စတင်နေသည်"} · ၀.၅ စက္ကန့်ခြား</span><strong>{ocrProgress}%</strong></div>}
         {ocrBusy && <progress max="100" value={ocrProgress}/>}
-        {asrBusy && <div><span>ASR · မူရင်းအသံ စကားပြောစာသားထုတ်ခြင်း</span><strong>{asrProgress}%</strong></div>}
+        {asrBusy && <div><span>ASR · {asrStage === "transcribing" ? "စကားပြောစာသားထုတ်နေသည်" : asrStage === "extracting-audio" ? "အသံပြင်ဆင်နေသည်" : "စတင်နေသည်"}</span><strong>{asrProgress}%</strong></div>}
         {asrBusy && <progress max="100" value={asrProgress}/>}
       </div>}
       {(ocrMessage || asrMessage) && <p className="cv-import-message" role="status">{ocrMessage} {asrMessage}</p>}
