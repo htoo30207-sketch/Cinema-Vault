@@ -1275,7 +1275,7 @@ app.post("/api/videos/:videoId/ocr", async (req, res) => {
   const video = videos.get(req.params.videoId);
   if (!video) return res.status(404).json({ error: "Uploaded video not found." });
   const interval = Number(req.body?.intervalSeconds ?? 1);
-  if (!Number.isInteger(interval) || interval < 1 || interval > 10) return res.status(400).json({ error: "OCR sampling interval must be between 1 and 10 seconds." });
+  if (!Number.isFinite(interval) || interval < 0.5 || interval > 10) return res.status(400).json({ error: "OCR sampling interval must be between 0.5 and 10 seconds." });
   try {
     await ensureVideoAvailable(video);
     const job = { id: randomUUID(), videoId: video.id, task: "ocr", status: "processing", progress: 0, stage: "queued", processedFrames: 0, totalFrames: 0, createdAt: Date.now() };
