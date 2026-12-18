@@ -1825,16 +1825,13 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     if (sourceHasAudio && sourceAudioVolume > 0) {
       filterParts.push("[0:a:0]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=" + sourceAudioVolume.toFixed(2) + "[original]");
       filterParts.push("[original][narration]sidechaincompress=threshold=0.025:ratio=8:attack=20:release=350[ducked]");
-      filterParts.push("[ducked][narration]amix=inputs=2:duration=longest:dropout_transition=2:normalize=0,alimiter=limit=0.95[aout]");
+      filterParts.push("[ducked][narration]amix=inputs=2:duration=longest:dropout_transition=2:normalize=0,alimiter=limit=0.95,apad=whole_dur=" + outputDuration.toFixed(3) + ",atrim=duration=" + outputDuration.toFixed(3) + "[aout]");
     } else {
-      filterParts.push("[narration]alimiter=limit=0.95[aout]");
+      filterParts.push("[narration]alimiter=limit=0.95,apad=whole_dur=" + outputDuration.toFixed(3) + ",atrim=duration=" + outputDuration.toFixed(3) + "[aout]");
     }
     const finalFilterGraph = joinFilterGraph(filterParts);
     console.info("[recap-export] Validated FFmpeg filter graph", jobId, "filters", filterParts.length, "hasEmptyComponent", false);
     finalArgs.push("-filter_complex", finalFilterGraph, "-map", "[vout]", "-map", "[aout]");
-    // Keep the audio stream alive for the complete rendered video duration.
-    // This prevents the MP4 from ending with a shorter audio stream when the video is padded.
-    finalArgs.push("-af", "apad=whole_dur=" + outputDuration.toFixed(3) + ",atrim=duration=" + outputDuration.toFixed(3));
     finalArgs.push(
       "-c:v", "libx264", "-preset", "ultrafast", "-threads", "0", "-crf", "23", "-pix_fmt", "yuv420p",
       "-c:a", "aac", "-b:a", "160k", "-t", String(outputDuration),
