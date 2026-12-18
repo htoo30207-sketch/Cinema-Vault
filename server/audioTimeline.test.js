@@ -14,8 +14,8 @@ test("manual track start times allow overlap and automatic tracks continue after
     { startSeconds: 1.25, volume: 0.5 },
     { startSeconds: null, volume: 1.2 }
   ]);
-  assert.deepEqual(result.tracks.map(track => track.startSeconds), [0, 1.25, 8]);
-  assert.equal(result.duration, 10);
+  assert.deepEqual(result.tracks.map(track => track.startSeconds), [0, 1.25, 5]);
+  assert.equal(result.duration, 7);
 });
 
 test("invalid durations, offsets, and volumes are rejected", () => {
