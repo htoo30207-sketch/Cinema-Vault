@@ -10,6 +10,7 @@ import { extractClearSubtitleText } from "./server/videoOcr.js";
 import { transcribeClearSpeech } from "./server/audioAsr.js";
 import { joinFilterChain, joinFilterGraph } from "./server/ffmpegFilters.js";
 import { buildAudioTrackTimeline } from "./server/audioTimeline.js";
+import { buildSubtitleTimingsFromAudioTracks } from "./server/subtitleTiming.js";
 
 const app = express();
 const PORT = Number(process.env.PORT || 10000);
@@ -1726,22 +1727,12 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       // When there is exactly one uploaded narration file per subtitle cue,
       // use each measured audio track's real timeline rather than estimating
       // caption timing from character counts.
-      if (preparedTracks.length === subtitles.length) {
-        let previousEndMs = -1;
-        let tracksAreSequential = true;
-        const cueTimings = preparedTracks.map((track, index) => {
-          const startMs = Math.round(track.startSeconds * 1000);
-          const endMs = Math.round(track.endSeconds * 1000);
-          if (startMs < previousEndMs - 50 || endMs <= startMs) tracksAreSequential = false;
-          previousEndMs = endMs;
-          return { startMs, endMs, text: subtitles[index].text };
-        });
-        if (tracksAreSequential) {
-          alignedSubtitles.push(...cueTimings);
-          perCueAudioTracks = true;
-          console.info("[recap-export] Subtitle cues aligned to individual uploaded narration tracks", jobId,
-            "cues", cueTimings.length, "duration", narrationDuration.toFixed(3), "seconds");
-        }
+      const cueTimings = buildSubtitleTimingsFromAudioTracks(subtitles, preparedTracks);
+      if (cueTimings) {
+        alignedSubtitles.push(...cueTimings);
+        perCueAudioTracks = true;
+        console.info("[recap-export] Subtitle cues aligned to individual uploaded narration tracks", jobId,
+          "cues", cueTimings.length, "duration", narrationDuration.toFixed(3), "seconds");
       }
       if (!perCueAudioTracks) {
         const totalWeight = subtitles.reduce((sum, cue) => sum + Math.max(1, Array.from(cue.text).length), 0);
