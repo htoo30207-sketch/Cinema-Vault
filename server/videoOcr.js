@@ -8,11 +8,11 @@ const PROVIDER = process.env.GEMINI_API_KEY ? "Gemini" : process.env.GROQ_API_KE
 const MODEL = PROVIDER === "Gemini" ? (process.env.GEMINI_OCR_MODEL || "gemini-3.5-flash-lite") : PROVIDER === "Groq" ? (process.env.GROQ_OCR_MODEL || "qwen/qwen3.8-27b") : (process.env.OPENAI_OCR_MODEL || "gpt-4o");
 const API_URL = PROVIDER === "Gemini" ? "https://generativelanguage.googleapis.com/v1beta/models/" + MODEL + ":generateContent" : PROVIDER === "Groq" ? "https://api.groq.com/openai/v1/chat/completions" : "https://api.openai.com/v1/responses";
 const MAX_FRAMES = 1200;
-const FRAMES_PER_REQUEST = PROVIDER === "Groq" ? 3 : 4;
+const FRAMES_PER_REQUEST = PROVIDER === "Groq" ? 1 : 4;
 // Groq's free vision tier has a low input-token-per-minute ceiling. A single
 // 1024px frame can consume roughly 2k tokens, so pace requests to stay below
 // the common 7k TPM limit instead of exhausting all retries in a burst.
-const GROQ_REQUEST_INTERVAL_MS = Math.max(10000, Number(process.env.GROQ_OCR_MIN_INTERVAL_MS) || 22000);
+const GROQ_REQUEST_INTERVAL_MS = Math.max(10000, Number(process.env.GROQ_OCR_MIN_INTERVAL_MS) || 19000);
 let lastGroqRequestAt = 0;
 let groqRateLimitedUntil = 0;
 async function waitForGroqRequestSlot() {
@@ -332,7 +332,7 @@ export async function extractClearSubtitleText(videoPath, intervalSeconds = 1, o
       minimumConfirmations: 2,
       reviewRequired: true,
       elapsedSeconds: Math.round((Date.now() - startedAt) / 1000),
-      note: "Only clearly read subtitle text repeated in at least two adjacent sampled frames is returned. One-frame, uncertain, blurred, or unreadable text is excluded. Near-identical duplicate observations within three sampling intervals are merged; later reappearances are retained. Groq requests are batched in groups of three to reduce request overhead while staying below the configured free-tier pacing; manually review all extracted text."
+      note: "Only clearly read subtitle text repeated in at least two adjacent sampled frames is returned. One-frame, uncertain, blurred, or unreadable text is excluded. Near-identical duplicate observations within three sampling intervals are merged; later reappearances are retained. Groq requests retain one-frame pacing to avoid exceeding the free-tier token budget; manually review all extracted text."
     };
   } catch (error) {
     console.error("[" + PROVIDER + " OCR] Subtitle extraction failed:", error.message || error);
