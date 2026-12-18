@@ -60,6 +60,8 @@ export default function StudioPage() {
   const [chatGptImportMessage, setChatGptImportMessage] = useState("");
   const [ttsGenerating, setTtsGenerating] = useState(false);
   const [ttsVoice, setTtsVoice] = useState("my-MM-ThihaNeural");
+  const [elevenLabsVoices, setElevenLabsVoices] = useState<{ id: string; name: string }[]>([]);
+  const [elevenLabsVoiceMessage, setElevenLabsVoiceMessage] = useState("");
   const [ttsUrl, setTtsUrl] = useState("");
   const [ttsImportedFileName, setTtsImportedFileName] = useState("");
   const [ttsMessage, setTtsMessage] = useState("");
@@ -76,6 +78,21 @@ export default function StudioPage() {
   const [asrResults, setAsrResults] = useState<{ text: string; startMs: number; endMs: number; confidence: number | null; verification?: string }[]>([]);
   const [asrSelectedIndices, setAsrSelectedIndices] = useState<number[]>([]);
   const [asrMessage, setAsrMessage] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/tts/voices", { cache: "no-store" })
+      .then(async response => {
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "ElevenLabs Free is not configured yet.");
+        if (active) {
+          setElevenLabsVoices(Array.isArray(data.voices) ? data.voices : []);
+          setElevenLabsVoiceMessage(Array.isArray(data.voices) && data.voices.length ? "" : "ElevenLabs Free voice မတွေ့ပါ။");
+        }
+      })
+      .catch(error => { if (active) setElevenLabsVoiceMessage(error instanceof Error ? error.message : "ElevenLabs voice list မရပါ။"); });
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     try {
@@ -419,7 +436,7 @@ export default function StudioPage() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "TTS generation failed.");
       setTtsUrl(data.audio.url);
-      setTtsMessage((ttsVoice === "my-MM-ThihaNeural" ? "Thiha" : "Giusepp") + " voice audio generated successfully.");
+      setTtsMessage((ttsVoice === "my-MM-ThihaNeural" ? "Thiha" : ttsVoice === "it-IT-GiuseppeMultilingualNeural" ? "Giusepp" : "ElevenLabs Free") + " voice audio generated successfully.");
     } catch (error) {
       setTtsMessage(error instanceof Error ? error.message : "Could not generate Thiha audio. Check the server.");
     } finally { setTtsGenerating(false); }
@@ -601,13 +618,15 @@ export default function StudioPage() {
     </section>
 
     <section className="cv-studio-panel">
-      <div className="cv-studio-step"><span>06</span><div><h2>Burmese voice narration</h2><p>Choose a voice and generate speech with Microsoft Edge TTS</p></div></div>
+      <div className="cv-studio-step"><span>06</span><div><h2>Burmese voice narration</h2><p>Choose Thiha, Giusepp, or an ElevenLabs Free Burmese voice</p></div></div>
       <label className="cv-field-label" htmlFor="cv-tts-voice-select">Narration voice</label>
       <select id="cv-tts-voice-select" className="cv-field" value={ttsVoice} onChange={event => setTtsVoice(event.target.value)}>
         <option value="my-MM-ThihaNeural">Thiha · my-MM-ThihaNeural (Default)</option>
         <option value="it-IT-GiuseppeMultilingualNeural">Giusepp · it-IT-GiuseppeMultilingualNeural</option>
+        {elevenLabsVoices.length > 0 && <optgroup label="ElevenLabs Free · Eleven v4">{elevenLabsVoices.map(voice => <option key={voice.id} value={`elevenlabs:${voice.id}`}>{voice.name} · Burmese capable</option>)}</optgroup>}
       </select>
-      <div className="cv-tts-voice"><strong>{ttsVoice}</strong><span>{ttsVoice === "my-MM-ThihaNeural" ? "Thiha · Myanmar Burmese" : "Giusepp · Multilingual Neural"}</span></div>
+      <div className="cv-tts-voice"><strong>{ttsVoice.startsWith("elevenlabs:") ? elevenLabsVoices.find(voice => `elevenlabs:${voice.id}` === ttsVoice)?.name || "ElevenLabs Free" : ttsVoice}</strong><span>{ttsVoice === "my-MM-ThihaNeural" ? "Thiha · Myanmar Burmese" : ttsVoice === "it-IT-GiuseppeMultilingualNeural" ? "Giusepp · Multilingual Neural" : "ElevenLabs · Eleven v4 · Burmese"}</span></div>
+      {elevenLabsVoiceMessage && <p className="cv-tool-note">{elevenLabsVoiceMessage} <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noreferrer">Get Free API Key</a></p>}
       <p className="cv-tool-note">Generate audio from the current script. For reliable processing, each request supports up to 5,000 characters. Split longer scripts into chunks first.</p>
       <div className="cv-tool-actions">
         <a className="cv-button cv-button--secondary" href="https://crikk.com/generate-audio" target="_blank" rel="noreferrer">Crikk Free မှာ အသံထုတ်ရန်</a>
@@ -616,9 +635,9 @@ export default function StudioPage() {
         <Upload size={20}/><strong>Crikk မှ Download လုပ်ထားသော MP3 ကို ထည့်ရန်</strong><span>MP3, WAV, M4A, OGG, AAC · Free web workflow</span>
         <input type="file" accept="audio/*,.mp3,.wav,.m4a,.ogg,.aac" onChange={event => importCrikkAudio(event.target.files?.[0])}/>
       </label>
-      <p className="cv-tool-note">Crikk Free အကောင့်တွင် API မပါသောကြောင့် ဒီနည်းသည် ဝဘ်ဆိုက်မှ အသံထုတ်ပြီး MP3 ကို ကိုယ်တိုင်ပြန်ထည့်သည့်နည်းဖြစ်သည်။ အသံဖိုင်ကို လက်ရှိ browser ထဲတွင်သာ preview/download လုပ်နိုင်သည်။</p>
+      <p className="cv-tool-note">ElevenLabs Free မှာ တစ်လ ၁၀,၀၀၀ Credits ရရှိပါတယ်။ API အသုံးပြုရန် Free account ဖွင့်ပြီး API Key ကို Railway Variables ထဲမှာ ELEVENLABS_API_KEY အမည်နဲ့ ကိုယ်တိုင်ထည့်ပါ။ API Key ကို ဒီစာမျက်နှာထဲ မထည့်ပါနှင့်။</p>
       <div className="cv-tool-actions">
-        <button className="cv-button cv-button--primary" onClick={generateThihaTts} disabled={!script.trim() || ttsGenerating}><Video size={15}/>{ttsGenerating ? "Generating audio..." : `Generate ${ttsVoice === "my-MM-ThihaNeural" ? "Thiha" : "Giusepp"} voice`}</button>
+        <button className="cv-button cv-button--primary" onClick={generateThihaTts} disabled={!script.trim() || ttsGenerating}><Video size={15}/>{ttsGenerating ? "Generating audio..." : `Generate ${ttsVoice === "my-MM-ThihaNeural" ? "Thiha" : ttsVoice === "it-IT-GiuseppeMultilingualNeural" ? "Giusepp" : "ElevenLabs"} voice`}</button>
         {ttsUrl && <a className="cv-button cv-button--secondary cv-tts-download" href={ttsUrl} download={ttsImportedFileName || (ttsVoice === "my-MM-ThihaNeural" ? "thiha-narration.mp3" : "giusepp-narration.mp3")}><Download size={15}/> Download MP3</a>}
       </div>
       {ttsUrl && <audio className="cv-tts-player" controls preload="none" src={ttsUrl}>Your browser does not support audio playback.</audio>}
