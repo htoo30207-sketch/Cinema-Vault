@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { Link } from "react-router-dom";
 import { ArrowDown, ArrowUp, Download, Film, Plus, Scissors, Subtitles, Trash2, Upload, WandSparkles } from "lucide-react";
 import { parseSubtitleFile, type SubtitleCue } from "../../utils/subtitleParser";
@@ -18,9 +18,9 @@ function splitScript(value: string): SubtitleCue[] {
   return sentences.map((text, i) => ({ id: i + 1, startMs: 0, endMs: 0, text }));
 }
 
-const panel: React.CSSProperties = { margin: "16px 0", padding: 18, borderRadius: 16, border: "1px solid #ffffff18", background: "#12141d" };
-const field: React.CSSProperties = { width: "100%", minWidth: 0, minHeight: 42, padding: "9px 11px", borderRadius: 9, border: "1px solid #ffffff24", background: "#090b12", color: "#f5f5f7", fontSize: 12 };
-const button: React.CSSProperties = { display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 7, minHeight: 40, padding: "9px 13px", border: 0, borderRadius: 9, background: "#e83e53", color: "white", fontWeight: 700, fontSize: 11 };
+const panel: CSSProperties = { margin: "16px 0", padding: 18, borderRadius: 16, border: "1px solid #ffffff18", background: "#12141d" };
+const field: CSSProperties = { width: "100%", minWidth: 0, minHeight: 42, padding: "9px 11px", borderRadius: 9, border: "1px solid #ffffff24", background: "#090b12", color: "#f5f5f7", fontSize: 12 };
+const button: CSSProperties = { display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 7, minHeight: 40, padding: "9px 13px", border: 0, borderRadius: 9, background: "#e83e53", color: "white", fontWeight: 700, fontSize: 11 };
 
 export default function AIRecapTimelineStudio() {
   const [file, setFile] = useState<File | null>(null);
@@ -134,7 +134,7 @@ export default function AIRecapTimelineStudio() {
     });
   }
 
-  function dragOverlay(event: React.PointerEvent<HTMLDivElement>, target: "subtitle" | "watermark") {
+  function dragOverlay(event: ReactPointerEvent<HTMLDivElement>, target: "subtitle" | "watermark") {
     const element = previewRef.current;
     if (!element) return;
     event.currentTarget.setPointerCapture(event.pointerId);
