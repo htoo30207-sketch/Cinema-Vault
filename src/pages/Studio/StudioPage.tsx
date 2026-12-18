@@ -360,7 +360,7 @@ export default function StudioPage() {
         }
         return value;
       });
-      setScript(output.join("\\n"));
+      setScript(output.join("\n"));
       setSubtitleCues([]);
       setChatGptImportMessage(`အောင်မြင်ပါပြီ။ မူရင်း ${originalLines.length} ကြောင်းလုံးကို ID အစီအစဉ်အတိုင်း ထည့်သွင်းပြီးပါပြီ။ မူရင်း Script ကို မပြောင်းထားပါ။`);
     } catch (error) {
@@ -386,7 +386,7 @@ export default function StudioPage() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "အခမဲ့ AI ဘာသာပြန်မှု မအောင်မြင်ပါ။");
       if (typeof data.translatedText !== "string" || !data.translatedText.trim()) throw new Error("ဘာသာပြန်စာသား မရရှိပါ။");
-      const translatedLines = data.translatedText.trim().split(/\\r?\\n/).filter((line: string) => line.trim());
+      const translatedLines = data.translatedText.trim().split(/\r?\n/).filter((line: string) => line.trim());
       const expectedCount = Number(data.sourceLineCount);
       const translatedCount = Number(data.translatedLineCount);
       if (!Number.isInteger(expectedCount) || !Number.isInteger(translatedCount) ||
