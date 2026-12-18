@@ -1822,6 +1822,54 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     // Never stretch the whole movie to fit narration: that would move every scene
     // away from its imported subtitle timestamp.
     const videoStretchFactor = hasTimedSubtitleCues ? 1 : outputDuration / totalDuration;
+    // For imported SRT/VTT, retime each source-scene interval to the measured
+    // duration of its matching generated narration cue. Cue starts remain fixed;
+    // the video inside each cue is sped up/slowed down independently, while the
+    // silent gaps between cues are time-mapped linearly back to the next cue.
+    // Keep the legacy path for uploaded narration tracks and when source audio
+    // is intentionally retained, because those tracks do not have per-cue timing.
+    let perSceneVideoTimingFilter = null;
+    if (hasTimedSubtitleCues && !narrationAudioAssets.length && sourceAudioVolume <= 0 &&
+        alignedSubtitles.length === subtitles.length) {
+      const timingPoints = [{ source: 0, target: 0 }];
+      for (let index = 0; index < subtitles.length; index += 1) {
+        timingPoints.push(
+          { source: subtitles[index].startMs / 1000, target: alignedSubtitles[index].startMs / 1000 },
+          { source: subtitles[index].endMs / 1000, target: alignedSubtitles[index].endMs / 1000 }
+        );
+      }
+      timingPoints.push({ source: totalDuration, target: totalDuration });
+      timingPoints.sort((a, b) => a.source - b.source);
+      const points = [];
+      let validTiming = true;
+      for (const point of timingPoints) {
+        const previous = points[points.length - 1];
+        if (previous && Math.abs(point.source - previous.source) < 0.001) {
+          if (Math.abs(point.target - previous.target) > 0.05) validTiming = false;
+          continue;
+        }
+        if (previous && (point.target <= previous.target || point.source <= previous.source)) {
+          validTiming = false;
+          break;
+        }
+        points.push(point);
+      }
+      if (validTiming && points.length >= 2) {
+        let expression = points[points.length - 1].target.toFixed(6);
+        for (let index = points.length - 2; index >= 0; index -= 1) {
+          const from = points[index];
+          const to = points[index + 1];
+          const slope = (to.target - from.target) / (to.source - from.source);
+          const mapped = "(" + from.target.toFixed(6) + "+(T-" + from.source.toFixed(6) + ")*" + slope.toFixed(8) + ")";
+          expression = "if(lt(T," + to.source.toFixed(6) + ")," + mapped + "," + expression + ")";
+        }
+        perSceneVideoTimingFilter = "setpts=PTS-STARTPTS,setpts='" + expression + "/TB'";
+        console.info("[recap-export] Enabled per-scene video retiming from measured narration cue durations", jobId,
+          "timing points", points.length, "scene cues", subtitles.length);
+      } else {
+        console.warn("[recap-export] Per-scene retiming skipped because imported cue intervals overlap or cannot form a monotonic timeline", jobId);
+      }
+    }
     const sourceAudioTempoFilters = [];
     let sourceAudioTempo = 1 / videoStretchFactor;
     while (sourceAudioTempo < 0.5) {
@@ -1889,7 +1937,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       "scale=" + outputWidth + ":" + outputHeight + ":force_original_aspect_ratio=increase",
       "crop=" + outputWidth + ":" + outputHeight,
       "fps=30",
-      "setpts=PTS*" + videoStretchFactor.toFixed(8)
+      ...(perSceneVideoTimingFilter ? [perSceneVideoTimingFilter] : ["setpts=PTS*" + videoStretchFactor.toFixed(8)])
     ];
     const safeWatermark = watermark.replace(/\\/g, "\\\\").replace(/:/g, "\\:").replace(/'/g, "\\'").replace(/%/g, "\\%").replace(/,/g, "\\,");
     const watermarkYExpression = "h-text_h-h*" + (watermarkY / 100).toFixed(3);
