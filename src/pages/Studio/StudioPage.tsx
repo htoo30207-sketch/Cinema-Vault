@@ -162,6 +162,7 @@ export default function StudioPage() {
   const [videoDuration, setVideoDuration] = useState(0);
   const [subtitleCues, setSubtitleCues] = useState<SubtitleCue[]>([]);
   const [subtitleMessage, setSubtitleMessage] = useState("");
+  const [subtitlePasteText, setSubtitlePasteText] = useState("");
   const [copied, setCopied] = useState(false);
   const [savedProjects, setSavedProjects] = useState<SavedProject[]>([]);
   const [projectMessage, setProjectMessage] = useState("");
@@ -652,6 +653,16 @@ export default function StudioPage() {
     reader.readAsText(file);
   }
 
+  function handlePastedSubtitleText(value: string) {
+    if (value.length > 70000) { setSubtitleMessage("စာသား ၇၀,၀၀၀ လုံးထက် မကျော်ရပါ။"); return; }
+    const cues = parseSubtitleFile(value);
+    if (!cues.length) { setSubtitleMessage("မှန်ကန်သော SRT/VTT အချိန်အမှတ်ပါ စာသားကို ကူးထည့်ပါ။"); return; }
+    setSubtitleCues(cues);
+    setSourceText(cues.map(cue => cue.text).join("\n"));
+    setChatGptTranslationText("");
+    setSubtitleMessage(`ကူးထည့်ထားသော မူရင်းစာတန်း ${cues.length} ကြောင်းကို Timing နှင့်အတူ ထည့်သွင်းပြီးပါပြီ။`);
+  }
+
   async function copyScript() {
     try {
       await navigator.clipboard.writeText(script);
@@ -710,6 +721,9 @@ export default function StudioPage() {
         <Subtitles size={22}/><strong>Choose subtitle file</strong><span>.srt or .vtt · maximum 5 MB</span>
         <input type="file" accept=".srt,.vtt,text/vtt,application/x-subrip" onChange={e => handleSubtitleFile(e.target.files?.[0])}/>
       </label>
+      <label className="cv-field-label" htmlFor="cv-subtitle-paste">သို့မဟုတ် SRT/VTT စာသားကို ဒီမှာ ကူးထည့်ပါ (အများဆုံး ၇၀,၀၀၀ လုံး)</label>
+      <textarea id="cv-subtitle-paste" className="cv-script-editor" maxLength={70000} rows={7} placeholder="SRT/VTT စာသားကို ဒီမှာ Paste လုပ်ပါ..." value={subtitlePasteText} onChange={e => setSubtitlePasteText(e.target.value)}/>
+      <div className="cv-tool-actions"><button className="cv-button cv-button--secondary" type="button" onClick={() => handlePastedSubtitleText(subtitlePasteText)} disabled={!subtitlePasteText.trim()}>Paste လုပ်ထားသော Subtitle ကို ထည့်မည်</button></div>
       {subtitleMessage && <p className="cv-import-message" role="status">{subtitleMessage}</p>}
 
       <div className="cv-tool-actions">
