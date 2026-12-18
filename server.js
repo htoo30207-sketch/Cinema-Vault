@@ -1653,9 +1653,6 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       });
       console.info("[recap-export] Joined uploaded narration tracks", jobId, "tracks", audioAssets.length, "duration", narrationDuration.toFixed(3));
     } else {
-      const audioCuePaths = [];
-      const alignedSubtitles = [];
-      let narrationOffsetMs = 0;
       for (let index = 0; index < subtitles.length; index += 1) {
         const cue = subtitles[index];
         const cueMp3 = path.join(OUTPUT_DIR, jobId + "-voice-" + String(index + 1).padStart(3, "0") + ".mp3");
@@ -1719,9 +1716,8 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       narrationDuration = narrationOffsetMs / 1000;
     }
 
-    if (narrationDuration > totalDuration + 0.25) {
-      throw new Error("Thiha narration is " + narrationDuration.toFixed(1) + " seconds, but the selected video timeline is only " + totalDuration.toFixed(1) + " seconds. Add more video duration or shorten the narration so the voice is not cut off.");
-    }
+    const outputDuration = Math.max(totalDuration, narrationDuration);
+    if (narrationDuration > totalDuration + 0.25) console.info("[recap-export] Extending final video to preserve the complete narration", jobId, "video", totalDuration.toFixed(3), "audio", narrationDuration.toFixed(3));
     const minimumVoiceCoverage = Number(process.env.RECAP_MIN_VOICE_COVERAGE) || 0.75;
     const voiceCoverage = narrationDuration / totalDuration;
     console.info("[recap-export] Thiha narration coverage", jobId, "voice seconds", narrationDuration.toFixed(3), "timeline seconds", totalDuration.toFixed(3), "coverage", (voiceCoverage * 100).toFixed(1) + "%", "minimum", (minimumVoiceCoverage * 100).toFixed(1) + "%");
@@ -1743,17 +1739,19 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     await writeFile(subtitlePath, "\uFEFF" + srt, "utf8");
     tempFiles.push(subtitlePath);
 
-    await writeFile(narrationConcatPath, audioCuePaths.map(file => "file '" + file.replace(/'/g, "'\\''") + "'").join("\n") + "\n", "utf8");
-    tempFiles.push(narrationConcatPath);
-    await enqueueProcessing(() => run("ffmpeg", [
-      "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
-      "-f", "concat", "-safe", "0", "-i", narrationConcatPath,
-      "-c:a", "pcm_s16le", narrationPath
-    ]));
-    tempFiles.push(narrationPath);
-    const joinedAudioDuration = Number(await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", narrationPath]));
-    if (!Number.isFinite(joinedAudioDuration) || Math.abs(joinedAudioDuration - narrationDuration) > 0.15) {
-      throw new Error("Thiha audio alignment check failed: generated voice duration and subtitle timeline differ.");
+    if (!audioAssets.length) {
+      await writeFile(narrationConcatPath, audioCuePaths.map(file => "file '" + file.replace(/'/g, "'\\''") + "'").join("\n") + "\n", "utf8");
+      tempFiles.push(narrationConcatPath);
+      await enqueueProcessing(() => run("ffmpeg", [
+        "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+        "-f", "concat", "-safe", "0", "-i", narrationConcatPath,
+        "-c:a", "pcm_s16le", narrationPath
+      ]));
+      tempFiles.push(narrationPath);
+      const joinedAudioDuration = Number(await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", narrationPath]));
+      if (!Number.isFinite(joinedAudioDuration) || Math.abs(joinedAudioDuration - narrationDuration) > 0.15) {
+        throw new Error("Thiha audio alignment check failed: generated voice duration and subtitle timeline differ.");
+      }
     }
 
     const segmentPaths = [];
