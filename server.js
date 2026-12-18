@@ -1897,7 +1897,10 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
         audioMixLabels.push("[" + label + "]");
       }
     });
-    filterParts.push(audioMixLabels.join("") + "amix=inputs=" + audioMixLabels.length + ":duration=longest:dropout_transition=2:normalize=0,alimiter=limit=0.95,apad=whole_dur=" + outputDuration.toFixed(3) + ",atrim=duration=" + outputDuration.toFixed(3) + "[aout]");
+    const finalAudioMix = audioMixLabels.length === 1
+      ? audioMixLabels[0] + "anull,alimiter=limit=0.95,apad=whole_dur=" + outputDuration.toFixed(3) + ",atrim=duration=" + outputDuration.toFixed(3) + "[aout]"
+      : audioMixLabels.join("") + "amix=inputs=" + audioMixLabels.length + ":duration=longest:dropout_transition=2:normalize=0,alimiter=limit=0.95,apad=whole_dur=" + outputDuration.toFixed(3) + ",atrim=duration=" + outputDuration.toFixed(3) + "[aout]";
+    filterParts.push(finalAudioMix);
     const finalFilterGraph = joinFilterGraph(filterParts);
     console.info("[recap-export] Validated FFmpeg filter graph", jobId, "filters", filterParts.length, "hasEmptyComponent", false);
     finalArgs.push("-filter_complex", finalFilterGraph, "-map", "[vout]", "-map", "[aout]");
