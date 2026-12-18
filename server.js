@@ -1192,7 +1192,7 @@ app.post("/api/tts", async (req, res) => {
 
       await updateTtsJob({ stage: "saving", progress: 97 });
       const info = await stat(outputPath);
-      await enqueueProcessing(() => persistGeneratedAsset(filename, "tts-audio", "audio/mpeg"));
+      await persistGeneratedAsset(filename, "tts-audio", "audio/mpeg");
       await updateTtsJob({
         status: "completed", stage: "completed", progress: 100,
         audio: { filename, voice, size: info.size, url: "/media/" + filename, chunks: chunks.length, speed, volume }
