@@ -1108,9 +1108,11 @@ app.post("/api/tts", async (req, res) => {
   const toneTag = TTS_TONE_TAGS[tone];
   const speed = Number(req.body?.speed ?? 1);
   const volume = Number(req.body?.volume ?? 1);
+  const sourceAudioVolume = Number(req.body?.sourceAudioVolume ?? 0.18);
   if (typeof toneTag !== "string") return res.status(400).json({ error: "Unsupported Voice Tone." });
   if (!Number.isFinite(speed) || speed < 0.75 || speed > 1.25) return res.status(400).json({ error: "Voice Speed သည် 0.75× မှ 1.25× အတွင်း ဖြစ်ရပါမယ်။" });
   if (!Number.isFinite(volume) || volume < 0.5 || volume > 1.5) return res.status(400).json({ error: "Voice Volume သည် 50% မှ 150% အတွင်း ဖြစ်ရပါမယ်။" });
+  if (!Number.isFinite(sourceAudioVolume) || sourceAudioVolume < 0 || sourceAudioVolume > 1) return res.status(400).json({ error: "Original movie audio volume must be between 0% and 100%." });
   const voiceId = isElevenLabsVoice ? (elevenLabsVoiceId || voice.slice("elevenlabs:".length)) : "";
   const allowedVoices = new Set(["my-MM-ThihaNeural", "it-IT-GiuseppeMultilingualNeural", "gemini:charon"]);
   if (!allowedVoices.has(voice) && !(isElevenLabsVoice && /^[A-Za-z0-9_-]{8,64}$/.test(voiceId))) return res.status(400).json({ error: "Unsupported narration voice." });
@@ -1815,9 +1817,21 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       filterParts.push("[subbed][logo]overlay=x=W*" + (logoX / 100).toFixed(3) + ":y=H*" + (logoY / 100).toFixed(3) + ":format=auto[designed]");
     } else filterParts.push("[subbed]null[designed]");
     filterParts.push("[designed]" + subtitleFilter + "[vout]");
+    const sourceAudioProbe = await run("ffprobe", [
+      "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=index", "-of", "json", joinedPath
+    ]);
+    const sourceHasAudio = (JSON.parse(sourceAudioProbe).streams || []).length > 0;
+    filterParts.push("[1:a:0]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[narration]");
+    if (sourceHasAudio && sourceAudioVolume > 0) {
+      filterParts.push("[0:a:0]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=" + sourceAudioVolume.toFixed(2) + "[original]");
+      filterParts.push("[original][narration]sidechaincompress=threshold=0.025:ratio=8:attack=20:release=350[ducked]");
+      filterParts.push("[ducked][narration]amix=inputs=2:duration=longest:dropout_transition=2:normalize=0,alimiter=limit=0.95[aout]");
+    } else {
+      filterParts.push("[narration]alimiter=limit=0.95[aout]");
+    }
     const finalFilterGraph = joinFilterGraph(filterParts);
     console.info("[recap-export] Validated FFmpeg filter graph", jobId, "filters", filterParts.length, "hasEmptyComponent", false);
-    finalArgs.push("-filter_complex", finalFilterGraph, "-map", "[vout]", "-map", "1:a:0");
+    finalArgs.push("-filter_complex", finalFilterGraph, "-map", "[vout]", "-map", "[aout]");
     // Keep the audio stream alive for the complete rendered video duration.
     // This prevents the MP4 from ending with a shorter audio stream when the video is padded.
     finalArgs.push("-af", "apad=whole_dur=" + outputDuration.toFixed(3) + ",atrim=duration=" + outputDuration.toFixed(3));
