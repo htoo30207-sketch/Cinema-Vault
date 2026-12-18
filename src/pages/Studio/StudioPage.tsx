@@ -383,61 +383,43 @@ export default function StudioPage() {
 
   function importChatGPTTranslation() {
     const originalLines = getOriginalLines();
-    if (!originalLines.length) {
-      setChatGptImportMessage("မူရင်း Script ကို အရင်ထည့်ပါ။");
-      return;
-    }
+    if (!originalLines.length) { setChatGptImportMessage("မူရင်း Script ကို အရင်ထည့်ပါ။"); return; }
     try {
-      const raw = chatGptTranslationText.trim()
-        .replace(/^\x60{3}(?:json)?\s*/i, "")
-        .replace(/\s*\x60{3}$/, "");
-      const firstBrace = raw.indexOf("{");
-      const lastBrace = raw.lastIndexOf("}");
-      if (firstBrace < 0 || lastBrace <= firstBrace) throw new Error("မှန်ကန်သော JSON object မတွေ့ပါ။ ChatGPT ကို JSON သာ ပြန်ထုတ်ခိုင်းပြီး ပြန်ကူးထည့်ပါ။");
-      const jsonCandidate = raw.slice(firstBrace, lastBrace + 1).replace(/,\s*([}\]])/g, "$1");
-      let parsed: any;
-      try {
-        parsed = JSON.parse(jsonCandidate);
-      } catch (jsonError) {
-        const message = jsonError instanceof Error ? jsonError.message : "JSON syntax error";
-        throw new Error("JSON ပုံစံမမှန်ပါ။ Trailing comma နဲ့ အပြင်စာသားတွေကို အလိုအလျောက် ပြင်စမ်းပြီးပါပြီ။ ChatGPT မှ JSON ကို ပြန်ကူးပါ။ အသေးစိတ်: " + message);
-      }
-      const translations = parsed?.translations;
-      if (!Array.isArray(translations)) throw new Error('JSON ထဲမှာ "translations" စာရင်း မတွေ့ပါ။');
-      const expected = originalLines.length;
-      const byId = new Map<number, string>();
-      for (const item of translations) {
-        if (!item || typeof item !== "object" || !Number.isInteger(Number(item.id))) {
-          throw new Error("ဘာသာပြန်တစ်ကြောင်းမှာ ID မမှန်ပါ။ မူရင်း ID နံပါတ်ကို မပြောင်းပါနဲ့။");
+      const raw = chatGptTranslationText.trim().replace(/^\x60{3}(?:text|txt)?\s*/i, "").replace(/\s*\x60{3}$/, "");
+      let output: string[] = [];
+      if (raw.includes('"translations"')) {
+        const first = raw.indexOf("{"); const last = raw.lastIndexOf("}");
+        if (first < 0 || last <= first) throw new Error("JSON ပုံစံမမှန်ပါ။");
+        const parsed = JSON.parse(raw.slice(first, last + 1).replace(/,\s*([}\]])/g, "$1"));
+        if (!Array.isArray(parsed?.translations)) throw new Error('JSON ထဲမှာ translations စာရင်း မတွေ့ပါ။');
+        const byId = new Map<number, string>();
+        for (const item of parsed.translations) {
+          const id = Number(item?.id); const value = typeof item?.text === "string" ? item.text.trim() : "";
+          if (!Number.isInteger(id) || id < 1 || id > originalLines.length || byId.has(id)) throw new Error("JSON ID မမှန်ပါ သို့မဟုတ် ထပ်နေပါတယ်။");
+          if (!value || !/[\u1000-\u109F\uAA60-\uAA7F\uA9E0-\uA9FF]/.test(value) || /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/.test(value)) throw new Error(`ID ${id} မှာ မြန်မာဘာသာပြန်စာသား မပြည့်စုံပါ။`);
+          byId.set(id, value);
         }
-        const id = Number(item.id);
-        if (id < 1 || id > expected) throw new Error(`မူရင်းမှာ မရှိတဲ့ ID ${id} ပါနေပါတယ်။`);
-        if (byId.has(id)) throw new Error(`ID ${id} ထပ်နေပါတယ်။ ID တစ်ခုကို တစ်ကြိမ်သာ ထည့်ပါ။`);
-        if (typeof item.text !== "string" || !item.text.trim()) throw new Error(`ID ${id} မူရင်းစာသား မသေချာသေးလို့ Import ကို ရပ်ထားပါတယ်။ မူရင်း OCR/ASR ကို ပြန်စစ်ပြီး အတည်ပြုပြီးမှ ဘာသာပြန်ပါ။`);
-        const value = item.text.trim();
-        if (/\r|\n/.test(value)) throw new Error(`ID ${id} မှာ စာကြောင်းအများကြီး ပါနေပါတယ်။ ID တစ်ခုလျှင် တစ်ကြောင်းသာ ထည့်ပါ။`);
-        if (!/[\u1000-\u109F\uAA60-\uAA7F\uA9E0-\uA9FF]/.test(value) || /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/.test(value)) {
-          throw new Error(`ID ${id} မှာ မြန်မာဘာသာပြန်စာသား မပြည့်စုံပါ။`);
+        output = Array.from({ length: originalLines.length }, (_, i) => { const value = byId.get(i + 1); if (!value) throw new Error(`ID ${i + 1} ပျောက်နေပါတယ်။`); return value; });
+      } else {
+        if (!/^\[CHECK\s+\S+\]\s+OK\s*$/m.test(raw)) throw new Error("[CHECK ...] OK မတွေ့ပါ။");
+        if (!/^\[CAST\]/m.test(raw) || !/^\[WHO\]/m.test(raw) || !/^\[END\]\s*$/m.test(raw)) throw new Error("[CAST], [WHO], သို့မဟုတ် [END] မပြည့်စုံပါ။");
+        const pattern = /^\[(\d+)\]\s*\r?\n([\s\S]*?)(?=^\[\d+\]\s*$|^\[END\]\s*$)/gm;
+        const byId = new Map<number, string>(); let match: RegExpExecArray | null;
+        while ((match = pattern.exec(raw)) !== null) {
+          const id = Number(match[1]);
+          if (id < 1 || id > originalLines.length || byId.has(id)) throw new Error(`Block ${id} မမှန်ပါ သို့မဟုတ် ထပ်နေပါတယ်။`);
+          const spoken = match[2].split(/\r?\n/).map(line => line.trim()).filter(Boolean).map(line => line.replace(/^L\d+\s*/, "").trim()).filter(Boolean).join(" ");
+          if (!spoken || !/[\u1000-\u109F\uAA60-\uAA7F\uA9E0-\uA9FF]/.test(spoken) || /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/.test(spoken)) throw new Error(`Block ${id} မှာ မြန်မာ DUB စာသား မရှိပါ။`);
+          byId.set(id, spoken);
         }
-        byId.set(id, value);
+        output = Array.from({ length: originalLines.length }, (_, i) => { const value = byId.get(i + 1); if (!value) throw new Error(`Block [${i + 1}] ပျောက်နေပါတယ်။`); return value; });
       }
-      const missing = Array.from({ length: expected }, (_, index) => index + 1).filter(id => !byId.has(id));
-      if (missing.length) throw new Error(`ပျောက်နေသော ID များ: ${missing.join(", ")}။ မူရင်း Script ကို မပြောင်းထားပါ။`);
-
-      const output = Array.from({ length: expected }, (_, index) => byId.get(index + 1)!);
       setScript(output.join("\n"));
-      const hasMatchingTiming = subtitleCues.length === expected;
-      if (hasMatchingTiming) {
-        setSubtitleCues(current => current.map((cue, index) => ({ ...cue, text: output[index] })));
-      } else if (subtitleCues.length > 0) {
-        setSubtitleCues([]);
-      }
-      setChatGptImportMessage(`အောင်မြင်ပါပြီ။ ID 1 မှ ${expected} အထိ ဘာသာပြန်စာသားကို Step 04 သို့ ထည့်ပြီးပါပြီ။ ${hasMatchingTiming ? "မူရင်း Subtitle အချိန်များကို ဘာသာပြန်စာသားနှင့် အစဉ်လိုက် ချိတ်ဆက်ထိန်းသိမ်းထားပါတယ်။" : "ကိုက်ညီသော မူရင်း Subtitle Timing မရှိသဖြင့် SRT ကို အချိန်အတိအကျဖြင့် မထုတ်နိုင်သေးပါ။"}`);
-    } catch (error) {
-      setChatGptImportMessage(error instanceof Error ? error.message : "JSON ကို ဖတ်မရပါ။ မူရင်း Script ကို မပြောင်းထားပါ။");
-    }
+      const matching = subtitleCues.length === output.length;
+      if (matching) setSubtitleCues(current => current.map((cue, index) => ({ ...cue, text: output[index] }))); else if (subtitleCues.length) setSubtitleCues([]);
+      setChatGptImportMessage(`အောင်မြင်ပါပြီ။ Block 1 မှ ${output.length} အထိ DUB စာသားကို Step 04 သို့ ထည့်ပြီးပါပြီ။ ${matching ? "မူရင်း Subtitle အချိန်များကို ထိန်းသိမ်းထားပါတယ်။" : "ကိုက်ညီသော မူရင်း Subtitle Timing မရှိသေးပါ။"}`);
+    } catch (error) { setChatGptImportMessage(error instanceof Error ? error.message : "DUB Script ကို ဖတ်မရပါ။ မူရင်း Script ကို မပြောင်းထားပါ။"); }
   }
-
   useEffect(() => {
     return () => { if (ttsUrl.startsWith("blob:")) URL.revokeObjectURL(ttsUrl); };
   }, [ttsUrl]);
@@ -670,11 +652,11 @@ export default function StudioPage() {
     </section>
 
     <section className="cv-studio-panel">
-      <div className="cv-studio-step"><span>03</span><div><h2>ChatGPT မှ ပြန်ရလာသော JSON ဘာသာပြန်စာသား</h2><p>Step 02 မှ မူရင်းစာသားကို ChatGPT သို့ပို့ပြီး ပြန်ရလာသော JSON ကိုသာ ဒီနေရာတွင် ထည့်ပါ</p></div></div>
-      <label className="cv-field-label" htmlFor="cv-chatgpt-translation">ChatGPT JSON ဘာသာပြန်စာသား</label>
-      <textarea id="cv-chatgpt-translation" className="cv-script-editor" value={chatGptTranslationText} onChange={e => setChatGptTranslationText(e.target.value)} placeholder='{"translations":[{"id":1,"text":"မြန်မာဘာသာပြန်စာသား"}]}' />
+      <div className="cv-studio-step"><span>03</span><div><h2>ChatGPT မှ ပြန်ရလာသော DUB Script</h2><p>Step 02 မှ မူရင်းစာသားကို ChatGPT သို့ပို့ပြီး ပြန်ရလာသော JSON ကိုသာ ဒီနေရာတွင် ထည့်ပါ</p></div></div>
+      <label className="cv-field-label" htmlFor="cv-chatgpt-translation">ChatGPT DUB Script</label>
+      <textarea id="cv-chatgpt-translation" className="cv-script-editor" value={chatGptTranslationText} onChange={e => setChatGptTranslationText(e.target.value)} placeholder="[CHECK 9293] OK ... [END]" />
       <div className="cv-tool-actions">
-        <button className="cv-button cv-button--primary" onClick={importChatGPTTranslation} disabled={!sourceText.trim() || !chatGptTranslationText.trim()}>JSON ဘာသာပြန်စာသားကို အတည်ပြုပြီး ထည့်မည်</button>
+        <button className="cv-button cv-button--primary" onClick={importChatGPTTranslation} disabled={!sourceText.trim() || !chatGptTranslationText.trim()}>DUB Script ကို အတည်ပြုပြီး ထည့်မည်</button>
       </div>
       {chatGptImportMessage && <p className="cv-import-message" role="status">{chatGptImportMessage}</p>}
       <p className="cv-tool-note">Step 02 မှ Copy လုပ်ထားသော မူရင်းစာကြောင်းအရေအတွက်နှင့် ID အားလုံး ကိုက်ညီမှသာ Step 04 သို့ ထည့်သွင်းမည်။ ID ပျောက်ခြင်း၊ ထပ်ခြင်း၊ စာသားလွတ်ခြင်း သို့မဟုတ် မြန်မာစာမဟုတ်ခြင်းရှိပါက မူရင်းစာသားနှင့် လက်ရှိ Script ကို မပြောင်းပါ။ မူရင်း Subtitle Timing အရေအတွက်လည်း ကိုက်ညီပါက ဘာသာပြန်စာသားနှင့် အလိုအလျောက် ချိတ်ဆက်ထိန်းသိမ်းမည်။</p>
