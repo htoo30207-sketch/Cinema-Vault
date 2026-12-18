@@ -925,7 +925,9 @@ app.post("/api/translate", async (req, res) => {
 });
 app.post("/api/tts", async (req, res) => {
   const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
-  const voice = "my-MM-ThihaNeural";
+  const voice = typeof req.body?.voice === "string" ? req.body.voice : "my-MM-ThihaNeural";
+  const allowedVoices = new Set(["my-MM-ThihaNeural", "it-IT-GiuseppeMultilingualNeural"]);
+  if (!allowedVoices.has(voice)) return res.status(400).json({ error: "Unsupported narration voice." });
   if (!text) return res.status(400).json({ error: "Enter Burmese narration text first." });
   if (text.length > 5000) return res.status(413).json({ error: "TTS text is limited to 5,000 characters per audio file. Split the script into smaller chunks." });
   const filename = randomUUID() + ".mp3";
@@ -962,14 +964,14 @@ app.post("/api/tts", async (req, res) => {
       });
       child.stdin.on("error", error => finish(error));
       child.stdin.end(JSON.stringify({ text, voice, output: outputPath }));
-    }), "standalone Thiha TTS");
+    }), "standalone " + voice + " TTS");
     const fileInfo = await stat(outputPath);
     if (!fileInfo.size) throw new Error("TTS returned an empty audio file.");
     await enqueueProcessing(() => persistGeneratedAsset(filename, "tts-audio", "audio/mpeg"));
     return res.status(201).json({ audio: { filename, voice, size: fileInfo.size, url: "/media/" + filename } });
   } catch (error) {
     await unlink(outputPath).catch(() => {});
-    return res.status(502).json({ error: error.message || "Could not generate Thiha voice audio." });
+    return res.status(502).json({ error: error.message || "Could not generate selected voice audio." });
   }
 });
 
