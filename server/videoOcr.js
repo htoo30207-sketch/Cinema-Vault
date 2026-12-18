@@ -8,7 +8,7 @@ const PROVIDER = process.env.GEMINI_API_KEY ? "Gemini" : process.env.GROQ_API_KE
 const MODEL = PROVIDER === "Gemini" ? (process.env.GEMINI_OCR_MODEL || "gemini-3.5-flash-lite") : PROVIDER === "Groq" ? (process.env.GROQ_OCR_MODEL || "qwen/qwen3.8-27b") : (process.env.OPENAI_OCR_MODEL || "gpt-4o");
 const API_URL = PROVIDER === "Gemini" ? "https://generativelanguage.googleapis.com/v1beta/models/" + MODEL + ":generateContent" : PROVIDER === "Groq" ? "https://api.groq.com/openai/v1/chat/completions" : "https://api.openai.com/v1/responses";
 const MAX_FRAMES = 1200;
-const FRAMES_PER_REQUEST = PROVIDER === "Groq" ? 1 : 4;
+const FRAMES_PER_REQUEST = PROVIDER === "Groq" ? 3 : 4;
 // Groq's free vision tier has a low input-token-per-minute ceiling. A single
 // 1024px frame can consume roughly 2k tokens, so pace requests to stay below
 // the common 7k TPM limit instead of exhausting all retries in a burst.
@@ -50,7 +50,7 @@ function run(command, args, timeoutMs = 180000) {
 }
 
 function normalizeCue(value) {
-  return String(value || "").normalize("NFKC")
+  return String(value || "").normalize("NFC")
     .replace(/[\u200B-\u200D\uFEFF]/g, "")
     .replace(/\s+/gu, " ").trim();
 }
@@ -300,6 +300,24 @@ export async function extractClearSubtitleText(videoPath, intervalSeconds = 1, o
         };
       }
     }
+    // OCR can briefly lose a frame and then read the same on-screen subtitle again.
+    // Collapse only near-identical repeats within a short sampling window; preserve
+    // later genuine reappearances of the same dialogue.
+    const deduplicated = [];
+    for (const cue of confirmed) {
+      const previous = deduplicated[deduplicated.length - 1];
+      const gapSeconds = previous ? cue.timestampSeconds - previous.lastSeenSeconds : Infinity;
+      if (previous && gapSeconds <= intervalSeconds * 3 && cueSimilarity(previous.text, cue.text) >= 0.92) {
+        previous.lastSeenSeconds = Math.max(previous.lastSeenSeconds, cue.lastSeenSeconds);
+        previous.confirmations += cue.confirmations;
+        if (Number.isFinite(cue.confidence) && (!Number.isFinite(previous.confidence) || cue.confidence > previous.confidence)) {
+          previous.text = cue.text;
+          previous.confidence = cue.confidence;
+        }
+      } else {
+        deduplicated.push({ ...cue });
+      }
+    }
     onProgress({ stage: "completed", progress: 100, processedFrames: files.length, totalFrames: files.length });
     return {
       engine: (usedVisionFrames && (usedTesseractFrames || usedRapidOcrFrames)) || (usedTesseractFrames && usedRapidOcrFrames)
@@ -308,13 +326,13 @@ export async function extractClearSubtitleText(videoPath, intervalSeconds = 1, o
       model: usedRapidOcrFrames
         ? (usedVisionFrames || usedTesseractFrames ? MODEL + " + PP-OCRv6-small" : "PP-OCRv6-small")
         : usedTesseractFrames ? (usedVisionFrames ? MODEL + " + tesseract-chi_sim" : "tesseract-chi_sim") : MODEL,
-      cues: confirmed,
+      cues: deduplicated,
       sampledFrames: files.length,
       intervalSeconds,
       minimumConfirmations: 2,
       reviewRequired: true,
       elapsedSeconds: Math.round((Date.now() - startedAt) / 1000),
-      note: "Only clearly read subtitle text repeated in at least two adjacent sampled frames is returned. One-frame, uncertain, blurred, or unreadable text is excluded. Local RapidOCR is used automatically when the Groq vision quota is rate-limited, with Tesseract as a secondary local fallback; manually review all extracted text."
+      note: "Only clearly read subtitle text repeated in at least two adjacent sampled frames is returned. One-frame, uncertain, blurred, or unreadable text is excluded. Near-identical duplicate observations within three sampling intervals are merged; later reappearances are retained. Groq requests are batched in groups of three to reduce request overhead while staying below the configured free-tier pacing; manually review all extracted text."
     };
   } catch (error) {
     console.error("[" + PROVIDER + " OCR] Subtitle extraction failed:", error.message || error);
