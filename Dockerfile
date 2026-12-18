@@ -1,6 +1,6 @@
 FROM node:20-bookworm-slim
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg python3 python3-pip ca-certificates fonts-noto-core fonts-noto-extra fontconfig tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng && tesseract --list-langs | grep -q chi_sim && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg python3 python3-pip ca-certificates fonts-noto-core fonts-noto-extra fonts-sil-padauk fontconfig tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng && tesseract --list-langs | grep -q chi_sim && fc-match -f '%{family}\n' 'Noto Sans Myanmar' | grep -qi 'Noto Sans Myanmar' && rm -rf /var/lib/apt/lists/*
 RUN python3 -m pip install --break-system-packages --no-cache-dir edge-tts rapidocr onnxruntime
 RUN python3 -c "from rapidocr import RapidOCR; RapidOCR(); print('RapidOCR Chinese OCR ready')"
 COPY package*.json ./
