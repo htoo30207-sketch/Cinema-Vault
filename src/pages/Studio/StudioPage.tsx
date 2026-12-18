@@ -66,7 +66,7 @@ export default function StudioPage() {
   const [ocrJobId, setOcrJobId] = useState("");
   const [ocrProgress, setOcrProgress] = useState(0);
   const [ocrStage, setOcrStage] = useState("");
-  const [ocrResults, setOcrResults] = useState<{ text: string; timestampSeconds: number; lastSeenSeconds: number; confidence: number }[]>([]);
+  const [ocrResults, setOcrResults] = useState<{ text: string; timestampSeconds: number; lastSeenSeconds: number; confidence: number | null }[]>([]);
   const [ocrMessage, setOcrMessage] = useState("");
   const [asrBusy, setAsrBusy] = useState(false);
   const [asrJobId, setAsrJobId] = useState("");
@@ -135,7 +135,13 @@ export default function StudioPage() {
           setOcrMessage(extraction.cues?.length ? `Found ${extraction.cues.length} verified subtitle lines from ${extraction.sampledFrames} sampled frames.` : `No text passed OCR verification: ${extraction.sampledFrames || 0} frames checked. Unclear text was excluded.`);
           setOcrBusy(false); setOcrJobId("");
         } else if (job.status === "failed") { setOcrMessage(job.error || "Subtitle OCR failed."); setOcrBusy(false); setOcrJobId(""); }
-      } catch (error) { if (active) { setOcrMessage(error instanceof Error ? error.message : "Could not check OCR status."); setOcrBusy(false); setOcrJobId(""); } }
+      } catch (error) {
+        if (!active) return;
+        // Keep the active job ID and continue polling after a temporary network failure.
+        // The OCR job may still be running successfully on the server.
+        console.warn("[OCR] Status check interrupted; will retry automatically.", error);
+        setOcrMessage("ဆာဗာချိတ်ဆက်မှု ခဏပြတ်တောက်သွားပါတယ်။ OCR အလုပ်ကို မရပ်ဘဲ အလိုအလျောက် ပြန်စစ်နေပါတယ်။");
+      }
     };
     const timer = window.setInterval(poll, 1000); poll();
     return () => { active = false; window.clearInterval(timer); };
@@ -273,7 +279,8 @@ export default function StudioPage() {
       setOcrJobId(data.job.id); setOcrMessage("OCR started. Live progress is shown below.");
     } catch (error) {
       setOcrMessage(error instanceof Error ? error.message : "Could not extract subtitles from this video.");
-    } finally { setOcrBusy(false); }
+      setOcrBusy(false);
+    }
   }
 
   function addOcrTextToScript() {
@@ -478,7 +485,7 @@ export default function StudioPage() {
       </div>
       {ocrBusy && <div className="cv-transfer-progress" role="status"><div><span>OCR · {ocrStage === "recognizing" ? "Reading subtitle frames" : ocrStage === "extracting-frames" ? "Extracting video frames" : "Starting OCR"}</span><strong>{ocrProgress}%</strong></div><progress max="100" value={ocrProgress}/></div>}
       {ocrMessage && <p className="cv-import-message" role="status">{ocrMessage}</p>}
-      {ocrResults.length > 0 && <div className="cv-chunk-list"><strong>OCR review · {ocrResults.length} clear lines</strong>{ocrResults.map((item, index) => <div className="cv-chunk-row" key={index}><span>{formatDuration(item.timestampSeconds)}</span><strong>{item.confidence}% confidence</strong><small>{item.text}</small></div>)}</div>}
+      {ocrResults.length > 0 && <div className="cv-chunk-list"><strong>OCR review · {ocrResults.length} clear lines</strong>{ocrResults.map((item, index) => <div className="cv-chunk-row" key={index}><span>{formatDuration(item.timestampSeconds)}</span><strong>{item.confidence == null || !Number.isFinite(item.confidence) ? "Unscored · manual review" : `${item.confidence}% confidence`}</strong><small>{item.text}</small></div>)}</div>}
 
 
       <div className="cv-tool-actions">
