@@ -5,6 +5,27 @@ import { cuesToSrt, parseSubtitleFile, type SubtitleCue } from "../../utils/subt
 
 const STORAGE_KEY = "cinema-vault-studio-draft-v1";
 const PROJECTS_KEY = "cinema-vault-studio-projects-v1";
+
+const SCRIPT_STYLES = {
+  direct: {
+    label: "Direct Narration · သဘာဝရှင်းလင်း",
+    instruction: "Use Direct Narration: translate into clear, natural, conversational spoken Burmese. Explain events directly and accurately in a calm, professional recap voice. Avoid theatrical exaggeration, invented emotions, and unnecessary filler."
+  },
+  storytelling: {
+    label: "Storytelling · ဇာတ်လမ်းပြောဟန်",
+    instruction: "Use Storytelling: make the Burmese narration flow like an engaging storyteller speaking naturally to an audience. Build curiosity through sentence flow and transitions, while preserving every source fact and event. Do not invent suspense, motives, relationships, or details."
+  },
+  dramatic: {
+    label: "Dramatic Recap · ရင်ခုန်စိတ်လှုပ်ရှား",
+    instruction: "Use Dramatic Recap: deliver vivid, energetic, emotionally engaging spoken Burmese suitable for a movie recap. Emphasize tension only where the source supports it. Never add events, exaggerate facts, or change the meaning."
+  },
+  documentary: {
+    label: "Documentary · တည်ငြိမ်အချက်အလက်",
+    instruction: "Use Documentary: translate into composed, precise, informative spoken Burmese with clear chronology and neutral wording. Prioritize factual clarity and avoid melodrama, speculation, and casual filler."
+  }
+} as const;
+type ScriptStyleKey = keyof typeof SCRIPT_STYLES;
+
 type SavedProject = { id: string; name: string; sourceUrl: string; script: string; splitMinutes: string; updatedAt: number };
 
 function saveTextFile(name: string, content: string, type: string) {
@@ -35,6 +56,7 @@ export default function StudioPage() {
   const [project, setProject] = useState("My Recap Project");
   const [sourceUrl, setSourceUrl] = useState("");
   const [script, setScript] = useState("");
+  const [scriptStyle, setScriptStyle] = useState<ScriptStyleKey>("direct");
   const [splitMinutes, setSplitMinutes] = useState("3");
   const [videoFile, setVideoFile] = useState<File | null>(null);
   const [videoPreview, setVideoPreview] = useState("");
@@ -338,9 +360,14 @@ export default function StudioPage() {
       setChatGptImportMessage("ဘာသာပြန်ရန် မူရင်းစာကြောင်း မရှိသေးပါ။ Step 01 မှ အတည်ပြုထားသော OCR/ASR စာသားကို အရင်ထည့်ပါ။");
       return;
     }
+    const selectedStyle = SCRIPT_STYLES[scriptStyle];
     const payload = {
+      scriptStyle: selectedStyle.label,
+      styleInstruction: selectedStyle.instruction,
       translations: originalLines.map((source, index) => ({ id: index + 1, source })),
-      instruction: 'Translate every source line into natural spoken Myanmar Burmese. Return ONLY valid JSON in this exact shape: {"translations":[{"id":1,"text":"မြန်မာဘာသာပြန်စာသား"}]}. Keep every ID exactly once. Do not omit, merge, split, reorder, summarize, or invent lines. One Burmese sentence per ID.'
+      instruction: `You are a professional Myanmar Burmese movie-recap translator and dubbing scriptwriter. Apply the selected Script Style exactly: ${selectedStyle.instruction}
+
+Translate every source line into natural, lively spoken Myanmar Burmese suitable for narration. Preserve the original meaning, facts, names, relationships, scene order, and every ID exactly once. Do not omit, merge, split, reorder, summarize, or invent content. Do not translate uncertain or unverified source material. Keep one concise Burmese narration sentence per ID. Use natural spoken Burmese, not stiff literary language. Return ONLY valid JSON with no Markdown fences, comments, or explanations, in this exact shape: {"translations":[{"id":1,"text":"မြန်မာဘာသာပြန်စာသား"}]}. Do not include scriptStyle or styleInstruction in the returned JSON.`
     };
     try {
       await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
@@ -561,6 +588,11 @@ export default function StudioPage() {
     <section className="cv-studio-panel">
       <div className="cv-studio-step"><span>02</span><div><h2>Prepare your script</h2><p>စစ်ဆေးအတည်ပြုပြီးသော မူရင်းစာသားကို အစဉ်လိုက် ပြင်ဆင်ပါ</p></div></div>
       <label className="cv-field-label" htmlFor="cv-source-text">မူရင်းဇာတ်လမ်းစာသား (တရုတ်စာ / အခြားဘာသာ)</label>
+      <label className="cv-field-label" htmlFor="cv-script-style">ChatGPT ဘာသာပြန်မည့် Script Style</label>
+      <select id="cv-script-style" className="cv-script-editor" value={scriptStyle} onChange={e => setScriptStyle(e.target.value as ScriptStyleKey)}>
+        {Object.entries(SCRIPT_STYLES).map(([key, style]) => <option key={key} value={key}>{style.label}</option>)}
+      </select>
+      <p className="cv-tool-note">ရွေးချယ်ထားသော Style ကို ChatGPT အတွက် Copy လုပ်မည့် Prompt ထဲသို့ ထည့်ပေးမည်။ Step 03 မှ JSON ထည့်သွင်းမှုနှင့် မူရင်းစာသားကို မပြောင်းပါ။</p>
       <textarea id="cv-source-text" className="cv-script-editor" value={sourceText} onChange={e => { setSourceText(e.target.value); setChatGptImportMessage(""); }} placeholder="Step 01 မှ ရရှိသော မူရင်းစာသားကို ဒီနေရာမှာ စစ်ဆေးပြင်ဆင်ပါ..." />
       <div className="cv-tool-actions">
         <button className="cv-button cv-button--secondary" onClick={copyOriginalForChatGPT} disabled={!sourceText.trim()}><Copy size={15}/> ChatGPT အတွက် မူရင်း Script Copy</button>
