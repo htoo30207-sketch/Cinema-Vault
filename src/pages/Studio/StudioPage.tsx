@@ -485,7 +485,7 @@ export default function StudioPage() {
       setScript(output.join("\n"));
       const matching = subtitleCues.length === output.length;
       if (matching) setSubtitleCues(current => current.map((cue, index) => ({ ...cue, text: output[index] }))); else if (subtitleCues.length) setSubtitleCues([]);
-      setChatGptImportMessage(`အောင်မြင်ပါပြီ။ Block 1 မှ ${output.length} အထိ DUB စာသားကို Step 04 သို့ ထည့်ပြီးပါပြီ။ ${matching ? "မူရင်း Subtitle အချိန်များကို ထိန်းသိမ်းထားပါတယ်။" : "ကိုက်ညီသော မူရင်း Subtitle Timing မရှိသေးပါ။"}`);
+      setChatGptImportMessage(`အောင်မြင်ပါပြီ။ Block 1 မှ ${output.length} အထိ Storytelling စာသားကို Step 04 သို့ ထည့်ပြီးပါပြီ။ ${matching ? "မူရင်း Subtitle အချိန်များကို ထိန်းသိမ်းထားပါတယ်။" : "ကိုက်ညီသော မူရင်း Subtitle Timing မရှိသေးပါ။"}`);
     } catch (error) { setChatGptImportMessage(error instanceof Error ? error.message : "Storytelling Script ကို ဖတ်မရပါ။ မူရင်း Script ကို မပြောင်းထားပါ။"); }
   }
   useEffect(() => {
