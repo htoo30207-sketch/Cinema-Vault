@@ -60,8 +60,6 @@ export default function StudioPage() {
   const [chatGptImportMessage, setChatGptImportMessage] = useState("");
   const [ttsGenerating, setTtsGenerating] = useState(false);
   const [ttsVoice, setTtsVoice] = useState("my-MM-ThihaNeural");
-  const [elevenLabsVoices, setElevenLabsVoices] = useState<{ id: string; name: string }[]>([]);
-  const [elevenLabsVoiceMessage, setElevenLabsVoiceMessage] = useState("");
   const [ttsUrl, setTtsUrl] = useState("");
   const [ttsImportedFileName, setTtsImportedFileName] = useState("");
   const [ttsMessage, setTtsMessage] = useState("");
