@@ -105,22 +105,6 @@ export default function StudioPage() {
   const [asrStage, setAsrStage] = useState("");
   const [asrResults, setAsrResults] = useState<{ text: string; startMs: number; endMs: number; confidence: number | null; verification?: string }[]>([]);
   const [asrMessage, setAsrMessage] = useState("");
-  const [combinedSelectedKeys, setCombinedSelectedKeys] = useState<string[]>([]);
-  const combinedCandidates = useMemo(() => {
-    const items = [
-      ...ocrResults.map((item, index) => ({ key: "ocr-" + index, source: "OCR" as const, text: item.text, startMs: Math.round(item.timestampSeconds * 1000), endMs: Math.round(item.lastSeenSeconds * 1000), verified: true })),
-      ...asrResults.map((item, index) => ({ key: "asr-" + index, source: "ASR" as const, text: item.text, startMs: item.startMs, endMs: item.endMs, verified: false }))
-    ].filter(item => item.text.trim());
-    items.sort((a, b) => a.startMs - b.startMs || (a.source === "OCR" ? -1 : 1));
-    const seen = new Set<string>();
-    return items.filter(item => {
-      const normalized = item.text.normalize("NFKC").toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, "");
-      if (!normalized || seen.has(normalized)) return false;
-      seen.add(normalized);
-      return true;
-    });
-  }, [ocrResults, asrResults]);
-
   // Use a supplied Voice ID so voice discovery does not require the voices_read permission.
 
   useEffect(() => {
@@ -319,7 +303,7 @@ export default function StudioPage() {
     setOcrBusy(true); setAsrBusy(true);
     setOcrProgress(0); setAsrProgress(0);
     setOcrStage("queued"); setAsrStage("queued");
-    setOcrResults([]); setAsrResults([]); setCombinedSelectedKeys([]);
+    setOcrResults([]); setAsrResults([]);
     setOcrMessage("OCR နဲ့ ASR ကို တစ်ပြိုင်နက် အလိုအလျောက် လုပ်ဆောင်နေပါတယ်။");
     setAsrMessage("မူရင်းစာတန်းနဲ့ မူရင်းအသံကို အတူတကွ စစ်ဆေးနေပါတယ်။");
     const jobs = await Promise.allSettled([
@@ -339,12 +323,18 @@ export default function StudioPage() {
     } else { setAsrBusy(false); setAsrMessage("ASR request failed."); }
   }
 
-  function addCombinedSourcesToOriginalSource() {
-    const selected = combinedCandidates.filter(item => combinedSelectedKeys.includes(item.key)).map(item => item.text);
-    if (!selected.length) { setSourceStatusMessage("ပေါင်းစပ်စာရင်းထဲမှ မူရင်း Video/အသံနဲ့ တိုက်စစ်အတည်ပြုထားတဲ့ စာသားတွေကို အရင်ရွေးပါ။"); return; }
-    addVerifiedOriginalLinesToSource(selected);
-    setCombinedSelectedKeys([]);
-    setSourceStatusMessage(`OCR + ASR ပေါင်းစပ်ပြီး အတည်ပြုရွေးထားသော ${selected.length} ကြောင်းကို အချိန်အစဉ်အတိုင်း Step 02 ထဲ ထည့်ပြီးပါပြီ။`);
+  function addOcrLine(index: number) {
+    const item = ocrResults[index];
+    if (!item?.text.trim()) return;
+    addVerifiedOriginalLinesToSource([item.text]);
+    setSourceStatusMessage(`OCR စာသားကို Step 02 ထဲ ထည့်ပြီးပါပြီ · ${formatDuration(item.timestampSeconds)}`);
+  }
+
+  function addAsrLine(index: number) {
+    const item = asrResults[index];
+    if (!item?.text.trim()) return;
+    addVerifiedOriginalLinesToSource([item.text]);
+    setSourceStatusMessage(`ASR စာသားကို Step 02 ထဲ ထည့်ပြီးပါပြီ · ${formatDuration(item.startMs / 1000)}`);
   }
 
   function getOriginalLines() {
@@ -356,8 +346,14 @@ export default function StudioPage() {
     if (!clean.length) return;
     setSourceText(current => {
       const existing = current.split(/\r\n|\n|\r/).filter(line => line.trim().length > 0);
-      const combined = [...existing, ...clean];
-      return combined.join("\n");
+      const seen = new Set(existing.map(line => line.normalize("NFKC").trim().toLowerCase()));
+      const unique = clean.filter(line => {
+        const key = line.normalize("NFKC").trim().toLowerCase();
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+      return [...existing, ...unique].join("\n");
     });
     setChatGptTranslationText("");
     setSubtitleCues([]);
@@ -642,17 +638,23 @@ Return ONLY valid JSON in this exact structure: {"translations":[{"id":1,"text":
         {asrBusy && <progress max="100" value={asrProgress}/>}
       </div>}
       {(ocrMessage || asrMessage) && <p className="cv-import-message" role="status">{ocrMessage} {asrMessage}</p>}
-      {combinedCandidates.length > 0 && <div className="cv-chunk-list">
-        <strong>OCR + ASR ပေါင်းစပ်စစ်ဆေးရန် · {combinedCandidates.length} candidates · အချိန်အစဉ်လိုက်</strong>
-        {combinedCandidates.map(item => <div className="cv-chunk-row" key={item.key}>
-          <label className="cv-asr-review-choice"><input type="checkbox" checked={combinedSelectedKeys.includes(item.key)} onChange={event => setCombinedSelectedKeys(current => event.target.checked ? [...current, item.key] : current.filter(value => value !== item.key))}/><span>မူရင်း Video/အသံနဲ့ တိုက်စစ်ပြီး အတည်ပြုပါ</span></label>
-          <span>{formatDuration(item.startMs / 1000)}{item.endMs > item.startMs ? " – " + formatDuration(item.endMs / 1000) : ""}</span>
-          <strong>{item.source} · {item.verified ? "Video frame တွင် ဖတ်ရှုအတည်ပြုထား" : "အသံမှ ရရှိ · လူကိုယ်တိုင် စစ်ဆေးရန်"}</strong>
+      {ocrResults.length > 0 && <div className="cv-chunk-list">
+        <strong>OCR · Video ထဲက မြင်ရတဲ့ စာတန်းများ ({ocrResults.length} ကြောင်း)</strong>
+        {ocrResults.map((item, index) => <div className="cv-chunk-row" key={"ocr-" + index}>
+          <span>OCR · {formatDuration(item.timestampSeconds)}{item.lastSeenSeconds > item.timestampSeconds ? " – " + formatDuration(item.lastSeenSeconds) : ""}</span>
           <small>{item.text}</small>
+          <button className="cv-button cv-button--secondary" type="button" onClick={() => addOcrLine(index)}>ဒီ OCR စာကြောင်းကို Add လုပ်မည်</button>
         </div>)}
-        <button className="cv-button cv-button--primary" onClick={addCombinedSourcesToOriginalSource} disabled={!combinedSelectedKeys.length}>ရွေးချယ်ထားသော OCR + ASR စာသားကို Step 02 ထဲ ထည့်မည် ({combinedSelectedKeys.length})</button>
       </div>}
-      <p className="cv-tool-note">OCR က Video ထဲက မြင်ရတဲ့ စာတန်းတွေကို ဖတ်ပြီး ASR က မူရင်းအသံထဲက စကားတွေကို ထုတ်ယူပါတယ်။ နှစ်ခုလုံးကို အချိန်အလိုက် ပေါင်းပြထားပြီး ထပ်တူစာသားကိုသာ ဖယ်ထားပါတယ်။ ASR အချိန်က ခန့်မှန်းအပိုင်းအခြားဖြစ်သောကြောင့် စာသားတိုင်းကို မူရင်း Video/အသံနဲ့ စစ်ဆေးအတည်ပြုပြီးမှ ရွေးပါ။</p>
+      {asrResults.length > 0 && <div className="cv-chunk-list">
+        <strong>ASR · မူရင်းအသံမှ ထုတ်ယူထားသော စကားများ ({asrResults.length} ကြောင်း)</strong>
+        {asrResults.map((item, index) => <div className="cv-chunk-row" key={"asr-" + index}>
+          <span>ASR · {formatDuration(item.startMs / 1000)}{item.endMs > item.startMs ? " – " + formatDuration(item.endMs / 1000) : ""}</span>
+          <small>{item.text}</small>
+          <button className="cv-button cv-button--secondary" type="button" onClick={() => addAsrLine(index)}>ဒီ ASR စာကြောင်းကို Add လုပ်မည်</button>
+        </div>)}
+      </div>}
+      <p className="cv-tool-note">OCR နဲ့ ASR ရလဒ်တွေကို သီးခြားစာရင်းနှစ်ခုအဖြစ် ပြထားပါတယ်။ Checkbox အမှန်ခြစ်စရာမလိုဘဲ ထည့်ချင်တဲ့ စာကြောင်းရဲ့ Add ခလုတ်ကို နှိပ်ရုံနဲ့ Step 02 ထဲ တစ်ကြောင်းချင်း ထည့်နိုင်ပါတယ်။ ASR စာသားကို မူရင်းအသံနဲ့ တိုက်စစ်ပြီးမှ Add လုပ်ပါ။
 
       {subtitleCues.length > 0 && <div className="cv-cue-summary"><Clock3 size={15}/><strong>{subtitleCues.length} verified timed cues imported</strong><span>{formatDuration(subtitleCues[subtitleCues.length - 1].endMs / 1000)}</span><button aria-label="Clear imported subtitle timing" onClick={() => { setSubtitleCues([]); setSubtitleMessage("Subtitle timing cleared. The script text remains."); }}><Trash2 size={15}/></button></div>}
     </section>
