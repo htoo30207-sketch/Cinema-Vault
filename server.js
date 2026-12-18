@@ -963,6 +963,63 @@ app.get("/api/tts/voices", async (_req, res) => {
     return res.status(502).json({ error: error.message || "ElevenLabs voice list request failed." });
   }
 });
+
+function splitTtsText(text, limit) {
+  const chars = Array.from(text);
+  const chunks = [];
+  let offset = 0;
+  while (offset < chars.length) {
+    const remaining = chars.length - offset;
+    if (remaining <= limit) { chunks.push(chars.slice(offset).join("")); break; }
+    const window = chars.slice(offset, offset + limit).join("");
+    let boundary = -1;
+    for (const match of window.matchAll(/[။!?၊\n]/g)) boundary = match.index + match[0].length;
+    if (boundary < Math.floor(limit * 0.55)) {
+      const space = window.lastIndexOf(" ");
+      if (space >= Math.floor(limit * 0.65)) boundary = space + 1;
+    }
+    if (boundary < Math.floor(limit * 0.55)) boundary = limit;
+    const count = Array.from(window.slice(0, boundary)).length;
+    chunks.push(chars.slice(offset, offset + count).join(""));
+    offset += count;
+  }
+  return chunks;
+}
+
+async function generateEdgeTtsChunk(text, voice, outputPath) {
+  await new Promise((resolve, reject) => {
+    const timeoutMs = Math.max(30000, Number(process.env.TTS_COMMAND_TIMEOUT_MS) || 120000);
+    const child = spawn("python3", [path.join(ROOT, "server", "tts.py")], { stdio: ["pipe", "ignore", "pipe"] });
+    let stderr = "", settled = false, timedOut = false, killTimer;
+    const timeout = setTimeout(() => {
+      timedOut = true; child.kill("SIGTERM");
+      killTimer = setTimeout(() => child.kill("SIGKILL"), 5000);
+    }, timeoutMs);
+    const finish = error => {
+      if (settled) return;
+      settled = true; clearTimeout(timeout); clearTimeout(killTimer);
+      if (error) reject(error); else resolve();
+    };
+    child.stderr.on("data", chunk => { stderr = appendTail(stderr, chunk, 16 * 1024); });
+    child.on("error", finish);
+    child.on("close", code => {
+      if (timedOut) finish(new Error("Edge TTS timed out."));
+      else if (code === 0) finish();
+      else finish(new Error(stderr.slice(-2500) || "Edge TTS generation failed."));
+    });
+    child.stdin.on("error", finish);
+    child.stdin.end(JSON.stringify({ text, voice, output: outputPath }));
+  });
+}
+
+async function joinTtsChunks(files, outputPath, workDir) {
+  const listPath = path.join(workDir, "concat.txt");
+  const quote = value => value.replace(/'/g, "'\\''");
+  await writeFile(listPath, files.map(file => "file '" + quote(file) + "'").join("\n") + "\n");
+  await run("ffmpeg", ["-y", "-f", "concat", "-safe", "0", "-i", listPath, "-codec:a", "libmp3lame", "-q:a", "2", outputPath], { timeoutMs: 10 * 60 * 1000 });
+  if (!(await stat(outputPath)).size) throw new Error("Joined MP3 audio is empty.");
+}
+
 const TTS_TONE_TAGS = {
   neutral: "", happy: "[happy, cheerful delivery]", sad: "[sad]", angry: "[angry]",
   fearful: "[fearful, anxious delivery]", excited: "[excited]", surprised: "[surprised]",
@@ -979,89 +1036,59 @@ app.post("/api/tts", async (req, res) => {
   const toneTag = TTS_TONE_TAGS[tone];
   if (typeof toneTag !== "string") return res.status(400).json({ error: "Unsupported Voice Tone." });
   const isElevenLabsVoice = voice.startsWith("elevenlabs:");
-  const elevenLabsVoiceId = isElevenLabsVoice ? voice.slice("elevenlabs:".length) : "";
+  const voiceId = isElevenLabsVoice ? voice.slice("elevenlabs:".length) : "";
   const allowedVoices = new Set(["my-MM-ThihaNeural", "it-IT-GiuseppeMultilingualNeural"]);
-  if (!allowedVoices.has(voice) && !(isElevenLabsVoice && /^[A-Za-z0-9_-]{8,64}$/.test(elevenLabsVoiceId))) return res.status(400).json({ error: "Unsupported narration voice." });
+  if (!allowedVoices.has(voice) && !(isElevenLabsVoice && /^[A-Za-z0-9_-]{8,64}$/.test(voiceId))) return res.status(400).json({ error: "Unsupported narration voice." });
   if (!text) return res.status(400).json({ error: "Enter Burmese narration text first." });
-  if (!isElevenLabsVoice && tone !== "neutral") return res.status(400).json({ error: "ရွေးထားသော Thiha / Giusepp Edge TTS အသံများတွင် Voice Tone ပြောင်းလဲမှု မရနိုင်ပါ။ Tone ၂၀ မျိုးအတွက် ElevenLabs My Voice 1 သို့မဟုတ် My Voice 2 ကို ရွေးပါ။" });
-  if (text.length > (isElevenLabsVoice ? 2000 : 5000)) return res.status(413).json({ error: isElevenLabsVoice ? "ElevenLabs Text to Dialogue supports up to 2,000 characters per request. Split the script into smaller chunks." : "TTS text is limited to 5,000 characters per audio file. Split the script into smaller chunks." });
+  if (Array.from(text).length > 100000) return res.status(413).json({ error: "ဇာတ်ညွှန်းသည် ကာရိုက်တာ ၁၀၀,၀၀၀ ထက်ကျော်နေပါတယ်။" });
+  if (!isElevenLabsVoice && tone !== "neutral") return res.status(400).json({ error: "Thiha / Giusepp Edge TTS တွင် Voice Tone ပြောင်းလဲမှု မရနိုင်ပါ။ ElevenLabs ကိုရွေးပါ။" });
+  if (isElevenLabsVoice && !getElevenLabsApiKey()) return res.status(503).json({ error: "ElevenLabs API key မထည့်ရသေးပါ။" });
+
+  const chunks = splitTtsText(text, isElevenLabsVoice ? 1800 : 4500);
   const filename = randomUUID() + ".mp3";
   const outputPath = path.join(OUTPUT_DIR, filename);
+  const workDir = path.join(OUTPUT_DIR, randomUUID());
+  const chunkPaths = [];
   try {
-    if (isElevenLabsVoice) {
-      const apiKey = getElevenLabsApiKey();
-      if (!apiKey) return res.status(503).json({ error: "ElevenLabs Free API key မထည့်ရသေးပါ။ Railway Variables ထဲတွင် ELEVENLABS_API_KEY ထည့်ပါ။" });
-      console.info("[tts] Starting ElevenLabs Burmese TTS", filename);
-      const elevenResponse = await fetch("https://api.elevenlabs.io/v1/text-to-dialogue?output_format=mp3_44100_128", {
-        method: "POST",
-        headers: { "xi-api-key": apiKey, "Content-Type": "application/json", Accept: "audio/mpeg" },
-        body: JSON.stringify({
-          inputs: [{ text: toneTag ? toneTag + " " + text : text, voice_id: elevenLabsVoiceId }],
-          model_id: "eleven_v4",
-          language_code: "my"
-        })
-      });
-      if (!elevenResponse.ok) {
-        const errorBody = await elevenResponse.text();
-        let parsed = {};
-        try { parsed = JSON.parse(errorBody); } catch {}
-        const upstreamMessage = getElevenLabsErrorMessage(parsed) || errorBody.slice(0, 500);
-        console.error("[tts] ElevenLabs audio request rejected", elevenResponse.status, upstreamMessage);
-        const message = elevenResponse.status === 401 && /missing_permissions.*text_to_speech|text_to_speech.*missing_permissions/i.test(upstreamMessage)
-          ? "ElevenLabs API Key မှာ text_to_speech ခွင့်ပြုချက် မရှိပါ။ API Keys မှာ Text to Speech ခွင့်ပြုချက်ကို ဖွင့်ထားတဲ့ Key ကို အသုံးပြုပါ။"
-          : elevenResponse.status === 401
-            ? "ElevenLabs API Key ကို လက်မခံပါ။ API Key မှန်ကန်မှုနှင့် Text to Speech permission ကို စစ်ပါ။"
-            : "ElevenLabs TTS (" + elevenResponse.status + "): " + upstreamMessage;
-        throw new Error(message);
+    mkdirSync(workDir, { recursive: true });
+    await enqueueProcessing(async () => {
+      for (let index = 0; index < chunks.length; index++) {
+        const chunkPath = path.join(workDir, "part-" + String(index + 1).padStart(4, "0") + ".mp3");
+        if (isElevenLabsVoice) {
+          const response = await fetch("https://api.elevenlabs.io/v1/text-to-dialogue?output_format=mp3_44100_128", {
+            method: "POST",
+            headers: { "xi-api-key": getElevenLabsApiKey(), "Content-Type": "application/json", Accept: "audio/mpeg" },
+            body: JSON.stringify({ inputs: [{ text: (toneTag ? toneTag + " " : "") + chunks[index], voice_id: voiceId }], model_id: "eleven_v4", language_code: "my" })
+          });
+          if (!response.ok) {
+            const body = await response.text();
+            let parsed = {};
+            try { parsed = JSON.parse(body); } catch {}
+            throw new Error("ElevenLabs အပိုင်း " + (index + 1) + "/" + chunks.length + " မအောင်မြင်ပါ (" + response.status + "): " + (getElevenLabsErrorMessage(parsed) || body.slice(0, 350)));
+          }
+          const bytes = Buffer.from(await response.arrayBuffer());
+          if (!bytes.length || (bytes.subarray(0, 3).toString("ascii") !== "ID3" && !(bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0))) throw new Error("ElevenLabs audio အပိုင်း " + (index + 1) + " မမှန်ကန်ပါ။");
+          await writeFile(chunkPath, bytes);
+        } else {
+          await generateEdgeTtsChunk(chunks[index], voice, chunkPath);
+          if (!(await stat(chunkPath)).size) throw new Error("Edge TTS audio အပိုင်း " + (index + 1) + " ဗလာဖြစ်နေပါတယ်။");
+        }
+        chunkPaths.push(chunkPath);
+        console.info("[tts] Generated chunk", index + 1, "of", chunks.length);
       }
-      const audioBytes = Buffer.from(await elevenResponse.arrayBuffer());
-      if (!audioBytes.length || (audioBytes.subarray(0, 3).toString("ascii") !== "ID3" && !(audioBytes[0] === 0xff && (audioBytes[1] & 0xe0) === 0xe0))) {
-        throw new Error("ElevenLabs returned an invalid or empty MP3 audio file.");
-      }
-      await writeFile(outputPath, audioBytes);
-      const fileInfo = await stat(outputPath);
-      await enqueueProcessing(() => persistGeneratedAsset(filename, "tts-audio", "audio/mpeg"));
-      return res.status(201).json({ audio: { filename, voice, size: fileInfo.size, url: "/media/" + filename } });
-    }
-    console.info("[tts] Starting Edge TTS", filename);
-    await enqueueProcessing(() => new Promise((resolve, reject) => {
-      const timeoutMs = Math.max(30000, Number(process.env.TTS_COMMAND_TIMEOUT_MS) || 120000);
-      const child = spawn("python3", [path.join(ROOT, "server", "tts.py")], { stdio: ["pipe", "ignore", "pipe"] });
-      let stderr = "";
-      let settled = false;
-      let timedOut = false;
-      let killTimer;
-      const timeout = setTimeout(() => {
-        timedOut = true;
-        console.error("[tts] Edge TTS timed out", filename, "after", timeoutMs, "ms");
-        child.kill("SIGTERM");
-        killTimer = setTimeout(() => child.kill("SIGKILL"), 5000);
-      }, timeoutMs);
-      const finish = error => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timeout);
-        clearTimeout(killTimer);
-        if (error) reject(error);
-        else resolve();
-      };
-      child.stderr.on("data", chunk => { stderr = appendTail(stderr, chunk, 16 * 1024); });
-      child.on("error", error => finish(error));
-      child.on("close", code => {
-        if (timedOut) finish(new Error("Edge TTS timed out after " + Math.round(timeoutMs / 1000) + " seconds."));
-        else if (code === 0) finish();
-        else finish(new Error(stderr.slice(-2500) || "Edge TTS generation failed."));
-      });
-      child.stdin.on("error", error => finish(error));
-      child.stdin.end(JSON.stringify({ text, voice, output: outputPath }));
-    }), "standalone " + voice + " TTS");
-    const fileInfo = await stat(outputPath);
-    if (!fileInfo.size) throw new Error("TTS returned an empty audio file.");
+      if (chunkPaths.length === 1) await rename(chunkPaths[0], outputPath);
+      else await joinTtsChunks(chunkPaths, outputPath, workDir);
+    }, "chunked " + voice + " TTS");
+    const info = await stat(outputPath);
     await enqueueProcessing(() => persistGeneratedAsset(filename, "tts-audio", "audio/mpeg"));
-    return res.status(201).json({ audio: { filename, voice, size: fileInfo.size, url: "/media/" + filename } });
+    return res.status(201).json({ audio: { filename, voice, size: info.size, url: "/media/" + filename, chunks: chunks.length } });
   } catch (error) {
     await unlink(outputPath).catch(() => {});
+    console.error("[tts] Chunked generation failed", error.message || error);
     return res.status(502).json({ error: error.message || "Could not generate selected voice audio." });
+  } finally {
+    const { rm } = await import("node:fs/promises");
+    await rm(workDir, { recursive: true, force: true }).catch(() => {});
   }
 });
 
