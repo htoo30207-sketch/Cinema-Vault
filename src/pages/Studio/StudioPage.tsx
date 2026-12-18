@@ -82,6 +82,11 @@ export default function StudioPage() {
   const [chatGptImportMessage, setChatGptImportMessage] = useState("");
   const [sourceStatusMessage, setSourceStatusMessage] = useState("");
   const [ttsGenerating, setTtsGenerating] = useState(false);
+  const [ttsJobId, setTtsJobId] = useState("");
+  const [ttsProgress, setTtsProgress] = useState(0);
+  const [ttsStage, setTtsStage] = useState("");
+  const [ttsSpeed, setTtsSpeed] = useState(1);
+  const [ttsVolume, setTtsVolume] = useState(1);
   const [ttsVoice, setTtsVoice] = useState("my-MM-ThihaNeural");
   const [ttsTone, setTtsTone] = useState("neutral");
   const [elevenLabsVoiceId, setElevenLabsVoiceId] = useState("IKne3meq5aSn9XLyUdCD");
@@ -448,23 +453,66 @@ Return ONLY valid JSON in this exact structure: {"translations":[{"id":1,"text":
     setTtsMessage("Crikk မှ ထုတ်ထားသော အသံဖိုင်ကို Cinema Vault ထဲသို့ ထည့်ပြီးပါပြီ။");
   }
 
+  useEffect(() => {
+    if (!ttsJobId) return;
+    let active = true;
+    const pollTts = async () => {
+      try {
+        const response = await fetch(`/api/jobs/${ttsJobId}`, { cache: "no-store" });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Could not check voice generation progress.");
+        if (!active) return;
+        const job = data.job || {};
+        setTtsProgress(Math.max(0, Math.min(100, Number(job.progress || 0))));
+        setTtsStage(job.stage || "processing");
+        if (job.status === "completed" && job.audio?.url) {
+          setTtsUrl(job.audio.url);
+          setTtsMessage((ttsVoice === "gemini:charon" ? "Google Gemini Charon" : ttsVoice === "my-MM-ThihaNeural" ? "Thiha" : ttsVoice === "it-IT-GiuseppeMultilingualNeural" ? "Giusepp" : "ElevenLabs Free") + " အသံဖိုင် ထုတ်လုပ်ပြီးပါပြီ။");
+          setTtsProgress(100);
+          setTtsGenerating(false);
+          setTtsJobId("");
+        } else if (job.status === "failed") {
+          setTtsMessage(job.error || "အသံထုတ်လုပ်မှု မအောင်မြင်ပါ။");
+          setTtsGenerating(false);
+          setTtsJobId("");
+        }
+      } catch (error) {
+        if (!active) return;
+        console.warn("[TTS] Progress check interrupted; retrying.", error);
+        setTtsMessage("အသံထုတ်လုပ်နေဆဲပါ။ ဆာဗာအခြေအနေကို ပြန်လည်စစ်ဆေးနေပါတယ်။");
+      }
+    };
+    const timer = window.setInterval(pollTts, 1200);
+    pollTts();
+    return () => { active = false; window.clearInterval(timer); };
+  }, [ttsJobId, ttsVoice]);
+
   async function generateThihaTts() {
-    if (!script.trim()) { setTtsMessage("Enter narration text before generating audio."); return; }
+    if (!script.trim()) { setTtsMessage("အသံမထုတ်ခင် ဇာတ်ကြောင်းစာသား ထည့်ပါ။"); return; }
     if (Array.from(script.trim()).length > 70000) { setTtsMessage("ဇာတ်ညွှန်းသည် ကာရိုက်တာ ၇၀,၀၀၀ ထက်ကျော်နေပါတယ်။"); return; }
     if (ttsVoice === "elevenlabs:custom" && !/^[A-Za-z0-9_-]{8,64}$/.test(elevenLabsVoiceId.trim())) { setTtsMessage("Enter a valid ElevenLabs Voice ID."); return; }
-    setTtsGenerating(true); setTtsMessage(""); setTtsUrl(""); setTtsImportedFileName("");
+    setTtsGenerating(true); setTtsProgress(0); setTtsStage("starting"); setTtsMessage(""); setTtsUrl(""); setTtsImportedFileName("");
     try {
       const response = await fetch("/api/tts", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: script.trim(), voice: ttsVoice === "elevenlabs:custom" ? "elevenlabs:" + elevenLabsVoiceId.trim() : ttsVoice, tone: ttsTone })
+        body: JSON.stringify({
+          text: script.trim(),
+          voice: ttsVoice === "elevenlabs:custom" ? "elevenlabs:" + elevenLabsVoiceId.trim() : ttsVoice,
+          tone: ttsTone,
+          speed: ttsSpeed,
+          volume: ttsVolume
+        })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "TTS generation failed.");
-      setTtsUrl(data.audio.url);
-      setTtsMessage((ttsVoice === "gemini:charon" ? "Google Gemini Charon" : ttsVoice === "my-MM-ThihaNeural" ? "Thiha" : ttsVoice === "it-IT-GiuseppeMultilingualNeural" ? "Giusepp" : "ElevenLabs Free") + " voice audio generated successfully.");
+      if (!data.jobId) throw new Error("အသံထုတ်လုပ်မှု Job ID မရရှိပါ။");
+      setTtsJobId(data.jobId);
+      setTtsMessage("အသံထုတ်လုပ်မှု စတင်ပါပြီ။ ပြီးဆုံးသည်အထိ ရာခိုင်နှုန်း ပြပေးပါမယ်။");
     } catch (error) {
-      setTtsMessage(error instanceof Error ? error.message : "Could not generate selected narration audio. Check the server.");
-    } finally { setTtsGenerating(false); }
+      setTtsMessage(error instanceof Error ? error.message : "Could not start selected narration audio.");
+      setTtsGenerating(false);
+      setTtsJobId("");
+    }
   }
 
   function saveProject() {
@@ -704,6 +752,19 @@ Return ONLY valid JSON in this exact structure: {"translations":[{"id":1,"text":
       {ttsVoice === "gemini:charon" && <p className="cv-tool-note">Gemini Charon သည် မြန်မာစာကို အပိုင်းခွဲပြီး အသံထုတ်ကာ MP3 တစ်ဖိုင်တည်း ပေါင်းပေးမည်။ Tone dropdown မှ ရွေးချယ်ထားသော အသံအမူအရာကို Gemini TTS သို့ တိုက်ရိုက်ညွှန်ကြားမည်။</p>}
       {ttsVoice === "elevenlabs:custom" && <><label className="cv-field-label" htmlFor="cv-elevenlabs-voice-id">ElevenLabs Voice ID</label><input id="cv-elevenlabs-voice-id" className="cv-field" value={elevenLabsVoiceId} onChange={event => setElevenLabsVoiceId(event.target.value)} placeholder="Paste your ElevenLabs Voice ID" autoComplete="off" /><p className="cv-tool-note">Voice စာရင်း API မလိုဘဲ Voice ID ကို တိုက်ရိုက်သုံးပါတယ်။ Voice ID ကို ElevenLabs ထဲက ကိုယ်သုံးမယ့် Voice ရဲ့ Details မှာ ရယူပါ။</p></>}
       <p className="cv-tool-note">စာသားရှည်လျားပါက စနစ်က အလိုအလျောက် အပိုင်းခွဲပြီး အသံထုတ်ကာ MP3 တစ်ဖိုင်တည်း ပြန်ဆက်ပေးပါမည်။</p>
+      <div className="cv-tts-adjustments">
+        <label className="cv-tts-adjustment" htmlFor="cv-tts-speed">
+          <span><strong>Voice Speed · အသံအမြန်နှုန်း</strong><b>{ttsSpeed.toFixed(2)}×</b></span>
+          <input id="cv-tts-speed" type="range" min="0.75" max="1.25" step="0.05" value={ttsSpeed} onChange={event => setTtsSpeed(Number(event.target.value))} disabled={ttsGenerating}/>
+          <small>0.75× နှေး · 1.00× ပုံမှန် · 1.25× မြန်</small>
+        </label>
+        <label className="cv-tts-adjustment" htmlFor="cv-tts-volume">
+          <span><strong>Voice Volume · အသံအတိုးအကျယ်</strong><b>{Math.round(ttsVolume * 100)}%</b></span>
+          <input id="cv-tts-volume" type="range" min="0.5" max="1.5" step="0.05" value={ttsVolume} onChange={event => setTtsVolume(Number(event.target.value))} disabled={ttsGenerating}/>
+          <small>50% တိုးနည်း · 100% ပုံမှန် · 150% ပိုကျယ်</small>
+        </label>
+      </div>
+
       <div className="cv-tool-actions">
         <a className="cv-button cv-button--secondary" href="https://crikk.com/generate-audio" target="_blank" rel="noreferrer">Crikk Free မှာ အသံထုတ်ရန်</a>
       </div>
@@ -716,6 +777,11 @@ Return ONLY valid JSON in this exact structure: {"translations":[{"id":1,"text":
         <button className="cv-button cv-button--primary" onClick={generateThihaTts} disabled={!script.trim() || ttsGenerating}><Video size={15}/>{ttsGenerating ? "Generating audio..." : `Generate ${ttsVoice === "gemini:charon" ? "Gemini Charon" : ttsVoice === "my-MM-ThihaNeural" ? "Thiha" : ttsVoice === "it-IT-GiuseppeMultilingualNeural" ? "Giusepp" : "ElevenLabs"} voice`}</button>
         {ttsUrl && <a className="cv-button cv-button--secondary cv-tts-download" href={ttsUrl} download={ttsImportedFileName || (ttsVoice === "gemini:charon" ? "gemini-charon-narration.mp3" : ttsVoice === "my-MM-ThihaNeural" ? "thiha-narration.mp3" : "giusepp-narration.mp3")}><Download size={15}/> Download MP3</a>}
       </div>
+      {ttsGenerating && <div className="cv-transfer-progress cv-tts-progress" role="status" aria-live="polite">
+        <div><span><span className="cv-spinner"/> အသံထုတ်လုပ်နေပါတယ် · {ttsStage === "joining" ? "အသံဖိုင်များ ပေါင်းစည်းနေသည်" : ttsStage === "adjusting" ? "Speed / Volume ချိန်ညှိနေသည်" : ttsStage === "saving" ? "အသံဖိုင် သိမ်းဆည်းနေသည်" : "စာသားမှ အသံပြောင်းနေသည်"}</span><strong>{ttsProgress}%</strong></div>
+        <progress max="100" value={ttsProgress}/>
+        <small>{ttsProgress}% ပြီးစီး</small>
+      </div>}
       {ttsUrl && <audio className="cv-tts-player" controls preload="none" src={ttsUrl}>Your browser does not support audio playback.</audio>}
       {ttsMessage && <p className="cv-import-message" role="status">{ttsMessage}</p>}
     </section>
