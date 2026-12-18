@@ -117,6 +117,14 @@ function cueSimilarity(left, right) {
   return 1 - previous[b.length] / Math.max(a.length, b.length);
 }
 
+export function isHighConfidenceSingleFrameCue(observation) {
+  return observation?.engine === "RapidOCR" &&
+    typeof observation.text === "string" &&
+    observation.text.length >= 2 &&
+    Number.isFinite(observation.confidence) &&
+    observation.confidence >= 0.97;
+}
+
 export function deduplicateConfirmedCues(confirmed, intervalSeconds = 1) {
   const deduplicated = [];
   for (const cue of confirmed) {
@@ -302,6 +310,16 @@ export async function extractClearSubtitleText(videoPath, intervalSeconds = 1, o
           }
         }
       } else {
+        if (pending && pending.confirmations === 1 && isHighConfidenceSingleFrameCue(pending)) {
+          confirmed.push({
+            text: pending.text,
+            timestampSeconds: pending.timestampSeconds,
+            lastSeenSeconds: pending.lastSeenSeconds,
+            confidence: pending.confidence,
+            confirmations: 1,
+            verification: "rapidocr-high-confidence-single-frame"
+          });
+        }
         pending = {
           text: observation.text,
           timestampSeconds: observation.timestampSeconds,
@@ -313,6 +331,16 @@ export async function extractClearSubtitleText(videoPath, intervalSeconds = 1, o
           confidence: observation.confidence
         };
       }
+    }
+    if (pending && pending.confirmations === 1 && isHighConfidenceSingleFrameCue(pending)) {
+      confirmed.push({
+        text: pending.text,
+        timestampSeconds: pending.timestampSeconds,
+        lastSeenSeconds: pending.lastSeenSeconds,
+        confidence: pending.confidence,
+        confirmations: 1,
+        verification: "rapidocr-high-confidence-single-frame"
+      });
     }
     // Merge only near-identical observations inside a short sampling window.
     const deduplicated = deduplicateConfirmedCues(confirmed, intervalSeconds);
@@ -330,7 +358,7 @@ export async function extractClearSubtitleText(videoPath, intervalSeconds = 1, o
       minimumConfirmations: 2,
       reviewRequired: true,
       elapsedSeconds: Math.round((Date.now() - startedAt) / 1000),
-      note: "RapidOCR is the primary local Chinese subtitle engine. Only detections with confidence at least 0.90 and text confirmed in at least two adjacent sampled frames are returned. Low-confidence, one-frame, blurred, or unreadable text is excluded. Vision OCR is used only when the local engine is unavailable. Near-identical duplicate observations within three sampling intervals are merged; later reappearances are retained. Manually review extracted original text before using it."
+      note: "RapidOCR is the primary local Chinese subtitle engine. Detections with confidence at least 0.97 may be retained from one clear frame; lower-confidence detections require two adjacent-frame confirmations. Low-confidence, blurred, or unreadable text is excluded. Vision OCR is used only when the local engine is unavailable. Near-identical duplicate observations within three sampling intervals are merged; later reappearances are retained. Manually review extracted original text before using it."
     };
   } catch (error) {
     console.error("[" + PROVIDER + " OCR] Subtitle extraction failed:", error.message || error);
