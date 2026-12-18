@@ -1040,7 +1040,7 @@ app.post("/api/tts", async (req, res) => {
   const allowedVoices = new Set(["my-MM-ThihaNeural", "it-IT-GiuseppeMultilingualNeural"]);
   if (!allowedVoices.has(voice) && !(isElevenLabsVoice && /^[A-Za-z0-9_-]{8,64}$/.test(voiceId))) return res.status(400).json({ error: "Unsupported narration voice." });
   if (!text) return res.status(400).json({ error: "Enter Burmese narration text first." });
-  if (Array.from(text).length > 100000) return res.status(413).json({ error: "ဇာတ်ညွှန်းသည် ကာရိုက်တာ ၁၀၀,၀၀၀ ထက်ကျော်နေပါတယ်။" });
+  if (Array.from(text).length > 70000) return res.status(413).json({ error: "ဇာတ်ညွှန်းသည် ကာရိုက်တာ ၇၀,၀၀၀ ထက်ကျော်နေပါတယ်။" });
   if (!isElevenLabsVoice && tone !== "neutral") return res.status(400).json({ error: "Thiha / Giusepp Edge TTS တွင် Voice Tone ပြောင်းလဲမှု မရနိုင်ပါ။ ElevenLabs ကိုရွေးပါ။" });
   if (isElevenLabsVoice && !getElevenLabsApiKey()) return res.status(503).json({ error: "ElevenLabs API key မထည့်ရသေးပါ။" });
 
