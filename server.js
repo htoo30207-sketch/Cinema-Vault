@@ -925,7 +925,7 @@ app.post("/api/translate", async (req, res) => {
 });
 const getElevenLabsApiKey = () => String(process.env.ELEVENLABS_API_KEY || "")
   .trim()
-  .replace(/^Bearer\\s+/i, "")
+  .replace(/^Bearer\s+/i, "")
   .replace(/^["']|["']$/g, "");
 
 const getElevenLabsErrorMessage = data => {
