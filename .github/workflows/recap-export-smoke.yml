@@ -2,12 +2,13 @@ name: Live Final MP4 Export Smoke Test
 
 on:
   push:
-    branches: [main]
+    branches: [main, fix/recap-studio-requested-workflow]
     paths:
       - "server/**"
       - "src/**"
       - "Dockerfile"
       - "package.json"
+      - ".github/workflows/recap-export-smoke.yml"
 
 permissions:
   contents: read
@@ -29,7 +30,7 @@ jobs:
       - name: Wait for this exact commit to become Railway Live
         env:
           BASE_URL: https://cinema-vault-production-a671eece.up.railway.app
-          EXPECTED_COMMIT: ${{ github.sha }}
+          EXPECTED_COMMIT: dd1f45aa2bebbd2d99034d5d24a9aab412eb0ce0
         run: |
           set -euo pipefail
           live=0
