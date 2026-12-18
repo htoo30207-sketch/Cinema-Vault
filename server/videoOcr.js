@@ -139,17 +139,20 @@ async function recognizeFrames(frames, apiKey) {
     return await recognizeFramesLocally(frames);
   }
 
-  const instruction = 'Read only clearly visible subtitle text from each numbered video frame. Copy original characters exactly. Do not translate, infer, repair, paraphrase, or describe images. If absent, blurred, cut off, or uncertain, return empty text. Return JSON only as {"frames":[{"id":1,"text":"..."}]}.';\n  const content = PROVIDER === "Gemini" ? [{ text: instruction }] : [{ type: PROVIDER === "Groq" ? "text" : "input_text", text: instruction }];
+  const instruction = 'Read only clearly visible subtitle text from each numbered video frame. Copy original characters exactly. Do not translate, infer, repair, paraphrase, or describe images. If absent, blurred, cut off, or uncertain, return empty text. Return JSON only as {"frames":[{"id":1,"text":"..."}]}.';
+  const content = PROVIDER === "Gemini" ? [{ text: instruction }] : [{ type: PROVIDER === "Groq" ? "text" : "input_text", text: instruction }];
   for (const frame of frames) {
     const bytes = await readFile(frame.path);
-    if (PROVIDER === "Gemini") content.push({ text: "Frame id " + frame.id + ", video timestamp " + frame.timestampSeconds + " seconds:" });\n    else content.push({ type: PROVIDER === "Groq" ? "text" : "input_text", text: "Frame id " + frame.id + ", video timestamp " + frame.timestampSeconds + " seconds:" });
+    if (PROVIDER === "Gemini") content.push({ text: "Frame id " + frame.id + ", video timestamp " + frame.timestampSeconds + " seconds:" });
+    else content.push({ type: PROVIDER === "Groq" ? "text" : "input_text", text: "Frame id " + frame.id + ", video timestamp " + frame.timestampSeconds + " seconds:" });
     const dataUrl = "data:image/jpeg;base64," + bytes.toString("base64");
     content.push(PROVIDER === "Gemini" ? { inline_data: { mime_type: "image/jpeg", data: bytes.toString("base64") } } : PROVIDER === "Groq" ? { type: "image_url", image_url: { url: dataUrl } } : { type: "input_image", image_url: dataUrl, detail: "original" });
   }
   let lastError;
   for (let attempt = 1; attempt <= 5; attempt += 1) {
     try {
-      const schema = { type: "object", properties: { frames: { type: "array", items: { type: "object", properties: { id: { type: "integer" }, text: { type: "string" } }, required: ["id", "text"] } } }, required: ["frames"] };\n      const body = PROVIDER === "Gemini" ? { contents: [{ role: "user", parts: content }], generationConfig: { temperature: 0, responseMimeType: "application/json", responseSchema: schema, maxOutputTokens: 3000 } } : PROVIDER === "Groq" ? { model: MODEL, messages: [{ role: "user", content }], temperature: 0, max_completion_tokens: 3000, response_format: { type: "json_object" } } : { model: MODEL, input: [{ role: "user", content }], text: { format: { type: "json_schema", name: "frame_subtitle_ocr", strict: true, schema: { type: "object", additionalProperties: false, properties: { frames: { type: "array", items: { type: "object", additionalProperties: false, properties: { id: { type: "integer" }, text: { type: "string" } }, required: ["id", "text"] } } }, required: ["frames"] } } }, max_output_tokens: 3000 };
+      const schema = { type: "object", properties: { frames: { type: "array", items: { type: "object", properties: { id: { type: "integer" }, text: { type: "string" } }, required: ["id", "text"] } } }, required: ["frames"] };
+      const body = PROVIDER === "Gemini" ? { contents: [{ role: "user", parts: content }], generationConfig: { temperature: 0, responseMimeType: "application/json", responseSchema: schema, maxOutputTokens: 3000 } } : PROVIDER === "Groq" ? { model: MODEL, messages: [{ role: "user", content }], temperature: 0, max_completion_tokens: 3000, response_format: { type: "json_object" } } : { model: MODEL, input: [{ role: "user", content }], text: { format: { type: "json_schema", name: "frame_subtitle_ocr", strict: true, schema: { type: "object", additionalProperties: false, properties: { frames: { type: "array", items: { type: "object", additionalProperties: false, properties: { id: { type: "integer" }, text: { type: "string" } }, required: ["id", "text"] } } }, required: ["frames"] } } }, max_output_tokens: 3000 };
       await waitForGroqRequestSlot();
       const response = await fetch(API_URL, { method: "POST", headers: { ...(PROVIDER === "Gemini" ? { "x-goog-api-key": apiKey } : { Authorization: "Bearer " + apiKey }), "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(120000) });
       const payload = await response.json().catch(() => ({}));
