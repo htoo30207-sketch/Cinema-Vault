@@ -4,14 +4,12 @@ import { Download, Film, Scissors, Subtitles, Upload, WandSparkles } from "lucid
 import { parseSubtitleFile, type SubtitleCue } from "../../utils/subtitleParser";
 
 type VideoRecord = { id: string; filename: string; duration: number; size: number; format: string };
-type Segment = { id: string; start: number; end: number };
 type OutputClip = { filename: string; url: string; duration: number; size: number };
 const MAX_UPLOAD = 50 * 1024 * 1024;
 const timeLabel = (value: number) => {
   const n = Math.max(0, Number.isFinite(value) ? value : 0);
   return `${Math.floor(n / 60).toString().padStart(2, "0")}:${(n % 60).toFixed(1).padStart(4, "0")}`;
 };
-const newSegment = (start: number, end: number): Segment => ({ id: crypto.randomUUID(), start, end });
 function splitScript(value: string): SubtitleCue[] {
   const sentences = value.replace(/\r/g, "").trim().split(/(?<=[။!?])\s*|\n+/u).map(x => x.trim()).filter(Boolean);
   if (!sentences.length || sentences.length > 200) return [];
@@ -30,7 +28,6 @@ export default function AIRecapTimelineStudio() {
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [message, setMessage] = useState("");
-  const [segments, setSegments] = useState<Segment[]>([]);
   const [narration, setNarration] = useState("");
   const [voice, setVoice] = useState("my-MM-ThihaNeural");
   const [speed, setSpeed] = useState(1);
@@ -90,7 +87,7 @@ export default function AIRecapTimelineStudio() {
   async function uploadSource() {
     if (!file) return;
     if (file.size > MAX_UPLOAD) { setMessage("ဗီဒီယိုဖိုင် 50 MB ထက် မကျော်ရပါ။"); return; }
-    setUploading(true); setUploadProgress(0); setMessage(""); setVideo(null); setSegments([]);
+    setUploading(true); setUploadProgress(0); setMessage(""); setVideo(null);
     try {
       const form = new FormData(); form.append("video", file);
       const result = await new Promise<any>((resolve, reject) => {
@@ -107,7 +104,6 @@ export default function AIRecapTimelineStudio() {
         request.send(form);
       });
       setVideo(result.video); setDuration(result.video.duration);
-      setSegments([newSegment(0, result.video.duration)]);
       setMessage("Video Upload အောင်မြင်ပါပြီ။");
     } catch (error) { setMessage(error instanceof Error ? error.message : "Upload မအောင်မြင်ပါ။"); }
     finally { setUploading(false); }
@@ -166,7 +162,7 @@ export default function AIRecapTimelineStudio() {
 
     <section style={panel}>
       {sectionTitle("01", "Import & Live Preview", "MP4 / MOV / M4V / WebM / MKV · အများဆုံး 50 MB")}
-      <label className="cv-upload-zone"><Upload size={22}/><strong>{file?.name || "Choose source video"}</strong><span>ဗီဒီယိုဖိုင်ရွေးပြီး Upload လုပ်ပါ</span><input type="file" accept="video/mp4,video/quicktime,video/webm,video/x-matroska,video/*" onChange={e => { setFile(e.target.files?.[0] || null); setVideo(null); setSegments([]); setExported(null); }}/></label>
+      <label className="cv-upload-zone"><Upload size={22}/><strong>{file?.name || "Choose source video"}</strong><span>ဗီဒီယိုဖိုင်ရွေးပြီး Upload လုပ်ပါ</span><input type="file" accept="video/mp4,video/quicktime,video/webm,video/x-matroska,video/*" onChange={e => { setFile(e.target.files?.[0] || null); setVideo(null); setExported(null); }}/></label>
       <div className="cv-tool-actions"><button style={button} onClick={uploadSource} disabled={!file || uploading}><Upload size={14}/>{uploading ? "Uploading…" : "Upload video"}</button>{video && <span className="cv-timeline-source">{video.filename} · {timeLabel(video.duration)}</span>}</div>
       {uploading && <div className="cv-transfer-progress"><div><span>Upload progress</span><strong>{uploadProgress}%</strong></div><progress max="100" value={uploadProgress}/></div>}
       {previewUrl && <div ref={previewRef} style={{ position: "relative", width: "100%", maxWidth: 560, margin: "16px auto 0", aspectRatio: aspect.replace(":", "/"), background: "#000", overflow: "hidden", borderRadius: 12, border: "1px solid #ffffff22" }}>
