@@ -61,6 +61,7 @@ export default function StudioPage() {
   const [ttsGenerating, setTtsGenerating] = useState(false);
   const [ttsVoice, setTtsVoice] = useState("my-MM-ThihaNeural");
   const [ttsUrl, setTtsUrl] = useState("");
+  const [ttsImportedFileName, setTtsImportedFileName] = useState("");
   const [ttsMessage, setTtsMessage] = useState("");
   const [ocrBusy, setOcrBusy] = useState(false);
   const [ocrJobId, setOcrJobId] = useState("");
@@ -391,10 +392,25 @@ export default function StudioPage() {
     }
   }
 
+  useEffect(() => {
+    return () => { if (ttsUrl.startsWith("blob:")) URL.revokeObjectURL(ttsUrl); };
+  }, [ttsUrl]);
+
+  function importCrikkAudio(file?: File) {
+    if (!file) return;
+    if (!file.type.startsWith("audio/") && !/\\.(mp3|wav|m4a|ogg|aac)$/i.test(file.name)) {
+      setTtsMessage("အသံဖိုင် MP3, WAV, M4A, OGG သို့မဟုတ် AAC ကိုသာ ရွေးပါ။");
+      return;
+    }
+    setTtsUrl(URL.createObjectURL(file));
+    setTtsImportedFileName(file.name);
+    setTtsMessage("Crikk မှ ထုတ်ထားသော အသံဖိုင်ကို Cinema Vault ထဲသို့ ထည့်ပြီးပါပြီ။");
+  }
+
   async function generateThihaTts() {
     if (!script.trim()) { setTtsMessage("Enter narration text before generating audio."); return; }
     if (script.trim().length > 5000) { setTtsMessage("This script is over 5,000 characters. Split it into smaller chunks first."); return; }
-    setTtsGenerating(true); setTtsMessage(""); setTtsUrl("");
+    setTtsGenerating(true); setTtsMessage(""); setTtsUrl(""); setTtsImportedFileName("");
     try {
       const response = await fetch("/api/tts", {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -594,8 +610,16 @@ export default function StudioPage() {
       <div className="cv-tts-voice"><strong>{ttsVoice}</strong><span>{ttsVoice === "my-MM-ThihaNeural" ? "Thiha · Myanmar Burmese" : "Giusepp · Multilingual Neural"}</span></div>
       <p className="cv-tool-note">Generate audio from the current script. For reliable processing, each request supports up to 5,000 characters. Split longer scripts into chunks first.</p>
       <div className="cv-tool-actions">
+        <a className="cv-button cv-button--secondary" href="https://crikk.com/generate-audio" target="_blank" rel="noreferrer">Crikk Free မှာ အသံထုတ်ရန်</a>
+      </div>
+      <label className="cv-upload-zone cv-subtitle-upload">
+        <Upload size={20}/><strong>Crikk မှ Download လုပ်ထားသော MP3 ကို ထည့်ရန်</strong><span>MP3, WAV, M4A, OGG, AAC · Free web workflow</span>
+        <input type="file" accept="audio/*,.mp3,.wav,.m4a,.ogg,.aac" onChange={event => importCrikkAudio(event.target.files?.[0])}/>
+      </label>
+      <p className="cv-tool-note">Crikk Free အကောင့်တွင် API မပါသောကြောင့် ဒီနည်းသည် ဝဘ်ဆိုက်မှ အသံထုတ်ပြီး MP3 ကို ကိုယ်တိုင်ပြန်ထည့်သည့်နည်းဖြစ်သည်။ အသံဖိုင်ကို လက်ရှိ browser ထဲတွင်သာ preview/download လုပ်နိုင်သည်။</p>
+      <div className="cv-tool-actions">
         <button className="cv-button cv-button--primary" onClick={generateThihaTts} disabled={!script.trim() || ttsGenerating}><Video size={15}/>{ttsGenerating ? "Generating audio..." : `Generate ${ttsVoice === "my-MM-ThihaNeural" ? "Thiha" : "Giusepp"} voice`}</button>
-        {ttsUrl && <a className="cv-button cv-button--secondary cv-tts-download" href={ttsUrl} download={ttsVoice === "my-MM-ThihaNeural" ? "thiha-narration.mp3" : "giusepp-narration.mp3"}><Download size={15}/> Download MP3</a>}
+        {ttsUrl && <a className="cv-button cv-button--secondary cv-tts-download" href={ttsUrl} download={ttsImportedFileName || (ttsVoice === "my-MM-ThihaNeural" ? "thiha-narration.mp3" : "giusepp-narration.mp3")}><Download size={15}/> Download MP3</a>}
       </div>
       {ttsUrl && <audio className="cv-tts-player" controls preload="none" src={ttsUrl}>Your browser does not support audio playback.</audio>}
       {ttsMessage && <p className="cv-import-message" role="status">{ttsMessage}</p>}
