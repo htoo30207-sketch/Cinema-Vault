@@ -191,7 +191,7 @@ export default function AIRecapTimelineStudio() {
       <div className="cv-tool-actions"><button style={button} onClick={uploadSource} disabled={!file || uploading}><Upload size={14}/>{uploading ? "Uploading…" : "Upload video"}</button>{video && <span className="cv-timeline-source">{video.filename} · {timeLabel(video.duration)}</span>}</div>
       {uploading && <div className="cv-transfer-progress"><div><span>Upload progress</span><strong>{uploadProgress}%</strong></div><progress max="100" value={uploadProgress}/></div>}
       {previewUrl && <div ref={previewRef} style={{ position: "relative", width: "100%", maxWidth: 560, margin: "16px auto 0", aspectRatio: aspect.replace(":", "/"), background: "#000", overflow: "hidden", borderRadius: 12, border: "1px solid #ffffff22" }}>
-        <video ref={videoRef} src={previewUrl} controls playsInline onLoadedMetadata={e => setDuration(e.currentTarget.duration)} style={{ width: "100%", height: "100%", objectFit: "contain" }}/>
+        <video ref={videoRef} src={previewUrl} controls playsInline onLoadedMetadata={e => setDuration(e.currentTarget.duration)} style={{ width: "100%", height: "100%", objectFit: "cover" }}/>
         <div onPointerDown={e => dragOverlay(e, "subtitle")} style={{ position: "absolute", left: "50%", bottom: `${subtitleY}%`, transform: "translate(-50%,50%)", maxWidth: "90%", padding: "3px 7px", color: "white", background: "#000a", fontSize: subtitleSize, textAlign: "center", lineHeight: 1.35, cursor: "move", touchAction: "none", userSelect: "none", border: "1px dashed #ff6471", textShadow: "0 1px 3px #000" }}>{generatedCues[0]?.text || "စာတန်းကို ဒီမှာရွှေ့ပါ"}</div>
         {watermark.trim() && <div onPointerDown={e => dragOverlay(e, "watermark")} style={{ position: "absolute", left: `${watermarkX}%`, bottom: `${watermarkY}%`, transform: "translate(-50%,50%)", color: "white", fontWeight: 800, fontSize: watermarkSize, textShadow: "0 1px 4px #000", cursor: "move", touchAction: "none", userSelect: "none", border: "1px dashed #ff6471", padding: 4 }}>{watermark}</div>}
       </div>}
@@ -235,7 +235,7 @@ export default function AIRecapTimelineStudio() {
         }; reader.readAsText(chosen);
       }}/></label>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(150px,1fr))", gap: 12, marginTop: 14 }}>
-        <label className="cv-field-label">Narration Voice<select style={field} value={voice} onChange={e => setVoice(e.target.value)}><option value="my-MM-ThihaNeural">Thiha · Myanmar</option><option value="it-IT-GiuseppeMultilingualNeural">Giuseppe · Multilingual</option><option value="gemini:charon">Gemini Charon</option></select></label>
+        <label className="cv-field-label">Narration Voice<select style={field} value={voice} onChange={e => setVoice(e.target.value)}><option value="my-MM-ThihaNeural">Thiha · Myanmar</option><option value="it-IT-GiuseppeMultilingualNeural">Giuseppe · Multilingual</option></select></label>
         <label className="cv-field-label">Voice Speed · {speed.toFixed(2)}×<input style={field} type="range" min="0.75" max="1.25" step="0.05" value={speed} onChange={e => setSpeed(Number(e.target.value))}/></label>
         <label className="cv-field-label">Voice Volume · {Math.round(volume * 100)}%<input style={field} type="range" min="0.5" max="1.5" step="0.05" value={volume} onChange={e => setVolume(Number(e.target.value))}/></label>
       </div>
