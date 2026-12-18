@@ -10,6 +10,7 @@ import { extractClearSubtitleText } from "./server/videoOcr.js";
 import { transcribeClearSpeech } from "./server/audioAsr.js";
 import { joinFilterChain, joinFilterGraph } from "./server/ffmpegFilters.js";
 import { buildAudioTrackTimeline } from "./server/audioTimeline.js";
+import { buildSubtitleTimingsFromAudioTracks } from "./server/subtitleTiming.js";
 
 const app = express();
 const PORT = Number(process.env.PORT || 10000);
@@ -1657,6 +1658,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     const alignedSubtitles = [];
     let narrationOffsetMs = 0;
     let narrationDuration = 0;
+    let perCueAudioTracks = false;
     const toneFilters = {
       neutral: [], happy: ["asetrate=25200", "aresample=24000", "atempo=0.9524", "highpass=f=120"],
       sad: ["asetrate=23040", "aresample=24000", "atempo=1.0417", "lowpass=f=5200"],
@@ -1722,13 +1724,26 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       ]), "mix independent uploaded audio timeline");
       tempFiles.push(narrationPath);
       narrationOffsetMs = narrationDuration * 1000;
-      const totalWeight = subtitles.reduce((sum, cue) => sum + Math.max(1, Array.from(cue.text).length), 0);
-      let cursor = 0;
-      subtitles.forEach((cue, index) => {
-        const startMs = Math.round(cursor);
-        cursor += index === subtitles.length - 1 ? narrationOffsetMs - cursor : narrationOffsetMs * Math.max(1, Array.from(cue.text).length) / totalWeight;
-        alignedSubtitles.push({ startMs, endMs: Math.round(cursor), text: cue.text });
-      });
+      // When there is exactly one uploaded narration file per subtitle cue,
+      // use each measured audio track's real timeline rather than estimating
+      // caption timing from character counts.
+      const cueTimings = buildSubtitleTimingsFromAudioTracks(subtitles, preparedTracks);
+      if (cueTimings) {
+        alignedSubtitles.push(...cueTimings);
+        perCueAudioTracks = true;
+        console.info("[recap-export] Subtitle cues aligned to individual uploaded narration tracks", jobId,
+          "cues", cueTimings.length, "duration", narrationDuration.toFixed(3), "seconds");
+      }
+      if (!perCueAudioTracks) {
+        const totalWeight = subtitles.reduce((sum, cue) => sum + Math.max(1, Array.from(cue.text).length), 0);
+        let cursor = 0;
+        subtitles.forEach((cue, index) => {
+          const startMs = Math.round(cursor);
+          cursor += index === subtitles.length - 1 ? narrationOffsetMs - cursor : narrationOffsetMs * Math.max(1, Array.from(cue.text).length) / totalWeight;
+          alignedSubtitles.push({ startMs, endMs: Math.round(cursor), text: cue.text });
+        });
+        console.info("[recap-export] Uploaded narration tracks do not map one-to-one to subtitle cues; using proportional caption timing", jobId);
+      }
       console.info("[recap-export] Mixed uploaded audio timeline", jobId, "tracks", preparedTracks.length, "duration", narrationDuration.toFixed(3), "seconds");
     } else {
       for (let index = 0; index < subtitles.length; index += 1) {
@@ -1826,10 +1841,11 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     // duration of its matching generated narration cue. Cue starts remain fixed;
     // the video inside each cue is sped up/slowed down independently, while the
     // silent gaps between cues are time-mapped linearly back to the next cue.
-    // Keep the legacy path for uploaded narration tracks and when source audio
-    // is intentionally retained, because those tracks do not have per-cue timing.
+    // Uploaded narration can use the same per-scene retiming when there is
+    // exactly one measured audio track per subtitle cue. Retain the legacy path
+    // for multi-cue audio tracks and when source audio is intentionally retained.
     let perSceneVideoTimingFilter = null;
-    if (hasTimedSubtitleCues && !narrationAudioAssets.length && sourceAudioVolume <= 0 &&
+    if (hasTimedSubtitleCues && (!narrationAudioAssets.length || perCueAudioTracks) && sourceAudioVolume <= 0 &&
         alignedSubtitles.length === subtitles.length) {
       const timingPoints = [{ source: 0, target: 0 }];
       for (let index = 0; index < subtitles.length; index += 1) {
