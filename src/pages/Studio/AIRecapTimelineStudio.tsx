@@ -251,7 +251,7 @@ export default function AIRecapTimelineStudio() {
   const sectionTitle = (number: string, title: string, note: string) => <div style={{ display: "flex", gap: 12, alignItems: "center", marginBottom: 16 }}><span style={{ width: 36, height: 36, display: "grid", placeItems: "center", borderRadius: 10, background: "#2b1720", color: "#ff6572", fontWeight: 800 }}>{number}</span><div><h2 style={{ margin: 0, fontSize: 16 }}>{title}</h2><p style={{ margin: "4px 0 0", color: "#999cab", fontSize: 10 }}>{note}</p></div></div>;
 
   return <div className="cv-page cv-studio cv-timeline-page" style={{ maxWidth: 980 }}>
-    <div className="cv-page-heading"><span className="cv-kicker"><Film size={14}/> AI VIDEO PRODUCTION</span><h1 style={{ fontSize: "clamp(30px,6vw,46px)" }}>AI Recap Production Studio</h1><p className="cv-muted">Add your video, full narration audio, voice tone, logo and subtitles, then export one complete MP4.</p></div>
+    <div className="cv-page-heading"><span className="cv-kicker"><Film size={14}/> AI VIDEO PRODUCTION</span><h1 style={{ fontSize: "clamp(30px,6vw,46px)" }}>AI Recap Production Studio</h1><p className="cv-muted">Add your video, narration, background music, sound effects, logo and subtitles, then export one complete MP4.</p></div>
 
     <section style={panel}>
       {sectionTitle("01", "Import & Live Preview", "MP4 / MOV / M4V / WebM / MKV · အများဆုံး 50 MB")}
@@ -270,8 +270,8 @@ export default function AIRecapTimelineStudio() {
     </section>
 
     <section style={panel}>
-      {sectionTitle("02", "Narration & Subtitle", "Narration အသံ၊ Speed၊ Volume နဲ့ စာတန်းကို ချိန်ညှိပါ")}
-      <label className="cv-upload-zone cv-subtitle-upload"><AudioLines size={20}/><strong>Upload narration audio (MP3 / WAV / M4A)</strong><span>ဖိုင်များစွာရွေးနိုင်ပြီး ရွေးထားသည့်အစဉ်အတိုင်း Export ထုတ်ပါမယ်</span><input type="file" accept="audio/mpeg,audio/mp3,audio/wav,audio/x-wav,audio/mp4,audio/m4a,.mp3,.wav,.m4a,.aac" multiple onChange={e => { const files = Array.from(e.target.files || []); setNarrationAudioFiles(files); setAudioTrackSettings(files.map(() => ({ startSeconds: "", volume: 1, kind: "narration" as const }))); }}/></label>
+      {sectionTitle("02", "Audio Tracks & Subtitle", "Narration၊ BGM၊ Sound Effects၊ Speed၊ Volume နဲ့ စာတန်းကို ချိန်ညှိပါ")}
+      <label className="cv-upload-zone cv-subtitle-upload"><AudioLines size={20}/><strong>Upload audio tracks (MP3 / WAV / M4A)</strong><span>Narration၊ Background Music နဲ့ Sound Effects ဖိုင်များစွာ ထည့်နိုင်ပါတယ်</span><input type="file" accept="audio/mpeg,audio/mp3,audio/wav,audio/x-wav,audio/mp4,audio/m4a,.mp3,.wav,.m4a,.aac" multiple onChange={e => { const files = Array.from(e.target.files || []); setNarrationAudioFiles(files); setAudioTrackSettings(files.map(() => ({ startSeconds: "", volume: 1, kind: "narration" as const }))); }}/></label>
       {narrationAudioFiles.length > 0 && <p className="cv-tool-note">{narrationAudioFiles.length} audio files selected · {narrationAudioFiles.map(x => x.name).join(" → ")}</p>}
       {narrationAudioFiles.length > 0 && <div style={{ marginTop: 10, padding: 12, border: "1px solid #ffffff20", borderRadius: 10 }}>
         <strong style={{ fontSize: 12 }}>Independent Audio Timeline</strong>
@@ -332,7 +332,7 @@ export default function AIRecapTimelineStudio() {
     </section>
 
     <section style={panel}>
-      {sectionTitle("04", "AI-Assisted Export", "Full video + all narration audio + voice tone + logo + subtitle ကို MP4 တစ်ဖိုင်တည်းထုတ်ပါ")}
+      {sectionTitle("04", "AI-Assisted Export", "Full video + all audio tracks + voice tone + logo + subtitle ကို MP4 တစ်ဖိုင်တည်းထုတ်ပါ")}
       <button style={button} onClick={exportProject} disabled={!video || !narration.trim() || jobStatus === "processing" || jobStatus === "starting"}><Scissors size={15}/>{jobStatus === "processing" || jobStatus === "starting" ? "Rendering…" : "Export final recap MP4"}</button>
       {(jobStatus === "processing" || jobStatus === "starting") && <div className="cv-transfer-progress"><div><span><span className="cv-spinner"/> FFmpeg Render</span><strong>{jobProgress}%</strong></div><progress max="100" value={jobProgress}/></div>}
       {jobMessage && <p className="cv-import-message" role="status">{jobMessage}</p>}
