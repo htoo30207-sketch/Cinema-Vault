@@ -6,7 +6,7 @@ import { getProviderRetryDelayMs } from "./providerRetry.js";
 
 const CHUNK_SECONDS = Math.max(10, Math.min(20, Number(process.env.OPENAI_ASR_CHUNK_SECONDS) || 15));
 const PROVIDER = process.env.GEMINI_API_KEY ? "Gemini" : process.env.GROQ_API_KEY ? "Groq" : "OpenAI";
-const MODEL = PROVIDER === "Gemini" ? (process.env.GEMINI_ASR_MODEL || "gemini-2.5-flash") : PROVIDER === "Groq" ? (process.env.GROQ_ASR_MODEL || "whisper-large-v3") : (process.env.OPENAI_ASR_MODEL || "gpt-4o-mini-transcribe");
+const MODEL = PROVIDER === "Gemini" ? (process.env.GEMINI_ASR_MODEL || "gemini-3.5-flash-lite") : PROVIDER === "Groq" ? (process.env.GROQ_ASR_MODEL || "whisper-large-v3") : (process.env.OPENAI_ASR_MODEL || "gpt-4o-mini-transcribe");
 const API_URL = PROVIDER === "Gemini" ? "https://generativelanguage.googleapis.com/v1beta/models/" + MODEL + ":generateContent" : PROVIDER === "Groq" ? "https://api.groq.com/openai/v1/audio/transcriptions" : "https://api.openai.com/v1/audio/transcriptions";
 
 function run(command, args, timeoutMs = 180000) {
