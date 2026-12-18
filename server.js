@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { extractClearSubtitleText } from "./server/videoOcr.js";
 import { transcribeClearSpeech } from "./server/audioAsr.js";
 import { joinFilterChain, joinFilterGraph } from "./server/ffmpegFilters.js";
+import { buildAudioTrackTimeline } from "./server/audioTimeline.js";
 
 const app = express();
 const PORT = Number(process.env.PORT || 10000);
@@ -1658,8 +1659,8 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     };
     const selectedToneFilters = toneFilters[voiceTone];
     if (audioAssets.length) {
-      const preparedTracks = [];
-      let automaticCursorSeconds = 0;
+      const preparedTrackPaths = [];
+      const preparedTrackDurations = [];
       for (let index = 0; index < audioAssets.length; index += 1) {
         const asset = audioAssets[index];
         const settings = audioTrackSettings[index] || { startSeconds: null, volume: 1 };
@@ -1678,15 +1679,12 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
           "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", preparedPath
         ]));
         if (!Number.isFinite(measuredDuration) || measuredDuration <= 0) throw new Error("Uploaded audio track " + (index + 1) + " has no measurable audio duration.");
-        const startSeconds = settings.startSeconds === null ? automaticCursorSeconds : settings.startSeconds;
-        const endSeconds = startSeconds + measuredDuration;
-        preparedTracks.push({ path: preparedPath, startSeconds, duration: measuredDuration, endSeconds });
-        automaticCursorSeconds = Math.max(automaticCursorSeconds, endSeconds);
+        preparedTrackPaths.push(preparedPath);
+        preparedTrackDurations.push(measuredDuration);
       }
-      narrationDuration = Math.max(...preparedTracks.map(track => track.endSeconds));
-      if (!Number.isFinite(narrationDuration) || narrationDuration <= 0 || narrationDuration > 3600) {
-        throw new Error("The combined uploaded audio timeline must be between 0 and 3600 seconds.");
-      }
+      const audioTimeline = buildAudioTrackTimeline(preparedTrackDurations, audioTrackSettings);
+      const preparedTracks = audioTimeline.tracks.map(track => ({ ...track, path: preparedTrackPaths[track.index] }));
+      narrationDuration = audioTimeline.duration;
       const inputArgs = [];
       const mixFilters = preparedTracks.map((track, index) => {
         inputArgs.push("-i", track.path);
