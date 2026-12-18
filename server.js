@@ -1818,12 +1818,36 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     const finalFilterGraph = joinFilterGraph(filterParts);
     console.info("[recap-export] Validated FFmpeg filter graph", jobId, "filters", filterParts.length, "hasEmptyComponent", false);
     finalArgs.push("-filter_complex", finalFilterGraph, "-map", "[vout]", "-map", "1:a:0");
+    // Keep the audio stream alive for the complete rendered video duration.
+    // This prevents the MP4 from ending with a shorter audio stream when the video is padded.
+    finalArgs.push("-af", "apad=whole_dur=" + outputDuration.toFixed(3) + ",atrim=duration=" + outputDuration.toFixed(3));
     finalArgs.push(
       "-c:v", "libx264", "-preset", "ultrafast", "-threads", "0", "-crf", "23", "-pix_fmt", "yuv420p",
       "-c:a", "aac", "-b:a", "160k", "-t", String(outputDuration),
       "-movflags", "+faststart", outputPath
     );
     await enqueueProcessing(() => run("ffmpeg", finalArgs));
+    const syncProbe = await run("ffprobe", [
+      "-v", "error", "-show_entries", "stream=codec_type,start_time,duration",
+      "-of", "json", outputPath
+    ]);
+    const syncStreams = JSON.parse(syncProbe).streams || [];
+    const videoStream = syncStreams.find(stream => stream.codec_type === "video");
+    const audioStream = syncStreams.find(stream => stream.codec_type === "audio");
+    if (!videoStream || !audioStream) throw new Error("Final MP4 must contain both video and audio streams.");
+    const videoStart = Number(videoStream.start_time || 0);
+    const audioStart = Number(audioStream.start_time || 0);
+    const videoStreamDuration = Number(videoStream.duration);
+    const audioStreamDuration = Number(audioStream.duration);
+    if (![videoStart, audioStart, videoStreamDuration, audioStreamDuration].every(Number.isFinite)) {
+      throw new Error("Final MP4 audio/video timing could not be verified.");
+    }
+    const startDrift = Math.abs(videoStart - audioStart);
+    const endDrift = Math.abs(videoStreamDuration - audioStreamDuration);
+    if (startDrift > 0.05 || endDrift > 0.12) {
+      throw new Error("Final MP4 audio/video sync validation failed (start drift " + startDrift.toFixed(3) + "s, duration drift " + endDrift.toFixed(3) + "s).");
+    }
+    console.info("[recap-export] Final MP4 A/V sync verified", jobId, "start drift", startDrift.toFixed(3), "s", "duration drift", endDrift.toFixed(3), "s");
     const info = await stat(outputPath);
     if (!info.size) throw new Error("FFmpeg produced an empty final MP4.");
     await persistGeneratedAsset(outputFilename, "generated-clips", "video/mp4");
