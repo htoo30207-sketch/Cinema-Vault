@@ -923,16 +923,62 @@ app.post("/api/translate", async (req, res) => {
     return res.status(error.status || 503).json({ error: error.message || "အခမဲ့ AI ဘာသာပြန်မှု မအောင်မြင်ပါ။" });
   }
 });
+app.get("/api/tts/voices", async (_req, res) => {
+  const apiKey = process.env.ELEVENLABS_API_KEY || "";
+  if (!apiKey) return res.status(503).json({ error: "ElevenLabs Free ချိတ်ဆက်ရန် Railway Variables ထဲတွင် ELEVENLABS_API_KEY ထည့်ရန် လိုအပ်ပါတယ်။" });
+  try {
+    const response = await fetch("https://api.elevenlabs.io/v2/voices?category=premade&page_size=100", {
+      headers: { "xi-api-key": apiKey }
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) return res.status(response.status).json({ error: data.detail?.message || data.detail || data.message || "ElevenLabs voice list ကို မရယူနိုင်ပါ။" });
+    const voices = (Array.isArray(data.voices) ? data.voices : [])
+      .filter(voice => voice && voice.category === "premade" && typeof voice.voice_id === "string" && typeof voice.name === "string")
+      .map(voice => ({ id: voice.voice_id, name: voice.name }));
+    return res.set("Cache-Control", "no-store").json({ voices });
+  } catch (error) {
+    return res.status(502).json({ error: error.message || "ElevenLabs voice list request failed." });
+  }
+});
 app.post("/api/tts", async (req, res) => {
   const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
   const voice = typeof req.body?.voice === "string" ? req.body.voice : "my-MM-ThihaNeural";
+  const isElevenLabsVoice = voice.startsWith("elevenlabs:");
+  const elevenLabsVoiceId = isElevenLabsVoice ? voice.slice("elevenlabs:".length) : "";
   const allowedVoices = new Set(["my-MM-ThihaNeural", "it-IT-GiuseppeMultilingualNeural"]);
-  if (!allowedVoices.has(voice)) return res.status(400).json({ error: "Unsupported narration voice." });
+  if (!allowedVoices.has(voice) && !(isElevenLabsVoice && /^[A-Za-z0-9_-]{8,64}$/.test(elevenLabsVoiceId))) return res.status(400).json({ error: "Unsupported narration voice." });
   if (!text) return res.status(400).json({ error: "Enter Burmese narration text first." });
   if (text.length > 5000) return res.status(413).json({ error: "TTS text is limited to 5,000 characters per audio file. Split the script into smaller chunks." });
   const filename = randomUUID() + ".mp3";
   const outputPath = path.join(OUTPUT_DIR, filename);
   try {
+    if (isElevenLabsVoice) {
+      const apiKey = process.env.ELEVENLABS_API_KEY || "";
+      if (!apiKey) return res.status(503).json({ error: "ElevenLabs Free API key မထည့်ရသေးပါ။ Railway Variables ထဲတွင် ELEVENLABS_API_KEY ထည့်ပါ။" });
+      console.info("[tts] Starting ElevenLabs Burmese TTS", filename);
+      const elevenResponse = await fetch("https://api.elevenlabs.io/v1/text-to-speech/" + encodeURIComponent(elevenLabsVoiceId) + "?output_format=mp3_44100_128", {
+        method: "POST",
+        headers: { "xi-api-key": apiKey, "Content-Type": "application/json", Accept: "audio/mpeg" },
+        body: JSON.stringify({ text, model_id: "eleven_v4" })
+      });
+      if (!elevenResponse.ok) {
+        const errorBody = await elevenResponse.text();
+        let message = errorBody.slice(0, 1200);
+        try {
+          const parsed = JSON.parse(errorBody);
+          message = parsed.detail?.message || parsed.detail?.status || parsed.message || message;
+        } catch {}
+        throw new Error("ElevenLabs TTS (" + elevenResponse.status + "): " + message);
+      }
+      const audioBytes = Buffer.from(await elevenResponse.arrayBuffer());
+      if (!audioBytes.length || (audioBytes.subarray(0, 3).toString("ascii") !== "ID3" && !(audioBytes[0] === 0xff && (audioBytes[1] & 0xe0) === 0xe0))) {
+        throw new Error("ElevenLabs returned an invalid or empty MP3 audio file.");
+      }
+      await writeFile(outputPath, audioBytes);
+      const fileInfo = await stat(outputPath);
+      await enqueueProcessing(() => persistGeneratedAsset(filename, "tts-audio", "audio/mpeg"));
+      return res.status(201).json({ audio: { filename, voice, size: fileInfo.size, url: "/media/" + filename } });
+    }
     console.info("[tts] Starting Edge TTS", filename);
     await enqueueProcessing(() => new Promise((resolve, reject) => {
       const timeoutMs = Math.max(30000, Number(process.env.TTS_COMMAND_TIMEOUT_MS) || 120000);
