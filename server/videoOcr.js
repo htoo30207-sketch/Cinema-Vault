@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { getProviderRetryDelayMs } from "./providerRetry.js";
 
 const PROVIDER = process.env.GEMINI_API_KEY ? "Gemini" : process.env.GROQ_API_KEY ? "Groq" : "OpenAI";
-const MODEL = PROVIDER === "Gemini" ? (process.env.GEMINI_OCR_MODEL || "gemini-2.5-flash") : PROVIDER === "Groq" ? (process.env.GROQ_OCR_MODEL || "qwen/qwen3.8-27b") : (process.env.OPENAI_OCR_MODEL || "gpt-4o");
+const MODEL = PROVIDER === "Gemini" ? (process.env.GEMINI_OCR_MODEL || "gemini-3.5-flash-lite") : PROVIDER === "Groq" ? (process.env.GROQ_OCR_MODEL || "qwen/qwen3.8-27b") : (process.env.OPENAI_OCR_MODEL || "gpt-4o");
 const API_URL = PROVIDER === "Gemini" ? "https://generativelanguage.googleapis.com/v1beta/models/" + MODEL + ":generateContent" : PROVIDER === "Groq" ? "https://api.groq.com/openai/v1/chat/completions" : "https://api.openai.com/v1/responses";
 const MAX_FRAMES = 600;
 const FRAMES_PER_REQUEST = PROVIDER === "Groq" ? 1 : 4;
