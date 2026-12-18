@@ -1608,7 +1608,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   catch (error) { return res.status(503).json({ error: error.message || "Source video could not be restored." }); }
 
   const jobId = randomUUID();
-  const job = { id: jobId, videoId: video.id, status: "processing", progress: 0, completedClips: 0, totalClips: segments.length + subtitles.length + 2, clips: [], createdAt: Date.now(), task: "recap-export" };
+  const job = { id: jobId, videoId: video.id, status: "processing", progress: 0, completedClips: 0, totalClips: subtitles.length + 2, clips: [], createdAt: Date.now(), task: "recap-export" };
   console.info("[recap-export] Accepted speech-aligned job", jobId, "video", video.id, "script chars", Array.from(narrationText).length, "subtitle cues", subtitles.length, "cue chars", subtitles.reduce((sum, cue) => sum + Array.from(cue.text).length, 0), "cue source", Array.isArray(suppliedCues) && suppliedCues.length ? "provided subtitles" : "auto-split full narration");
   try { await saveJob(job); } catch (error) { return res.status(503).json({ error: error.message || "Could not save recap job." }); }
   res.status(202).json({ job: { id: jobId, status: job.status, totalClips: job.totalClips, progress: 0 } });
@@ -1617,7 +1617,6 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   const outputFilename = jobId + "-recap.mp4";
   const outputPath = path.join(OUTPUT_DIR, outputFilename);
   const subtitlePath = path.join(OUTPUT_DIR, jobId + "-burmese.srt");
-  const concatPath = path.join(OUTPUT_DIR, jobId + "-concat.txt");
   const narrationConcatPath = path.join(OUTPUT_DIR, jobId + "-thiha-concat.txt");
   const narrationPath = path.join(OUTPUT_DIR, jobId + "-thiha.wav");
   try {
@@ -1763,39 +1762,13 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       }
     }
 
-    const segmentPaths = [];
-    for (let index = 0; index < segments.length; index += 1) {
-      const segment = segments[index];
-      const segmentPath = path.join(OUTPUT_DIR, jobId + "-segment-" + String(index + 1).padStart(3, "0") + ".mp4");
-      segmentPaths.push(segmentPath); tempFiles.push(segmentPath);
-      console.info("[recap-export] Preparing source segment", jobId, index + 1, "input", path.basename(video.path), "range", segment.start, segment.end);
-      await enqueueProcessing(() => run("ffmpeg", [
-        "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
-        "-progress", "pipe:1", "-stats_period", "5",
-        "-filter_threads", "1", "-threads", "1",
-        "-ss", String(segment.start), "-i", video.path, "-t", String(segment.end - segment.start),
-        "-map", "0:v:0", "-an",
-        "-vf", "fps=30",
-        "-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-crf", "23",
-        "-pix_fmt", "yuv420p", segmentPath
-      ], { onProgress: progress => {
-        if (progress.progress === "continue" || progress.progress === "end") {
-          console.info("[recap-export] FFmpeg segment progress", jobId, index + 1, "out_time", progress.out_time || "unknown", "speed", progress.speed || "unknown", "state", progress.progress);
-        }
-      } }), "FFmpeg source segment " + (index + 1));
-      job.completedClips = subtitles.length + index + 1;
-      job.progress = Math.round((job.completedClips / job.totalClips) * 75);
-      await updateJob(job);
-    }
-    await writeFile(concatPath, segmentPaths.map(file => "file '" + file.replace(/'/g, "'\\''") + "'").join("\n") + "\n", "utf8");
-    tempFiles.push(concatPath);
-    const joinedPath = path.join(OUTPUT_DIR, jobId + "-joined.mp4");
-    tempFiles.push(joinedPath);
-    await enqueueProcessing(() => run("ffmpeg", [
-      "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-f", "concat", "-safe", "0", "-i", concatPath,
-      "-c", "copy", "-movflags", "+faststart", joinedPath
-    ]));
-    job.progress = 82; job.completedClips = subtitles.length + segments.length + 1; await updateJob(job);
+    // Use the uploaded source directly. The previous pipeline encoded every source
+    // frame into a temporary MP4 and then encoded it again with subtitles/masks.
+    // A single final encode is substantially faster and avoids an intermediate quality loss.
+    const joinedPath = video.path;
+    job.progress = 82;
+    job.completedClips = subtitles.length + 1;
+    await updateJob(job);
     const escapedSubtitlePath = subtitlePath.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
     const outputWidth = aspectRatio === "9:16" ? outputSize : aspectRatio === "16:9" ? Math.round(outputSize * 16 / 9) : outputSize;
     const outputHeight = aspectRatio === "9:16" ? Math.round(outputSize * 16 / 9) : aspectRatio === "16:9" ? outputSize : outputSize;
@@ -1811,11 +1784,10 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     const watermarkYExpression = "h-text_h-h*" + (watermarkY / 100).toFixed(3);
     const designVideoFilters = [];
     if (watermark) designVideoFilters.push("drawtext=text='" + safeWatermark + "':fontsize=" + watermarkSize + ":fontcolor=white:borderw=2:bordercolor=black@0.65:x=(w-text_w)*" + (watermarkX / 100).toFixed(3) + ":y=" + watermarkYExpression);
-    designVideoFilters.push(subtitleFilter);
     const baseVideoFilter = joinFilterChain(baseVideoFilters);
-    const overlayAndSubtitle = joinFilterChain(designVideoFilters);
+    const overlayDesign = joinFilterChain(designVideoFilters);
     console.info("[recap-export] Muxing full narration with blur masks and subtitles", jobId, "duration", narrationDuration, "masks", blurMasks.length);
-    const finalArgs = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-filter_threads", "1", "-threads", "1", "-i", joinedPath, "-i", narrationPath];
+    const finalArgs = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-filter_complex_threads", "2", "-threads", "2", "-i", joinedPath, "-i", narrationPath];
     if (logoAsset) finalArgs.push("-i", logoAsset.path);
     const filterParts = [];
     let currentLabel = "0:v";
@@ -1834,17 +1806,20 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
         filterParts.push("[maskmain" + index + "][maskblur" + index + "]overlay=" + x + ":" + y + "[" + nextLabel + "]");
         currentLabel = nextLabel;
       });
-      filterParts.push("[" + currentLabel + "]" + overlayAndSubtitle + "[subbed]");
-    } else filterParts.push("[0:v]" + baseVideoFilter + overlayAndSubtitle + "[subbed]");
+      filterParts.push("[" + currentLabel + "]" + (overlayDesign || "null") + "[subbed]");
+    } else filterParts.push("[0:v]" + joinFilterChain([baseVideoFilter, overlayDesign || "null"]) + "[subbed]");
+    // Keep subtitles as the final visual layer so blur masks and logos can never
+    // obscure Burmese captions, even when their preview rectangles overlap.
     if (logoAsset) {
       filterParts.push("[2:v]scale=" + Math.round(outputWidth * logoWidth / 100) + ":-1[logo]");
-      filterParts.push("[subbed][logo]overlay=x=W*" + (logoX / 100).toFixed(3) + ":y=H*" + (logoY / 100).toFixed(3) + ":format=auto[vout]");
-    } else filterParts.push("[subbed]null[vout]");
+      filterParts.push("[subbed][logo]overlay=x=W*" + (logoX / 100).toFixed(3) + ":y=H*" + (logoY / 100).toFixed(3) + ":format=auto[designed]");
+    } else filterParts.push("[subbed]null[designed]");
+    filterParts.push("[designed]" + subtitleFilter + "[vout]");
     const finalFilterGraph = joinFilterGraph(filterParts);
     console.info("[recap-export] Validated FFmpeg filter graph", jobId, "filters", filterParts.length, "hasEmptyComponent", false);
     finalArgs.push("-filter_complex", finalFilterGraph, "-map", "[vout]", "-map", "1:a:0");
     finalArgs.push(
-      "-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-crf", "23", "-pix_fmt", "yuv420p",
+      "-c:v", "libx264", "-preset", "ultrafast", "-threads", "2", "-crf", "23", "-pix_fmt", "yuv420p",
       "-c:a", "aac", "-b:a", "160k", "-t", String(outputDuration),
       "-movflags", "+faststart", outputPath
     );
