@@ -4,10 +4,13 @@ on:
   push:
     branches: [main]
     paths:
+      - "server.js"
       - "server/**"
+      - "tests/**"
       - "src/**"
       - "Dockerfile"
       - "package.json"
+      - ".github/workflows/recap-export-smoke.yml"
 
 permissions:
   contents: read
