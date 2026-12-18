@@ -1110,9 +1110,7 @@ app.post("/api/tts", async (req, res) => {
   if (typeof toneTag !== "string") return res.status(400).json({ error: "Unsupported Voice Tone." });
   if (!Number.isFinite(speed) || speed < 0.75 || speed > 1.25) return res.status(400).json({ error: "Voice Speed သည် 0.75× မှ 1.25× အတွင်း ဖြစ်ရပါမယ်။" });
   if (!Number.isFinite(volume) || volume < 0.5 || volume > 1.5) return res.status(400).json({ error: "Voice Volume သည် 50% မှ 150% အတွင်း ဖြစ်ရပါမယ်။" });
-  const isElevenLabsVoice = voice.startsWith("elevenlabs:");
-  const isGeminiVoice = voice === "gemini:charon";
-  const voiceId = isElevenLabsVoice ? voice.slice("elevenlabs:".length) : "";
+  const voiceId = isElevenLabsVoice ? (elevenLabsVoiceId || voice.slice("elevenlabs:".length)) : "";
   const allowedVoices = new Set(["my-MM-ThihaNeural", "it-IT-GiuseppeMultilingualNeural", "gemini:charon"]);
   if (!allowedVoices.has(voice) && !(isElevenLabsVoice && /^[A-Za-z0-9_-]{8,64}$/.test(voiceId))) return res.status(400).json({ error: "Unsupported narration voice." });
   if (!text) return res.status(400).json({ error: "Enter Burmese narration text first." });
