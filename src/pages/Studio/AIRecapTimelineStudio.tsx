@@ -215,7 +215,7 @@ export default function AIRecapTimelineStudio() {
             <label>Out <input type="number" min="0" max={duration} step="0.1" value={clip.end} onChange={e => setSegments(items => items.map(x => x.id === clip.id ? { ...x, end: Number(e.target.value) } : x))}/></label>
             <div className="cv-timeline-controls"><button aria-label="Move clip up" onClick={() => moveClip(i, -1)} disabled={i === 0}><ArrowUp size={15}/></button><button aria-label="Move clip down" onClick={() => moveClip(i, 1)} disabled={i === segments.length - 1}><ArrowDown size={15}/></button><button aria-label="Remove clip" onClick={() => setSegments(items => items.filter(x => x.id !== clip.id))}><Trash2 size={15}/></button></div>
           </div>
-          <div className="cv-timeline-track"><i style={{ left: `${duration ? clip.start / duration * 100 : 0}%`, width: `${duration ? Math.max(0, (clip.end - clip.start) / duration * 100 : 0}%` }}/></div>
+          <div className="cv-timeline-track"><i style={{ left: `${duration ? clip.start / duration * 100 : 0}%`, width: `${duration ? Math.max(0, (clip.end - clip.start) / duration * 100) : 0}%` }}/></div>
         </div>)}
       </div>
       <div className="cv-timeline-summary"><span>{segments.length} clips</span><strong>{timeLabel(totalDuration)} total</strong></div>
