@@ -654,7 +654,7 @@ Return ONLY valid JSON in this exact structure: {"translations":[{"id":1,"text":
           <button className="cv-button cv-button--secondary" type="button" onClick={() => addAsrLine(index)}>ဒီ ASR စာကြောင်းကို Add လုပ်မည်</button>
         </div>)}
       </div>}
-      <p className="cv-tool-note">OCR နဲ့ ASR ရလဒ်တွေကို သီးခြားစာရင်းနှစ်ခုအဖြစ် ပြထားပါတယ်။ Checkbox အမှန်ခြစ်စရာမလိုဘဲ ထည့်ချင်တဲ့ စာကြောင်းရဲ့ Add ခလုတ်ကို နှိပ်ရုံနဲ့ Step 02 ထဲ တစ်ကြောင်းချင်း ထည့်နိုင်ပါတယ်။ ASR စာသားကို မူရင်းအသံနဲ့ တိုက်စစ်ပြီးမှ Add လုပ်ပါ။
+      <p className="cv-tool-note">OCR နဲ့ ASR ရလဒ်တွေကို သီးခြားစာရင်းနှစ်ခုအဖြစ် ပြထားပါတယ်။ Checkbox အမှန်ခြစ်စရာမလိုဘဲ ထည့်ချင်တဲ့ စာကြောင်းရဲ့ Add ခလုတ်ကို နှိပ်ရုံနဲ့ Step 02 ထဲ တစ်ကြောင်းချင်း ထည့်နိုင်ပါတယ်။ ASR စာသားကို မူရင်းအသံနဲ့ တိုက်စစ်ပြီးမှ Add လုပ်ပါ။</p>
 
       {subtitleCues.length > 0 && <div className="cv-cue-summary"><Clock3 size={15}/><strong>{subtitleCues.length} verified timed cues imported</strong><span>{formatDuration(subtitleCues[subtitleCues.length - 1].endMs / 1000)}</span><button aria-label="Clear imported subtitle timing" onClick={() => { setSubtitleCues([]); setSubtitleMessage("Subtitle timing cleared. The script text remains."); }}><Trash2 size={15}/></button></div>}
     </section>
