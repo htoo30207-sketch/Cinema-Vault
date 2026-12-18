@@ -128,6 +128,25 @@ function cueSimilarity(left, right) {
   return 1 - previous[b.length] / Math.max(a.length, b.length);
 }
 
+export function deduplicateConfirmedCues(confirmed, intervalSeconds = 1) {
+  const deduplicated = [];
+  for (const cue of confirmed) {
+    const previous = deduplicated[deduplicated.length - 1];
+    const gapSeconds = previous ? cue.timestampSeconds - previous.lastSeenSeconds : Infinity;
+    if (previous && gapSeconds <= intervalSeconds * 3 && cueSimilarity(previous.text, cue.text) >= 0.92) {
+      previous.lastSeenSeconds = Math.max(previous.lastSeenSeconds, cue.lastSeenSeconds);
+      previous.confirmations += cue.confirmations;
+      if (Number.isFinite(cue.confidence) && (!Number.isFinite(previous.confidence) || cue.confidence > previous.confidence)) {
+        previous.text = cue.text;
+        previous.confidence = cue.confidence;
+      }
+    } else {
+      deduplicated.push({ ...cue });
+    }
+  }
+  return deduplicated;
+}
+
 function responseText(payload) {
   return (payload.output || []).flatMap(item => Array.isArray(item.content) ? item.content : [])
     .filter(item => item.type === "output_text" && typeof item.text === "string")
@@ -300,24 +319,8 @@ export async function extractClearSubtitleText(videoPath, intervalSeconds = 1, o
         };
       }
     }
-    // OCR can briefly lose a frame and then read the same on-screen subtitle again.
-    // Collapse only near-identical repeats within a short sampling window; preserve
-    // later genuine reappearances of the same dialogue.
-    const deduplicated = [];
-    for (const cue of confirmed) {
-      const previous = deduplicated[deduplicated.length - 1];
-      const gapSeconds = previous ? cue.timestampSeconds - previous.lastSeenSeconds : Infinity;
-      if (previous && gapSeconds <= intervalSeconds * 3 && cueSimilarity(previous.text, cue.text) >= 0.92) {
-        previous.lastSeenSeconds = Math.max(previous.lastSeenSeconds, cue.lastSeenSeconds);
-        previous.confirmations += cue.confirmations;
-        if (Number.isFinite(cue.confidence) && (!Number.isFinite(previous.confidence) || cue.confidence > previous.confidence)) {
-          previous.text = cue.text;
-          previous.confidence = cue.confidence;
-        }
-      } else {
-        deduplicated.push({ ...cue });
-      }
-    }
+    // Merge only near-identical observations inside a short sampling window.
+    const deduplicated = deduplicateConfirmedCues(confirmed, intervalSeconds);
     onProgress({ stage: "completed", progress: 100, processedFrames: files.length, totalFrames: files.length });
     return {
       engine: (usedVisionFrames && (usedTesseractFrames || usedRapidOcrFrames)) || (usedTesseractFrames && usedRapidOcrFrames)
