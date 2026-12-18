@@ -68,3 +68,12 @@
 
 .cv-admin-page{max-width:900px}.cv-admin-form{display:grid;gap:12px;margin-top:18px;padding-top:16px;border-top:1px solid #ffffff14}.cv-admin-form h3{margin:0;font:600 16px "Space Grotesk",sans-serif}.cv-admin-form>label,.cv-admin-grid label{display:grid;gap:6px;color:#aeb0bd;font-size:11px}.cv-admin-form .cv-field{width:100%;min-width:0}.cv-admin-form textarea.cv-field{padding:10px;resize:vertical}.cv-admin-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.cv-admin-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid #ffffff12}.cv-admin-row>button:first-child,.cv-admin-row>span{display:grid;gap:4px;min-width:0;text-align:left;background:none;border:0;color:#f5f5f7}.cv-admin-row strong{font-size:12px;overflow-wrap:anywhere}.cv-admin-row small{font-size:10px;color:#9295a4}.cv-admin-row>button:last-child{flex:none;display:grid;place-items:center;width:34px;height:34px;border:1px solid #ffffff18;border-radius:8px;background:#171a25;color:#ff7180}.cv-admin-row .cv-admin-link{display:flex;align-items:center;gap:5px;width:auto;padding:0 10px;color:#ff7180;font-size:10px}.cv-admin-check{display:flex!important;align-items:center;gap:8px!important}.cv-admin-check input{accent-color:#ff5262}.cv-admin-movie-list{display:grid}.cv-admin-grid .cv-field{width:100%}
 @media(max-width:520px){.cv-admin-grid{grid-template-columns:1fr}.cv-admin-row{align-items:flex-start}.cv-admin-row .cv-admin-link{padding:7px}}
+
+.cv-tts-adjustments{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px}
+.cv-tts-adjustment{display:grid;gap:9px;padding:13px;background:#0b0d14;border:1px solid #ffffff14;border-radius:11px}
+.cv-tts-adjustment>span{display:flex;align-items:center;justify-content:space-between;gap:8px;color:#d9dae1;font-size:11px}
+.cv-tts-adjustment>span b{color:#ff7180;font-variant-numeric:tabular-nums}
+.cv-tts-adjustment input{width:100%;accent-color:#ff5262}
+.cv-tts-adjustment small,.cv-tts-progress small{font-size:9px;color:#9295a4}
+.cv-tts-progress{margin-top:14px}
+@media(max-width:520px){.cv-tts-adjustments{grid-template-columns:1fr}}
