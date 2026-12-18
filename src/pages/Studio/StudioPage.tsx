@@ -293,6 +293,11 @@ export default function StudioPage() {
     setOcrMessage("Selected clear OCR text was added to the script. Please proofread it against the video.");
   }
 
+  function addOcrTextToOriginalSource() {
+    addVerifiedOriginalLinesToSource(ocrResults.map(item => item.text));
+    setOcrMessage("ရှင်းလင်းပြီးသား OCR မူရင်းစာသားကို Step 03 သို့ ထည့်ပြီးပါပြီ။");
+  }
+
 
   async function transcribeVideoAudio() {
     if (!uploadedVideo) { setAsrMessage("Upload a video to the server first."); return; }
@@ -318,26 +323,50 @@ export default function StudioPage() {
     setAsrMessage("အသုံးပြုသူကိုယ်တိုင် အတည်ပြုရွေးချယ်ထားတဲ့ ASR စာကြောင်းများကိုသာ Script ထဲ ထည့်ပြီးပါပြီ။");
   }
 
+  function addAsrTextToOriginalSource() {
+    const selected = asrResults.filter((_, index) => asrSelectedIndices.includes(index)).map(item => item.text);
+    if (!selected.length) { setAsrMessage("မူရင်းအသံနဲ့ တိုက်စစ်ပြီး မှန်ကန်ကြောင်း အတည်ပြုထားတဲ့ စာကြောင်းတွေကို အရင်ရွေးပါ။"); return; }
+    addVerifiedOriginalLinesToSource(selected);
+    setAsrSelectedIndices([]);
+    setAsrMessage("အတည်ပြုထားတဲ့ ASR မူရင်းစာသားကို Step 03 သို့ ထည့်ပြီးပါပြီ။");
+  }
+
+  function getOriginalLines() {
+    return sourceText.split(/\r\n|\n|\r/).filter(line => line.trim().length > 0);
+  }
+
+  function addVerifiedOriginalLinesToSource(linesToAdd: string[]) {
+    const clean = linesToAdd.map(line => line.trim()).filter(Boolean);
+    if (!clean.length) return;
+    setSourceText(current => {
+      const existing = current.split(/\r\n|\n|\r/).filter(line => line.trim().length > 0);
+      const combined = [...existing, ...clean];
+      return combined.join("\n");
+    });
+    setChatGptTranslationText("");
+    setChatGptImportMessage(`မူရင်းစာသား ${clean.length} ကြောင်းကို Step 03 ထဲ ထည့်ပြီးပါပြီ။ ChatGPT အတွက် Copy လုပ်နိုင်ပါပြီ။`);
+  }
+
   async function copyOriginalForChatGPT() {
-    const originalLines = sourceText.split(/\r?\n/).filter(line => line.trim().length > 0);
+    const originalLines = getOriginalLines();
     if (!originalLines.length) {
-      setChatGptImportMessage("ဘာသာပြန်ရန် မူရင်းစာကြောင်း မရှိသေးပါ။");
+      setChatGptImportMessage("ဘာသာပြန်ရန် မူရင်းစာကြောင်း မရှိသေးပါ။ Step 02 မှ အတည်ပြုထားသော OCR/ASR စာသားကို အရင်ထည့်ပါ။");
       return;
     }
     const payload = {
-      sourceLines: originalLines.map((source, index) => ({ id: index + 1, source })),
-      instruction: "Translate every source line into natural spoken Myanmar Burmese. Preserve every ID and line order. Do not omit, merge, summarize, or invent. Return a JSON object with a translations array; each item must contain its original numeric id and Burmese text."
+      translations: originalLines.map((source, index) => ({ id: index + 1, source })),
+      instruction: 'Translate every source line into natural spoken Myanmar Burmese. Return ONLY valid JSON in this exact shape: {"translations":[{"id":1,"text":"မြန်မာဘာသာပြန်စာသား"}]}. Keep every ID exactly once. Do not omit, merge, split, reorder, summarize, or invent lines. One Burmese sentence per ID.'
     };
     try {
       await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
-      setChatGptImportMessage(`မူရင်းစာကြောင်း ${originalLines.length} ကြောင်းကို ID များနဲ့ Copy လုပ်ပြီးပါပြီ။ ChatGPT ထဲမှာ ဘာသာပြန်ပြီး JSON ရလဒ်ကို အောက်ကနေရာမှာ ပြန်ထည့်ပါ။`);
+      setChatGptImportMessage(`မူရင်းစာကြောင်း ${originalLines.length} ကြောင်းကို ID 1 မှ ${originalLines.length} အထိ Copy လုပ်ပြီးပါပြီ။ ပြန်ရလာသော JSON ကို အောက်တွင် Paste လုပ်ပါ။`);
     } catch {
       setChatGptImportMessage("Clipboard ခွင့်ပြုချက်မရပါ။ မူရင်းစာသားကို ရွေးပြီး Copy လုပ်ပါ။");
     }
   }
 
   function importChatGPTTranslation() {
-    const originalLines = sourceText.split(/\r?\n/).filter(line => line.trim().length > 0);
+    const originalLines = getOriginalLines();
     if (!originalLines.length) {
       setChatGptImportMessage("မူရင်း Script ကို အရင်ထည့်ပါ။");
       return;
@@ -348,23 +377,37 @@ export default function StudioPage() {
         .replace(/\s*\x60{3}$/, "");
       const parsed = JSON.parse(raw);
       const translations = parsed?.translations;
-      if (!Array.isArray(translations) || translations.length !== originalLines.length) {
-        throw new Error(`မူရင်း ${originalLines.length} ကြောင်းရှိပေမဲ့ ဘာသာပြန် ${Array.isArray(translations) ? translations.length : 0} ကြောင်းသာ ရရှိပါတယ်။`);
+      if (!Array.isArray(translations)) throw new Error('JSON ထဲမှာ "translations" စာရင်း မတွေ့ပါ။');
+      const expected = originalLines.length;
+      if (translations.length !== expected) {
+        throw new Error(`မူရင်း ${expected} ကြောင်းရှိပေမဲ့ ဘာသာပြန် ${translations.length} ကြောင်းသာ ရရှိပါတယ်။ ပျောက်နေသောစာကြောင်းကို ဖြည့်ပြီး ပြန်ထည့်ပါ။`);
       }
-      const output = translations.map((item: { id?: unknown; text?: unknown }, index: number) => {
-        if (item?.id !== index + 1) throw new Error(`ID ${index + 1} မမှန်ပါ။ ID အစီအစဉ်ကို မပြောင်းပါနဲ့။`);
-        if (typeof item.text !== "string" || !item.text.trim()) throw new Error(`ID ${index + 1} ဘာသာပြန်စာသား လွတ်နေပါတယ်။`);
-        const value = item.text.trim();
-        if (!/[\u1000-\u109F\uAA60-\uAA7F\uA9E0-\uA9FF]/.test(value) || /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/.test(value)) {
-          throw new Error(`ID ${index + 1} မှာ မြန်မာဘာသာပြန်စာသား မပြည့်စုံပါ။`);
+
+      const byId = new Map<number, string>();
+      for (const item of translations) {
+        if (!item || typeof item !== "object" || !Number.isInteger(Number(item.id))) {
+          throw new Error("ဘာသာပြန်တစ်ကြောင်းမှာ ID မမှန်ပါ။ မူရင်း ID နံပါတ်ကို မပြောင်းပါနဲ့။");
         }
-        return value;
-      });
+        const id = Number(item.id);
+        if (id < 1 || id > expected) throw new Error(`မူရင်းမှာ မရှိတဲ့ ID ${id} ပါနေပါတယ်။`);
+        if (byId.has(id)) throw new Error(`ID ${id} ထပ်နေပါတယ်။ ID တစ်ခုကို တစ်ကြိမ်သာ ထည့်ပါ။`);
+        if (typeof item.text !== "string" || !item.text.trim()) throw new Error(`ID ${id} ဘာသာပြန်စာသား လွတ်နေပါတယ်။`);
+        const value = item.text.trim();
+        if (/\r|\n/.test(value)) throw new Error(`ID ${id} မှာ စာကြောင်းအများကြီး ပါနေပါတယ်။ ID တစ်ခုလျှင် တစ်ကြောင်းသာ ထည့်ပါ။`);
+        if (!/[\u1000-\u109F\uAA60-\uAA7F\uA9E0-\uA9FF]/.test(value) || /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/.test(value)) {
+          throw new Error(`ID ${id} မှာ မြန်မာဘာသာပြန်စာသား မပြည့်စုံပါ။`);
+        }
+        byId.set(id, value);
+      }
+      const missing = Array.from({ length: expected }, (_, index) => index + 1).filter(id => !byId.has(id));
+      if (missing.length) throw new Error(`ပျောက်နေသော ID များ: ${missing.join(", ")}။ မူရင်း Script ကို မပြောင်းထားပါ။`);
+
+      const output = Array.from({ length: expected }, (_, index) => byId.get(index + 1)!);
       setScript(output.join("\n"));
       setSubtitleCues([]);
-      setChatGptImportMessage(`အောင်မြင်ပါပြီ။ မူရင်း ${originalLines.length} ကြောင်းလုံးကို ID အစီအစဉ်အတိုင်း ထည့်သွင်းပြီးပါပြီ။ မူရင်း Script ကို မပြောင်းထားပါ။`);
+      setChatGptImportMessage(`အောင်မြင်ပါပြီ။ ID 1 မှ ${expected} အထိ စာကြောင်းအားလုံး ပြန်ထည့်ပြီးပါပြီ။ မူရင်းစာသားကို မပြောင်းထားပါ။`);
     } catch (error) {
-      setChatGptImportMessage(error instanceof Error ? error.message : "ChatGPT ဘာသာပြန်ရလဒ်ကို ဖတ်မရပါ။ မူရင်း Script ကို မပြောင်းထားပါ။");
+      setChatGptImportMessage(error instanceof Error ? error.message : "JSON ကို ဖတ်မရပါ။ မူရင်း Script ကို မပြောင်းထားပါ။");
     }
   }
 
@@ -533,7 +576,8 @@ export default function StudioPage() {
 
       <div className="cv-tool-actions">
         <button className="cv-button cv-button--secondary" onClick={extractVideoOcr} disabled={!uploadedVideo || ocrBusy || asrBusy}><FileText size={15}/>{ocrBusy ? "Reading video subtitles..." : "Extract clear subtitles from video"}</button>
-        {ocrResults.length > 0 && <button className="cv-button cv-button--primary" onClick={addOcrTextToScript}>Add OCR text to script</button>}
+        {ocrResults.length > 0 && <button className="cv-button cv-button--primary" onClick={addOcrTextToScript}>Add OCR text to narration</button>}
+        {ocrResults.length > 0 && <button className="cv-button cv-button--secondary" onClick={addOcrTextToOriginalSource}>Add OCR original text to Step 03</button>}
       </div>
       {ocrBusy && <div className="cv-transfer-progress" role="status"><div><span>OCR · {ocrStage === "recognizing" ? "Reading subtitle frames" : ocrStage === "extracting-frames" ? "Extracting video frames" : "Starting OCR"}</span><strong>{ocrProgress}%</strong></div><progress max="100" value={ocrProgress}/></div>}
       {ocrMessage && <p className="cv-import-message" role="status">{ocrMessage}</p>}
@@ -542,7 +586,8 @@ export default function StudioPage() {
 
       <div className="cv-tool-actions">
         <button className="cv-button cv-button--secondary" onClick={transcribeVideoAudio} disabled={!uploadedVideo || asrBusy || ocrBusy}><Video size={15}/>{asrBusy ? "Listening and transcribing..." : "Transcribe clear speech (ASR)"}</button>
-        {asrResults.length > 0 && <button className="cv-button cv-button--primary" onClick={addAsrTextToScript} disabled={asrSelectedIndices.length === 0}>Add manually verified lines to script ({asrSelectedIndices.length})</button>}
+        {asrResults.length > 0 && <button className="cv-button cv-button--primary" onClick={addAsrTextToScript} disabled={asrSelectedIndices.length === 0}>Add verified lines to narration ({asrSelectedIndices.length})</button>}
+        {asrResults.length > 0 && <button className="cv-button cv-button--secondary" onClick={addAsrTextToOriginalSource} disabled={asrSelectedIndices.length === 0}>Add verified original lines to Step 03 ({asrSelectedIndices.length})</button>}
       </div>
       {asrBusy && <div className="cv-transfer-progress" role="status"><div><span>ASR · {asrStage === "transcribing" ? "Speech transcription" : asrStage === "validating" ? "Checking speech and timestamps" : asrStage === "extracting-audio" ? "Preparing audio" : "Starting ASR"}</span><strong>{asrProgress}%</strong></div><progress max="100" value={asrProgress}/></div>}
       {asrMessage && <p className="cv-import-message" role="status">{asrMessage}</p>}
