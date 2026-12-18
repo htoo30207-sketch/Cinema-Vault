@@ -12,7 +12,7 @@ const FRAMES_PER_REQUEST = PROVIDER === "Groq" ? 1 : 4;
 // Groq's free vision tier has a low input-token-per-minute ceiling. A single
 // 1024px frame can consume roughly 2k tokens, so pace requests to stay below
 // the common 7k TPM limit instead of exhausting all retries in a burst.
-const GROQ_REQUEST_INTERVAL_MS = Math.max(10000, Number(process.env.GROQ_OCR_MIN_INTERVAL_MS) || 22000);
+const GROQ_REQUEST_INTERVAL_MS = Math.max(10000, Number(process.env.GROQ_OCR_MIN_INTERVAL_MS) || 19000);
 let lastGroqRequestAt = 0;
 let groqRateLimitedUntil = 0;
 async function waitForGroqRequestSlot() {
@@ -50,7 +50,7 @@ function run(command, args, timeoutMs = 180000) {
 }
 
 function normalizeCue(value) {
-  return String(value || "").normalize("NFKC")
+  return String(value || "").normalize("NFC")
     .replace(/[\u200B-\u200D\uFEFF]/g, "")
     .replace(/\s+/gu, " ").trim();
 }
@@ -126,6 +126,25 @@ function cueSimilarity(left, right) {
     previous = current;
   }
   return 1 - previous[b.length] / Math.max(a.length, b.length);
+}
+
+export function deduplicateConfirmedCues(confirmed, intervalSeconds = 1) {
+  const deduplicated = [];
+  for (const cue of confirmed) {
+    const previous = deduplicated[deduplicated.length - 1];
+    const gapSeconds = previous ? cue.timestampSeconds - previous.lastSeenSeconds : Infinity;
+    if (previous && gapSeconds <= intervalSeconds * 3 && cueSimilarity(previous.text, cue.text) >= 0.92) {
+      previous.lastSeenSeconds = Math.max(previous.lastSeenSeconds, cue.lastSeenSeconds);
+      previous.confirmations += cue.confirmations;
+      if (Number.isFinite(cue.confidence) && (!Number.isFinite(previous.confidence) || cue.confidence > previous.confidence)) {
+        previous.text = cue.text;
+        previous.confidence = cue.confidence;
+      }
+    } else {
+      deduplicated.push({ ...cue });
+    }
+  }
+  return deduplicated;
 }
 
 function responseText(payload) {
@@ -300,6 +319,8 @@ export async function extractClearSubtitleText(videoPath, intervalSeconds = 1, o
         };
       }
     }
+    // Merge only near-identical observations inside a short sampling window.
+    const deduplicated = deduplicateConfirmedCues(confirmed, intervalSeconds);
     onProgress({ stage: "completed", progress: 100, processedFrames: files.length, totalFrames: files.length });
     return {
       engine: (usedVisionFrames && (usedTesseractFrames || usedRapidOcrFrames)) || (usedTesseractFrames && usedRapidOcrFrames)
@@ -308,13 +329,13 @@ export async function extractClearSubtitleText(videoPath, intervalSeconds = 1, o
       model: usedRapidOcrFrames
         ? (usedVisionFrames || usedTesseractFrames ? MODEL + " + PP-OCRv6-small" : "PP-OCRv6-small")
         : usedTesseractFrames ? (usedVisionFrames ? MODEL + " + tesseract-chi_sim" : "tesseract-chi_sim") : MODEL,
-      cues: confirmed,
+      cues: deduplicated,
       sampledFrames: files.length,
       intervalSeconds,
       minimumConfirmations: 2,
       reviewRequired: true,
       elapsedSeconds: Math.round((Date.now() - startedAt) / 1000),
-      note: "Only clearly read subtitle text repeated in at least two adjacent sampled frames is returned. One-frame, uncertain, blurred, or unreadable text is excluded. Local RapidOCR is used automatically when the Groq vision quota is rate-limited, with Tesseract as a secondary local fallback; manually review all extracted text."
+      note: "Only clearly read subtitle text repeated in at least two adjacent sampled frames is returned. One-frame, uncertain, blurred, or unreadable text is excluded. Near-identical duplicate observations within three sampling intervals are merged; later reappearances are retained. Groq requests retain one-frame pacing to avoid exceeding the free-tier token budget; manually review all extracted text."
     };
   } catch (error) {
     console.error("[" + PROVIDER + " OCR] Subtitle extraction failed:", error.message || error);
