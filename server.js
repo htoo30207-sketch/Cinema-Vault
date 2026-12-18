@@ -1811,9 +1811,11 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       filterParts.push("[0:v]" + baseVideoFilter + "[maskbase0]");
       currentLabel = "maskbase0";
       blurMasks.forEach((mask, index) => {
-        const x = Math.round(outputWidth * mask.x / 100), y = Math.round(outputHeight * mask.y / 100);
-        const width = Math.max(2, Math.min(outputWidth - x, Math.round(outputWidth * mask.width / 100)));
-        const height = Math.max(2, Math.min(outputHeight - y, Math.round(outputHeight * mask.height / 100)));
+        // Keep crop geometry even so FFmpeg's yuv420p chroma planes can crop every mask safely.
+        const x = Math.min(outputWidth - 2, Math.max(0, Math.round(outputWidth * mask.x / 100 / 2) * 2));
+        const y = Math.min(outputHeight - 2, Math.max(0, Math.round(outputHeight * mask.y / 100 / 2) * 2));
+        const width = Math.max(2, Math.min(outputWidth - x, Math.round(outputWidth * mask.width / 100 / 2) * 2));
+        const height = Math.max(2, Math.min(outputHeight - y, Math.round(outputHeight * mask.height / 100 / 2) * 2));
         filterParts.push("[" + currentLabel + "]split=2[maskmain" + index + "][maskcrop" + index + "]");
         filterParts.push("[maskcrop" + index + "]crop=" + width + ":" + height + ":" + x + ":" + y + ",boxblur=12:2[maskblur" + index + "]");
         const nextLabel = "maskbase" + (index + 1);
