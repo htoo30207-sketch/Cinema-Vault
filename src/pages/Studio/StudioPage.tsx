@@ -610,7 +610,7 @@ export default function StudioPage() {
       <select id="cv-tts-voice-select" className="cv-field" value={ttsVoice} onChange={event => setTtsVoice(event.target.value)}>
         <option value="my-MM-ThihaNeural">Thiha · my-MM-ThihaNeural (Default)</option>
         <option value="it-IT-GiuseppeMultilingualNeural">Giusepp · it-IT-GiuseppeMultilingualNeural</option>
-        <optgroup label="ElevenLabs · Eleven v4"><option value="elevenlabs:IKne3meq5aSn9XLyUdCD">My Voice 1</option><option value="elevenlabs:iP95p4xoKVk53GoZ742">My Voice 2</option><option value="elevenlabs:custom">Custom Voice ID</option></optgroup>
+        <optgroup label="ElevenLabs · Eleven v4"><option value="elevenlabs:IKne3meq5aSn9XLyUdCD">My Voice 1</option><option value="elevenlabs:iP95p4xoKVk53GoZ742B">My Voice 2</option><option value="elevenlabs:custom">Custom Voice ID</option></optgroup>
       </select>
       <div className="cv-tts-voice"><strong>{ttsVoice.startsWith("elevenlabs:") ? "ElevenLabs · Eleven v4" : ttsVoice}</strong><span>{ttsVoice === "my-MM-ThihaNeural" ? "Thiha · Myanmar Burmese" : ttsVoice === "it-IT-GiuseppeMultilingualNeural" ? "Giusepp · Multilingual Neural" : "ElevenLabs · Eleven v4 · Burmese"}</span></div>
       {ttsVoice === "elevenlabs:custom" && <><label className="cv-field-label" htmlFor="cv-elevenlabs-voice-id">ElevenLabs Voice ID</label><input id="cv-elevenlabs-voice-id" className="cv-field" value={elevenLabsVoiceId} onChange={event => setElevenLabsVoiceId(event.target.value)} placeholder="Paste your ElevenLabs Voice ID" autoComplete="off" /><p className="cv-tool-note">Voice စာရင်း API မလိုဘဲ Voice ID ကို တိုက်ရိုက်သုံးပါတယ်။ Voice ID ကို ElevenLabs ထဲက ကိုယ်သုံးမယ့် Voice ရဲ့ Details မှာ ရယူပါ။</p></>}
