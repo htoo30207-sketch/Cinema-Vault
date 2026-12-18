@@ -467,7 +467,8 @@ Return ONLY valid JSON in this exact structure: {"translations":[{"id":1,"text":
         setTtsStage(job.stage || "processing");
         if (job.status === "completed" && job.audio?.url) {
           setTtsUrl(job.audio.url);
-          setTtsMessage((ttsVoice === "gemini:charon" ? "Google Gemini Charon" : ttsVoice === "my-MM-ThihaNeural" ? "Thiha" : ttsVoice === "it-IT-GiuseppeMultilingualNeural" ? "Giusepp" : "ElevenLabs Free") + " အသံဖိုင် ထုတ်လုပ်ပြီးပါပြီ။");
+          const completedVoice = job.audio.voice || ttsVoice;
+          setTtsMessage((completedVoice === "gemini:charon" ? "Google Gemini Charon" : completedVoice === "my-MM-ThihaNeural" ? "Thiha" : completedVoice === "it-IT-GiuseppeMultilingualNeural" ? "Giusepp" : "ElevenLabs Free") + " အသံဖိုင် ထုတ်လုပ်ပြီးပါပြီ။");
           setTtsProgress(100);
           setTtsGenerating(false);
           setTtsJobId("");
@@ -485,7 +486,7 @@ Return ONLY valid JSON in this exact structure: {"translations":[{"id":1,"text":
     const timer = window.setInterval(pollTts, 1200);
     pollTts();
     return () => { active = false; window.clearInterval(timer); };
-  }, [ttsJobId, ttsVoice]);
+  }, [ttsJobId]);
 
   async function generateThihaTts() {
     if (!script.trim()) { setTtsMessage("အသံမထုတ်ခင် ဇာတ်ကြောင်းစာသား ထည့်ပါ။"); return; }
