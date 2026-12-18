@@ -2008,6 +2008,14 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     const info = await stat(outputPath);
     if (!info.size) throw new Error("FFmpeg produced an empty final MP4.");
     await persistGeneratedAsset(outputFilename, "generated-clips", "video/mp4");
+    const subtitleFilename = path.basename(subtitlePath);
+    const subtitleInfo = await stat(subtitlePath);
+    await persistGeneratedAsset(subtitleFilename, "generated-clips", "application/x-subrip");
+    if (!hasRemoteCatalog) {
+      const subtitleTempIndex = tempFiles.indexOf(subtitlePath);
+      if (subtitleTempIndex >= 0) tempFiles.splice(subtitleTempIndex, 1);
+    }
+    job.subtitleFile = { filename: subtitleFilename, url: "/media/" + subtitleFilename, size: subtitleInfo.size };
     job.clips = [{ index: 1, filename: outputFilename, duration: outputDuration, size: info.size, url: "/media/" + outputFilename }];
     job.audioDuration = narrationDuration;
     job.subtitleCueCount = alignedSubtitles.length;
@@ -2019,7 +2027,8 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     job.status = "failed"; job.error = error.message || "Final recap export failed."; job.failedAt = Date.now();
     await unlink(outputPath).catch(() => {});
     await deleteGeneratedAsset(outputFilename, "generated-clips").catch(cleanupError => console.error("Recap export cleanup failed:", cleanupError.message || cleanupError));
-    job.clips = []; job.progress = 0;
+    await deleteGeneratedAsset(path.basename(subtitlePath), "generated-clips").catch(cleanupError => console.error("Recap SRT cleanup failed:", cleanupError.message || cleanupError));
+    job.clips = []; job.subtitleFile = null; job.progress = 0;
     await updateJob(job).catch(saveError => console.error("Could not persist failed recap job:", saveError.message || saveError));
   } finally {
     await Promise.all(tempFiles.map(file => unlink(file).catch(() => {})));
