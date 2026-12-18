@@ -4,9 +4,9 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { getProviderRetryDelayMs } from "./providerRetry.js";
 
-const PROVIDER = process.env.GROQ_API_KEY ? "Groq" : "OpenAI";
-const MODEL = PROVIDER === "Groq" ? (process.env.GROQ_OCR_MODEL || "qwen/qwen3.8-27b") : (process.env.OPENAI_OCR_MODEL || "gpt-4o");
-const API_URL = PROVIDER === "Groq" ? "https://api.groq.com/openai/v1/chat/completions" : "https://api.openai.com/v1/responses";
+const PROVIDER = process.env.GEMINI_API_KEY ? "Gemini" : process.env.GROQ_API_KEY ? "Groq" : "OpenAI";
+const MODEL = PROVIDER === "Gemini" ? (process.env.GEMINI_OCR_MODEL || "gemini-2.5-flash") : PROVIDER === "Groq" ? (process.env.GROQ_OCR_MODEL || "qwen/qwen3.8-27b") : (process.env.OPENAI_OCR_MODEL || "gpt-4o");
+const API_URL = PROVIDER === "Gemini" ? "https://generativelanguage.googleapis.com/v1beta/models/" + MODEL + ":generateContent" : PROVIDER === "Groq" ? "https://api.groq.com/openai/v1/chat/completions" : "https://api.openai.com/v1/responses";
 const MAX_FRAMES = 600;
 const FRAMES_PER_REQUEST = PROVIDER === "Groq" ? 1 : 4;
 // Groq's free vision tier has a low input-token-per-minute ceiling. A single
@@ -139,19 +139,19 @@ async function recognizeFrames(frames, apiKey) {
     return await recognizeFramesLocally(frames);
   }
 
-  const content = [{ type: PROVIDER === "Groq" ? "text" : "input_text", text: 'Read only clearly visible subtitle text from each numbered video frame. Copy original characters exactly. Do not translate, infer, repair, paraphrase, or describe images. If absent, blurred, cut off, or uncertain, return empty text. Return JSON only as {"frames":[{"id":1,"text":"..."}]}.' }];
+  const instruction = 'Read only clearly visible subtitle text from each numbered video frame. Copy original characters exactly. Do not translate, infer, repair, paraphrase, or describe images. If absent, blurred, cut off, or uncertain, return empty text. Return JSON only as {"frames":[{"id":1,"text":"..."}]}.';\n  const content = PROVIDER === "Gemini" ? [{ text: instruction }] : [{ type: PROVIDER === "Groq" ? "text" : "input_text", text: instruction }];
   for (const frame of frames) {
     const bytes = await readFile(frame.path);
-    content.push({ type: PROVIDER === "Groq" ? "text" : "input_text", text: "Frame id " + frame.id + ", video timestamp " + frame.timestampSeconds + " seconds:" });
+    if (PROVIDER === "Gemini") content.push({ text: "Frame id " + frame.id + ", video timestamp " + frame.timestampSeconds + " seconds:" });\n    else content.push({ type: PROVIDER === "Groq" ? "text" : "input_text", text: "Frame id " + frame.id + ", video timestamp " + frame.timestampSeconds + " seconds:" });
     const dataUrl = "data:image/jpeg;base64," + bytes.toString("base64");
-    content.push(PROVIDER === "Groq" ? { type: "image_url", image_url: { url: dataUrl } } : { type: "input_image", image_url: dataUrl, detail: "original" });
+    content.push(PROVIDER === "Gemini" ? { inline_data: { mime_type: "image/jpeg", data: bytes.toString("base64") } } : PROVIDER === "Groq" ? { type: "image_url", image_url: { url: dataUrl } } : { type: "input_image", image_url: dataUrl, detail: "original" });
   }
   let lastError;
   for (let attempt = 1; attempt <= 5; attempt += 1) {
     try {
-      const body = PROVIDER === "Groq" ? { model: MODEL, messages: [{ role: "user", content }], temperature: 0, max_completion_tokens: 3000, response_format: { type: "json_object" } } : { model: MODEL, input: [{ role: "user", content }], text: { format: { type: "json_schema", name: "frame_subtitle_ocr", strict: true, schema: { type: "object", additionalProperties: false, properties: { frames: { type: "array", items: { type: "object", additionalProperties: false, properties: { id: { type: "integer" }, text: { type: "string" } }, required: ["id", "text"] } } }, required: ["frames"] } } }, max_output_tokens: 3000 };
+      const schema = { type: "object", properties: { frames: { type: "array", items: { type: "object", properties: { id: { type: "integer" }, text: { type: "string" } }, required: ["id", "text"] } } }, required: ["frames"] };\n      const body = PROVIDER === "Gemini" ? { contents: [{ role: "user", parts: content }], generationConfig: { temperature: 0, responseMimeType: "application/json", responseSchema: schema, maxOutputTokens: 3000 } } : PROVIDER === "Groq" ? { model: MODEL, messages: [{ role: "user", content }], temperature: 0, max_completion_tokens: 3000, response_format: { type: "json_object" } } : { model: MODEL, input: [{ role: "user", content }], text: { format: { type: "json_schema", name: "frame_subtitle_ocr", strict: true, schema: { type: "object", additionalProperties: false, properties: { frames: { type: "array", items: { type: "object", additionalProperties: false, properties: { id: { type: "integer" }, text: { type: "string" } }, required: ["id", "text"] } } }, required: ["frames"] } } }, max_output_tokens: 3000 };
       await waitForGroqRequestSlot();
-      const response = await fetch(API_URL, { method: "POST", headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(120000) });
+      const response = await fetch(API_URL, { method: "POST", headers: { ...(PROVIDER === "Gemini" ? { "x-goog-api-key": apiKey } : { Authorization: "Bearer " + apiKey }), "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(120000) });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) {
         const detail = payload?.error?.message || "Vision request failed.";
@@ -176,7 +176,7 @@ async function recognizeFrames(frames, apiKey) {
         }
         throw error;
       }
-      const raw = PROVIDER === "Groq" ? payload?.choices?.[0]?.message?.content : responseText(payload);
+      const raw = PROVIDER === "Gemini" ? (payload?.candidates?.[0]?.content?.parts || []).map(part => part.text || "").join("") : PROVIDER === "Groq" ? payload?.choices?.[0]?.message?.content : responseText(payload);
       if (typeof raw !== "string" || !raw.trim()) throw new Error(PROVIDER + " OCR returned an empty response.");
       const parsed = JSON.parse(raw.replace(/^\\uFEFF/u, "").replace(/^\x60\x60\x60(?:json)?\s*/iu, "").replace(/\s*\x60\x60\x60$/u, ""));
       if (!Array.isArray(parsed.frames)) throw new Error(PROVIDER + " OCR did not return a frames array.");
@@ -205,8 +205,8 @@ async function recognizeFrames(frames, apiKey) {
   throw lastError || new Error(PROVIDER + " OCR failed.");
 }
 export async function extractClearSubtitleText(videoPath, intervalSeconds = 1, onProgress = () => {}) {
-  const apiKey = PROVIDER === "Groq" ? process.env.GROQ_API_KEY : process.env.OPENAI_API_KEY;
-  if (!apiKey) throw new Error("Set GROQ_API_KEY or OPENAI_API_KEY to enable subtitle OCR.");
+  const apiKey = PROVIDER === "Gemini" ? process.env.GEMINI_API_KEY : PROVIDER === "Groq" ? process.env.GROQ_API_KEY : process.env.OPENAI_API_KEY;
+  if (!apiKey) throw new Error("Set GEMINI_API_KEY (preferred), GROQ_API_KEY, or OPENAI_API_KEY to enable subtitle OCR.");
   const startedAt = Date.now();
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "cinema-vault-" + PROVIDER.toLowerCase() + "-ocr-"));
   try {
