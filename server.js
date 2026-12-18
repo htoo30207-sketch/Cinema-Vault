@@ -1505,6 +1505,22 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   const narrationText = typeof req.body?.narrationText === "string" ? req.body.narrationText.trim() : "";
   const requested = req.body?.segments;
   const suppliedCues = req.body?.subtitles;
+  const voice = typeof req.body?.voice === "string" ? req.body.voice : "my-MM-ThihaNeural";
+  const speed = Number(req.body?.speed ?? 1);
+  const volume = Number(req.body?.volume ?? 1);
+  const aspectRatio = ["9:16", "16:9", "1:1"].includes(req.body?.aspectRatio) ? req.body.aspectRatio : "9:16";
+  const outputSize = Number(req.body?.outputSize ?? 720);
+  const subtitleFontSize = Math.max(14, Math.min(42, Math.round(Number(req.body?.subtitleFontSize ?? 22))));
+  const subtitlePosition = Math.max(2, Math.min(40, Number(req.body?.subtitlePosition ?? 8)));
+  const watermark = typeof req.body?.watermark === "string" ? req.body.watermark.slice(0, 80).trim() : "";
+  const watermarkSize = Math.max(10, Math.min(48, Math.round(Number(req.body?.watermarkSize ?? 22))));
+  const watermarkX = Math.max(3, Math.min(97, Number(req.body?.watermarkX ?? 50)));
+  const watermarkY = Math.max(3, Math.min(97, Number(req.body?.watermarkY ?? 12)));
+  const allowedRecapVoices = new Set(["my-MM-ThihaNeural", "it-IT-GiuseppeMultilingualNeural"]);
+  if (!allowedRecapVoices.has(voice)) return res.status(400).json({ error: "Unsupported narration voice for recap export." });
+  if (!Number.isFinite(speed) || speed < 0.75 || speed > 1.25) return res.status(400).json({ error: "Voice Speed သည် 0.75× မှ 1.25× အတွင်း ဖြစ်ရပါမယ်။" });
+  if (!Number.isFinite(volume) || volume < 0.5 || volume > 1.5) return res.status(400).json({ error: "Voice Volume သည် 50% မှ 150% အတွင်း ဖြစ်ရပါမယ်။" });
+  if (![720, 1080].includes(outputSize)) return res.status(400).json({ error: "Output Size သည် 720p သို့မဟုတ် 1080p ဖြစ်ရပါမယ်။" });
   const cues = Array.isArray(suppliedCues) && suppliedCues.length
     ? suppliedCues
     : splitNarrationIntoCues(narrationText);
@@ -1588,14 +1604,17 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
           else finish(new Error(stderr.slice(-2500) || "Thiha speech generation failed for subtitle " + (index + 1) + "."));
         });
         child.stdin.on("error", error => finish(error));
-        child.stdin.end(JSON.stringify({ text: cue.text, voice: "my-MM-ThihaNeural", output: cueMp3 }));
+        child.stdin.end(JSON.stringify({ text: cue.text, voice, output: cueMp3 }));
       }), "Thiha TTS cue " + (index + 1));
       const mp3Info = await stat(cueMp3);
       if (!mp3Info.size) throw new Error("Thiha returned empty audio for subtitle " + (index + 1) + ".");
-      await enqueueProcessing(() => run("ffmpeg", [
-        "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", cueMp3,
-        "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", cueWav
-      ]));
+      const cueAudioFilters = [];
+      if (Math.abs(speed - 1) > 0.001) cueAudioFilters.push("atempo=" + speed.toFixed(2));
+      if (Math.abs(volume - 1) > 0.001) cueAudioFilters.push("volume=" + volume.toFixed(2));
+      const cueConvertArgs = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", cueMp3];
+      if (cueAudioFilters.length) cueConvertArgs.push("-filter:a", cueAudioFilters.join(","));
+      cueConvertArgs.push("-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", cueWav);
+      await enqueueProcessing(() => run("ffmpeg", cueConvertArgs));
       const cueDuration = Number(await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", cueWav]));
       if (!Number.isFinite(cueDuration) || cueDuration <= 0) throw new Error("Could not measure Thiha audio for subtitle " + (index + 1) + ".");
       console.info("[recap-export] Thiha cue completed", jobId, index + 1, "chars", Array.from(cue.text).length, "audio seconds", cueDuration.toFixed(3), "mp3 bytes", mp3Info.size);
@@ -1658,7 +1677,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
         "-filter_threads", "1", "-threads", "1",
         "-ss", String(segment.start), "-i", video.path, "-t", String(segment.end - segment.start),
         "-map", "0:v:0", "-an",
-        "-vf", "scale=w='min(1280,iw)':h='min(1280,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,fps=30",
+        "-vf", "fps=30",
         "-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-crf", "23",
         "-pix_fmt", "yuv420p", segmentPath
       ], { onProgress: progress => {
@@ -1680,8 +1699,16 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     ]));
     job.progress = 82; job.completedClips = subtitles.length + segments.length + 1; await updateJob(job);
     const escapedSubtitlePath = subtitlePath.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
-    const subtitleFilter = "subtitles=filename='" + escapedSubtitlePath + "':charenc=UTF-8:force_style='FontName=Noto Sans Myanmar,FontSize=22,Outline=2,Shadow=1,Alignment=2,MarginV=40'";
-    const finalVideoFilter = "scale=w='min(1280,iw)':h='min(1280,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,fps=30," + subtitleFilter;
+    const outputWidth = aspectRatio === "9:16" ? outputSize : aspectRatio === "16:9" ? Math.round(outputSize * 16 / 9) : outputSize;
+    const outputHeight = aspectRatio === "9:16" ? Math.round(outputSize * 16 / 9) : aspectRatio === "16:9" ? outputSize : outputSize;
+    const marginV = Math.max(20, Math.round(outputHeight * subtitlePosition / 100));
+    const subtitleFilter = "subtitles=filename='" + escapedSubtitlePath + "':charenc=UTF-8:force_style='FontName=Noto Sans Myanmar,FontSize=" + subtitleFontSize + ",Outline=2,Shadow=1,Alignment=2,MarginV=" + marginV + "'";
+    let finalVideoFilter = "scale=" + outputWidth + ":" + outputHeight + ":force_original_aspect_ratio=increase,crop=" + outputWidth + ":" + outputHeight + ",fps=30," + subtitleFilter;
+    if (watermark) {
+      const safeWatermark = watermark.replace(/\\/g, "\\\\").replace(/:/g, "\\:").replace(/'/g, "\\'").replace(/%/g, "\\%").replace(/,/g, "\\,");
+      const watermarkYExpression = "h-text_h-h*" + (watermarkY / 100).toFixed(3);
+      finalVideoFilter += ",drawtext=text='" + safeWatermark + "':fontsize=" + watermarkSize + ":fontcolor=white:borderw=2:bordercolor=black@0.65:x=(w-text_w)*" + (watermarkX / 100).toFixed(3) + ":y=" + watermarkYExpression;
+    }
     console.info("[recap-export] Muxing measured Thiha audio and speech-aligned Burmese subtitles", jobId, "voice duration", narrationDuration);
     await enqueueProcessing(() => run("ffmpeg", [
       "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
