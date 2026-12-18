@@ -126,21 +126,62 @@ export default function AIRecapTimelineStudio() {
     finally { setUploading(false); }
   }
 
-  function dragOverlay(event: ReactPointerEvent<HTMLDivElement>, target: "subtitle" | "watermark") {
+  function dragOverlay(event: ReactPointerEvent<HTMLElement>, target: "subtitle" | "watermark" | "logo" | "mask", maskId?: string) {
     const element = previewRef.current;
     if (!element) return;
-    event.currentTarget.setPointerCapture(event.pointerId);
+    event.preventDefault();
+    event.stopPropagation();
     const rect = element.getBoundingClientRect();
-    const update = (e: PointerEvent) => {
-      const x = Math.max(3, Math.min(97, (e.clientX - rect.left) / rect.width * 100));
-      const y = Math.max(3, Math.min(97, (e.clientY - rect.top) / rect.height * 100));
-      if (target === "subtitle") setSubtitleY(100 - y);
-      else { setWatermarkX(x); setWatermarkY(100 - y); }
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const currentMask = blurMasks.find(mask => mask.id === maskId);
+    const move = (e: PointerEvent) => {
+      const dx = (e.clientX - startX) / rect.width * 100;
+      const dy = (e.clientY - startY) / rect.height * 100;
+      const x = (e.clientX - rect.left) / rect.width * 100;
+      const y = (e.clientY - rect.top) / rect.height * 100;
+      if (target === "subtitle") setSubtitleY(Math.max(2, Math.min(40, 100 - y)));
+      if (target === "watermark") { setWatermarkX(Math.max(0, Math.min(100, x))); setWatermarkY(Math.max(0, Math.min(100, 100 - y))); }
+      if (target === "logo") {
+        setLogoX(Math.max(0, Math.min(100 - logoWidth, logoX + dx)));
+        setLogoY(Math.max(0, Math.min(100 - 5, logoY + dy)));
+      }
+      if (target === "mask" && currentMask) {
+        setBlurMasks(items => items.map(mask => mask.id === maskId ? {
+          ...mask,
+          x: Math.max(0, Math.min(100 - mask.width, currentMask.x + dx)),
+          y: Math.max(0, Math.min(100 - mask.height, currentMask.y + dy))
+        } : mask));
+      }
     };
-    const move = (e: PointerEvent) => update(e);
-    const stop = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", stop); };
+    const stop = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", stop); window.removeEventListener("pointercancel", stop); };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", stop);
+    window.addEventListener("pointercancel", stop);
+  }
+
+  function resizeMask(event: ReactPointerEvent<HTMLDivElement>, maskId: string) {
+    const element = previewRef.current;
+    const mask = blurMasks.find(item => item.id === maskId);
+    if (!element || !mask) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = element.getBoundingClientRect();
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const move = (e: PointerEvent) => {
+      const widthDelta = (e.clientX - startX) / rect.width * 100;
+      const heightDelta = (e.clientY - startY) / rect.height * 100;
+      setBlurMasks(items => items.map(item => item.id === maskId ? {
+        ...item,
+        width: Math.max(3, Math.min(100 - item.x, mask.width + widthDelta)),
+        height: Math.max(3, Math.min(100 - item.y, mask.height + heightDelta))
+      } : item));
+    };
+    const stop = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", stop); window.removeEventListener("pointercancel", stop); };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", stop);
+    window.addEventListener("pointercancel", stop);
   }
 
   async function exportProject() {
@@ -200,9 +241,9 @@ export default function AIRecapTimelineStudio() {
       {previewUrl && <div ref={previewRef} style={{ position: "relative", width: "100%", maxWidth: 560, margin: "16px auto 0", aspectRatio: aspect.replace(":", "/"), background: "#000", overflow: "hidden", borderRadius: 12, border: "1px solid #ffffff22" }}>
         <video ref={videoRef} src={previewUrl} controls playsInline style={{ width: "100%", height: "100%", objectFit: "cover" }}/>
         <div onPointerDown={e => dragOverlay(e, "subtitle")} style={{ position: "absolute", left: "50%", bottom: `${subtitleY}%`, transform: "translate(-50%,50%)", maxWidth: "90%", padding: "3px 7px", color: "white", background: "#000a", fontSize: subtitleSize, textAlign: "center", lineHeight: 1.35, cursor: "move", touchAction: "none", userSelect: "none", border: "1px dashed #ff6471", textShadow: "0 1px 3px #000" }}>{generatedCues[0]?.text || "စာတန်းကို ဒီမှာရွှေ့ပါ"}</div>
-        {logoPreviewUrl && <img src={logoPreviewUrl} alt="Export logo preview" style={{ position: "absolute", width: `${logoWidth}%`, maxHeight: "30%", objectFit: "contain", left: `${logoX}%`, top: `${logoY}%`, transform: "translate(-50%,-50%)", pointerEvents: "none" }}/>}
-        {watermark.trim() && <div onPointerDown={e => dragOverlay(e, "watermark")} style={{ position: "absolute", left: `${watermarkX}%`, bottom: `${watermarkY}%`, transform: "translate(-50%,50%)", color: "white", fontWeight: 800, fontSize: watermarkSize, textShadow: "0 1px 4px #000", cursor: "move", touchAction: "none", userSelect: "none", border: "1px dashed #ff6471", padding: 4 }}>{watermark}</div>}
-        {blurMasks.map((mask, index) => <div key={mask.id} style={{ position: "absolute", left: `${mask.x}%`, top: `${mask.y}%`, width: `${mask.width}%`, height: `${mask.height}%`, background: "#7779", backdropFilter: "blur(8px)", border: "2px dashed #ff6471", boxSizing: "border-box", pointerEvents: "none" }}><small style={{ color: "white", background: "#000b", padding: "1px 4px" }}>Mask {index + 1}</small></div>)}
+        {logoPreviewUrl && <div onPointerDown={e => dragOverlay(e, "logo")} style={{ position: "absolute", left: `${logoX}%`, top: `${logoY}%`, width: `${logoWidth}%`, maxHeight: "30%", cursor: "move", touchAction: "none", userSelect: "none", border: "1px dashed #ff6471", boxSizing: "border-box", zIndex: 5 }}><img src={logoPreviewUrl} alt="Export logo preview" draggable={false} style={{ display: "block", width: "100%", maxHeight: "30%", objectFit: "contain", pointerEvents: "none" }}/><span aria-hidden="true" style={{ position: "absolute", right: -7, bottom: -7, width: 14, height: 14, borderRadius: 3, background: "#ff6471", border: "2px solid white" }}/></div>}
+        {watermark.trim() && <div onPointerDown={e => dragOverlay(e, "watermark")} style={{ position: "absolute", left: `${watermarkX}%`, bottom: `${watermarkY}%`, transform: "translate(-50%,50%)", color: "white", fontWeight: 800, fontSize: watermarkSize, textShadow: "0 1px 4px #000", cursor: "move", touchAction: "none", userSelect: "none", border: "1px dashed #ff6471", padding: 4, zIndex: 6 }}>{watermark}</div>}
+        {blurMasks.map((mask, index) => <div key={mask.id} onPointerDown={e => dragOverlay(e, "mask", mask.id)} style={{ position: "absolute", left: `${mask.x}%`, top: `${mask.y}%`, width: `${mask.width}%`, height: `${mask.height}%`, background: "#7779", backdropFilter: "blur(8px)", border: "2px dashed #ff6471", boxSizing: "border-box", cursor: "move", touchAction: "none", userSelect: "none", zIndex: 4 }}><small style={{ color: "white", background: "#000b", padding: "1px 4px", pointerEvents: "none" }}>Mask {index + 1}</small><div role="slider" aria-label={`Resize Mask ${index + 1}`} onPointerDown={e => resizeMask(e, mask.id)} style={{ position: "absolute", width: 18, height: 18, right: -5, bottom: -5, borderRadius: 3, background: "#ff6471", border: "2px solid white", cursor: "nwse-resize", touchAction: "none" }}/></div>)}
       </div>}
       {message && <p className="cv-import-message" role="status">{message}</p>}
       <p className="cv-tool-note">Preview မှာ Subtitle၊ Logo နဲ့ Watermark ကို စစ်ဆေးနိုင်ပါတယ်။ Export မှာလည်း သတ်မှတ်ထားတဲ့ Position နဲ့ Size ကို အသုံးပြုပါတယ်။</p>
@@ -249,7 +290,7 @@ export default function AIRecapTimelineStudio() {
         <label className="cv-field-label">Logo X · {logoX}%<input style={field} type="range" min="3" max="97" value={logoX} onChange={e => setLogoX(Number(e.target.value))}/></label>
         <label className="cv-field-label">Logo Y · {logoY}%<input style={field} type="range" min="3" max="97" value={logoY} onChange={e => setLogoY(Number(e.target.value))}/></label>
       </div>
-      <div style={{ marginTop: 18, padding: 14, border: "1px solid #ffffff24", borderRadius: 12 }}><div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}><strong>Blur Box / Mask</strong><button type="button" style={button} onClick={() => setBlurMasks(items => items.length >= 8 ? items : [...items, { id: crypto.randomUUID(), x: 35, y: 35, width: 25, height: 18 }])} disabled={blurMasks.length >= 8}><Plus size={14}/> Add Mask</button></div><p className="cv-tool-note">Preview ထဲမှာ ဖုံးကွယ်လိုသည့်နေရာများကို Mask အများဆုံး ၈ ခု သတ်မှတ်နိုင်သည်။ Export တွင်လည်း Blur လုပ်မည်။</p>{blurMasks.map((mask, index) => <div key={mask.id} style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(100px,1fr))", gap: 8, alignItems: "end", marginTop: 10 }}><strong style={{ fontSize: 11 }}>Mask {index + 1}</strong>{(["x","y","width","height"] as const).map(key => <label className="cv-field-label" key={key}>{key.toUpperCase()} · {mask[key]}%<input style={field} type="number" min={key === "width" || key === "height" ? 3 : 0} max="100" value={mask[key]} onChange={e => setBlurMasks(items => items.map(item => item.id === mask.id ? { ...item, [key]: Math.max(0, Math.min(100, Number(e.target.value) || 0)) } : item))}/></label>)}<button type="button" style={{ ...button, background: "#66313a" }} onClick={() => setBlurMasks(items => items.filter(item => item.id !== mask.id))}><Trash2 size={14}/> Remove</button></div>)}</div>
+      <div style={{ marginTop: 18, padding: 14, border: "1px solid #ffffff24", borderRadius: 12 }}><div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}><strong>Blur Box / Mask</strong><button type="button" style={button} onClick={() => setBlurMasks(items => items.length >= 8 ? items : [...items, { id: crypto.randomUUID(), x: 35, y: 35, width: 25, height: 18 }])} disabled={blurMasks.length >= 8}><Plus size={14}/> Add Mask</button></div><p className="cv-tool-note">Preview ထဲက Mask ကို လက်နဲ့ဆွဲပြီး နေရာရွှေ့နိုင်ပါတယ်။ ညာဘက်အောက်ထောင့်ကို ဆွဲပြီး အရွယ်အစားချိန်နိုင်ပါတယ်။ Export မှာလည်း တူညီတဲ့နေရာနဲ့ အရွယ်အစားကို အသုံးပြုမယ်။</p>{blurMasks.map((mask, index) => <div key={mask.id} style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(100px,1fr))", gap: 8, alignItems: "end", marginTop: 10 }}><strong style={{ fontSize: 11 }}>Mask {index + 1}</strong>{(["x","y","width","height"] as const).map(key => <label className="cv-field-label" key={key}>{key.toUpperCase()} · {mask[key]}%<input style={field} type="number" min={key === "width" || key === "height" ? 3 : 0} max="100" value={mask[key]} onChange={e => setBlurMasks(items => items.map(item => item.id === mask.id ? { ...item, [key]: Math.max(0, Math.min(100, Number(e.target.value) || 0)) } : item))}/></label>)}<button type="button" style={{ ...button, background: "#66313a" }} onClick={() => setBlurMasks(items => items.filter(item => item.id !== mask.id))}><Trash2 size={14}/> Remove</button></div>)}</div>
       <label className="cv-field-label">Watermark Text</label><input style={field} value={watermark} onChange={e => setWatermark(e.target.value)} placeholder="ကိုယ့် Channel နာမည် ထည့်နိုင်ပါတယ်"/>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(140px,1fr))", gap: 12, marginTop: 10 }}>
         <label className="cv-field-label">Watermark Size · {watermarkSize}<input style={field} type="range" min="10" max="48" value={watermarkSize} onChange={e => setWatermarkSize(Number(e.target.value))}/></label>
