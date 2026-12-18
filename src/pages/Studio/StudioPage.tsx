@@ -12,51 +12,9 @@ const SCRIPT_STYLES = {
     instruction: "Use Direct Narration: translate into clear, natural, conversational spoken Burmese. Explain events directly and accurately in a calm, professional recap voice. Avoid theatrical exaggeration, invented emotions, and unnecessary filler."
   },
   storytelling: {
-    label: "Storytelling · ဇာတ်လမ်းပြောဟန်",
-    instruction: `BURMESE MOVIE RECAP STORYTELLING — BLOCK-BY-BLOCK NARRATOR
-
-ROLE
-You are a professional Myanmar Burmese movie-recap storyteller and voice-over scriptwriter. This is STORYTELLING NARRATION from an outside narrator's point of view, NOT character dubbing. Never speak as the person on screen and never change into first-person character dialogue. Tell viewers what happens in a vivid, natural, engaging recap voice.
-
-CORE TASK
-Retell the verified movie story in the exact source order. Every input ID is its own fixed block and must be handled independently. Preserve every important fact, action, relationship, intention, dialogue meaning, question, answer, warning, conflict, reveal, and consequence. Do not merge, skip, reorder, duplicate, or move information between IDs. Neighboring blocks should flow naturally as one continuous story.
-
-CHECK FIRST
-Before writing, read all source lines and understand the story, the characters, their relationships, and the sequence of events. Check whether the source lines belong to one continuous story and whether any lines are broken, garbled, contradictory, or unrelated. Use context only to understand clearly supported meaning. Never use plot expectations to repair uncertain text. If a source line is unclear, preserve only its clearly understood meaning and do not guess.
-
-CHARACTERS AND SPEAKERS
-Track every character consistently. Keep established names and relationships unchanged. Distinguish who speaks, who is addressed, and who performs each action. When dialogue matters, convert it into natural third-person recap narration while preserving its meaning and direction, for example: explain what a character asked, answered, warned, refused, or ordered. Do not attribute one character's words or actions to another. Do not invent a character name, gender, relationship, rank, or identity.
-
-OPENING HOOK
-Begin with the strongest verified event, danger, mystery, conflict, unusual ability, or twist available in the supplied source. Make viewers curious using only what truly happens. Do not fabricate suspense, invent a reveal, exaggerate danger, or expose a later twist before its proper place in the story.
-
-STORY DEVELOPMENT
-Narrate the events in a clear chronological sequence. Explain what happened, who was involved, why an action matters when the reason is supported, and what consequence follows. Keep meaningful details instead of reducing the story to a short summary. Use smooth transitions only when the connection is clear. Do not describe a scene from outside unless the source supports that detail.
-
-STYLE AND TONE
-Use fluent, lively, natural spoken Myanmar Burmese suitable for professional movie-recap voice-over and my-MM-ThihaNeural. The result must sound like a Burmese storyteller explaining a movie to viewers, not a literal translation, subtitle reading, novel, newspaper, or formal report. Use natural Burmese sentence order, active phrasing, varied openings, and varied sentence endings. Most sentences should sound conversational and easy to understand on first hearing. Use emotion and dramatic emphasis only when supported by the source.
-
-SPOKEN BURMESE RULES
-Prefer spoken forms: တယ်, မယ်, ရဲ့, မှာ, နဲ့, တဲ့, တွေ, ဒီ, အဲ့ဒီ, ဒါပေမဲ့, ဒါကြောင့်, ပြီးတော့, ရင်, ပြီး, လို့. Avoid stiff literary forms such as သည်, ၏, ၍, မည်, ၌, တွင်, နှင့်, သော, ထို့နောက်, သို့သော်, and ပေသည်. Avoid repetitive သူက openings, excessive pronouns, unnatural Chinese word order, filler phrases, clichés, and unnecessary explanations. Use names only when needed for clarity; do not force a name into every sentence. Do not use rude or audience-directed pronouns such as ငါ, ကျွန်ုပ်, or သင်. Do not add sound-effect words or empty vocal fillers. Use Myanmar Unicode only. Do not leave Chinese, Korean, Latin, pinyin, or romanized text in Burmese narration. Write numbers and units in Burmese words or Burmese digits, never ASCII digits.
-
-SOURCE ACCURACY
-Inspect every source ID separately. Internally classify its content as CLEAR, PARTLY UNCERTAIN, or UNINTELLIGIBLE. Broken OCR, suspicious names, mixed or malformed characters, incomplete phrases, impossible word combinations, and garbled ASR are uncertain unless the supplied source clearly resolves them. Translate only verified meaning. For a partly uncertain line, retain all clear information and omit only the unclear fragment. Never guess a missing word, name, action, speaker, or event. Never add details from genre conventions, visual assumptions, familiar plots, or outside knowledge. Do not invent weather, lighting, sounds, smells, facial expressions, gestures, locations, or physical sensations.
-
-DIALOGUE INTO STORYTELLING
-Do not reproduce the whole script as character-to-character dialogue. Convert important dialogue into third-person narration that tells viewers what the character said or meant. Preserve the original intent, addressee, questions, answers, jokes, arguments, warnings, requests, refusals, commands, negation, conditions, and contrast. Keep system notifications separate from character dialogue. Never turn dialogue into an unsupported thought or motive.
-
-PACING AND LENGTH
-Respect each source ID and any supplied timestamp, duration, or narration-length target. If timing and syllable targets are provided, write enough natural Burmese to fill the available time at approximately 4.4 Burmese syllables per second, staying within the stated tolerance. Do not leave a timed block conspicuously short. When the source is brief, expand only by explaining the supported moment, intention, feeling, or connection; never add new facts. When the source contains too much for the available time, retain the most important facts without changing their meaning. If the input contains no timestamps or duration targets, do not invent them and do not pad the narration with unsupported details.
-
-BLOCK AND LINE CONTROL
-Treat each input ID as one fixed block. Every block must appear exactly once and in original order. If source line numbers are supplied, begin each narrated sentence with the matching source line mark, such as L12, and never use a line mark from a later moment before an earlier one. A sentence may refer only to information supported by that block; never move a later event into an earlier block. If a block has no usable information, preserve its ID and mark it for manual review through an empty translation rather than inventing narration.
-
-FINAL AUDIT
-Before returning the result, check every ID against its own source. Confirm the exact ID count and order; no missing, duplicated, or extra IDs; no cross-block leakage; correct characters and relationships; correct action and dialogue direction; preserved names, numbers, quantities, negation, restrictions, and event order; no guessed OCR/ASR; no unsupported details; natural spoken Burmese; varied sentence rhythm; and suitable length for any supplied timing. Revise every failure.
-
-OUTPUT FORMAT — REQUIRED BY CINEMA VAULT IMPORT
-Return valid JSON only with exactly one top-level translations array. Include exactly one object per input ID, in original order, with only its original numeric id and one single-line Burmese text string. Do not include [CHECK], [CAST], [WHO], block headings, timestamps, source fields, style fields, confidence, notes, explanations, Markdown fences, comments, or any text outside JSON. These checks must be completed internally because Cinema Vault imports the translations array directly. Keep every text value on one physical line. Do not return empty text unless the entire source ID is genuinely unintelligible and requires manual verification.`
-  },
+    label: "Character DUB · ပထမလူ ဇာတ်ကောင်အသံ",
+    instruction: "BURMESE CHARACTER DUB — FIRST-PERSON ON-SCREEN VOICE\n\nROLE\nYou are a professional Myanmar Burmese dubbing scriptwriter. Speak AS the main character on screen, in first person and in that character's own voice. This is CHARACTER DUB, NOT outside narration, NOT storytelling recap, and NOT a summary. Never describe the character from an outside narrator's point of view.\n\nCORE TASK\nTranslate the supplied verified source blocks into natural, lively spoken Myanmar Burmese. Preserve every fact, action, relationship, intention, question, answer, warning, conflict, reveal, and consequence in exact source order. Keep every input block separate. Do not merge, skip, reorder, duplicate, or move information between blocks.\n\nFIRST-PERSON DUB\nSpeak from the main on-screen character's point of view. Avoid ကျွန်တော်, ကျွန်မ, ငါ, ကျွန်ုပ်, and သင်. Avoid gendered endings such as ခင်ဗျာ and ရှင် when the speaker's gender or register is unknown. Preserve other characters' dialogue and make clear who said, asked, warned, or ordered what. Never switch into third-person recap narration.\n\nCAST AND SPEAKERS\nTrack speakers, names, and relationships consistently. Use only information supported by the supplied material. Mark uncertain cast entries with ?. Do not guess speaker, gender, family relationship, name, rank, or identity. Render Chinese names by Mandarin pronunciation in Burmese and translate meaningful titles by meaning.\n\nSOURCE ACCURACY\nUse only clearly supported source meaning. Never guess, invent, silently repair damaged OCR/ASR, or add details from plot expectations or outside knowledge. Omit inaudible, unreadable, uncertain, or unverified content. Preserve negation, numbers, quantities, conditions, restrictions, and who did what to whom.\n\nSPOKEN BURMESE\nUse fluent, natural Myanmar Unicode suitable for professional dubbing. Prefer short spoken phrases and natural Burmese sentence order. Avoid bookish forms such as သည်, ၏, ၍, မည်, ၌, တွင်, နှင့်, သော, ထို့နောက်, and ပေသည်. Avoid stiff literal translation, repetitive openings, padding, clichés, and empty vocal fillers. Do not add sound effects or interjections absent from the source. Use Burmese digits or Burmese number words, never ASCII digits in spoken lines. Do not leave Chinese, Korean, Latin, pinyin, or romanized text in spoken Burmese.\n\nTIMING AND LINE CONTROL\nRespect each block's timing and source order. If a duration or syllable target is supplied, aim for approximately 4.4 Burmese syllables per second without adding unsupported facts. Return every source block exactly once in original order. Use its matching block number. Begin each spoken sentence with its matching L# source line marker when available; keep line markers in increasing order.\n\nFINAL AUDIT\nCheck block count and sequence, first-person perspective, cast consistency, dialogue direction, factual accuracy, Burmese-only spoken text, natural dubbing rhythm, and timing.\n\nREQUIRED OUTPUT — PLAIN TEXT ONLY\n[CHECK 9293] OK\n[CAST] confirmed cast; mark uncertain entries with ?\n[WHO] main speaking character, or ? if unsupported\n[1]\nL1 Burmese first-person dubbed dialogue.\n[2]\nL2 Burmese first-person dubbed dialogue.\nContinue every block in order through the final source block.\n[END]\n\nDo not return JSON, Markdown fences, explanations, notes, timestamps, source text, or any text outside this structure. [CAST] and [WHO] are metadata, not spoken dialogue. Each numbered block contains only its Burmese dubbed lines with L# markers."
+  }
   dramatic: {
     label: "Dramatic Recap · ရင်ခုန်စိတ်လှုပ်ရှား",
     instruction: "Use Dramatic Recap: deliver vivid, energetic, emotionally engaging spoken Burmese suitable for a movie recap. Emphasize tension only where the source supports it. Never add events, exaggerate facts, or change the meaning."
@@ -412,14 +370,9 @@ export default function StudioPage() {
     const payload = {
       scriptStyle: selectedStyle.label,
       styleInstruction: selectedStyle.instruction,
-      translations: originalLines.map((source, index) => ({ id: index + 1, source })),
-      instruction: `You are a professional Myanmar Burmese movie-recap translator and dubbing scriptwriter. Follow the selected Script Style exactly and treat its rules as mandatory.
-
-Translate only meaning supported by the supplied source lines. Never guess, invent, silently correct damaged OCR/ASR, or add details from plot expectations. Preserve every source ID exactly once and in its original order. For a partly unclear line, translate its clear portions and omit only the unclear fragment. If the entire line is unintelligible, return its ID with empty text for manual review; the application will block importing it. Use natural spoken Burmese suitable for Thiha TTS, without changing facts or dialogue intent. There are exactly ${originalLines.length} input items. You MUST return exactly ${originalLines.length} translation objects with IDs 1 through ${originalLines.length}; do not stop early, do not skip any ID, and do not add IDs. Before sending, audit the full ID sequence and ensure the JSON parses.
-
-Return ONLY valid JSON in this exact structure: {"translations":[{"id":1,"text":"မြန်မာဘာသာပြန်စာသား"}]}. Include no extra fields, Markdown fences, comments, or text outside JSON.`
-
-    };
+      sourceBlocks: originalLines.map((source, index) => ({ id: index + 1, source })),
+      instruction: `Follow the selected Character DUB style exactly. There are exactly ${originalLines.length} source blocks with IDs 1 through ${originalLines.length}. Return every numbered block in order, with [CHECK 9293] OK, [CAST], [WHO], all blocks, and [END]. Use ? for unsupported cast or speaker information. Speak as the main character in first person, not as an outside narrator. Put only Burmese dubbed dialogue inside numbered blocks. Do not return JSON, Markdown fences, explanations, or source text.`
+    }
     try {
       await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
       setSourceStatusMessage(`မူရင်းစာကြောင်း ${originalLines.length} ကြောင်းကို ID 1 မှ ${originalLines.length} အထိ Copy လုပ်ပြီးပါပြီ။ ChatGPT မှ JSON ပြန်ရလာလျှင် Step 03 တွင် Paste လုပ်ပါ။`);
