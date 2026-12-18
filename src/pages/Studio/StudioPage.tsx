@@ -377,7 +377,7 @@ export default function StudioPage() {
       translations: originalLines.map((source, index) => ({ id: index + 1, source })),
       instruction: `You are a professional Myanmar Burmese movie-recap translator and dubbing scriptwriter. Follow the selected Script Style exactly and treat its rules as mandatory.
 
-Translate only meaning supported by the supplied source lines. Never guess, invent, silently correct damaged OCR/ASR, or add details from plot expectations. Preserve every source ID exactly once and in its original order. For a partly unclear line, translate its clear portions and omit only the unclear fragment. If the entire line is unintelligible, return its ID with empty text for manual review; the application will block importing it. Use natural spoken Burmese suitable for Thiha TTS, without changing facts or dialogue intent.
+Translate only meaning supported by the supplied source lines. Never guess, invent, silently correct damaged OCR/ASR, or add details from plot expectations. Preserve every source ID exactly once and in its original order. For a partly unclear line, translate its clear portions and omit only the unclear fragment. If the entire line is unintelligible, return its ID with empty text for manual review; the application will block importing it. Use natural spoken Burmese suitable for Thiha TTS, without changing facts or dialogue intent. There are exactly ${originalLines.length} input items. You MUST return exactly ${originalLines.length} translation objects with IDs 1 through ${originalLines.length}; do not stop early, do not skip any ID, and do not add IDs. Before sending, audit the full ID sequence and ensure the JSON parses.
 
 Return ONLY valid JSON in this exact structure: {"translations":[{"id":1,"text":"မြန်မာဘာသာပြန်စာသား"}]}. Include no extra fields, Markdown fences, comments, or text outside JSON.`
 
@@ -414,10 +414,6 @@ Return ONLY valid JSON in this exact structure: {"translations":[{"id":1,"text":
       const translations = parsed?.translations;
       if (!Array.isArray(translations)) throw new Error('JSON ထဲမှာ "translations" စာရင်း မတွေ့ပါ။');
       const expected = originalLines.length;
-      if (translations.length !== expected) {
-        throw new Error(`မူရင်း ${expected} ကြောင်းရှိပေမဲ့ ဘာသာပြန် ${translations.length} ကြောင်းသာ ရရှိပါတယ်။ ပျောက်နေသောစာကြောင်းကို ဖြည့်ပြီး ပြန်ထည့်ပါ။`);
-      }
-
       const byId = new Map<number, string>();
       for (const item of translations) {
         if (!item || typeof item !== "object" || !Number.isInteger(Number(item.id))) {
