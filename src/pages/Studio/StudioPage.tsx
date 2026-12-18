@@ -60,6 +60,7 @@ export default function StudioPage() {
   const [chatGptImportMessage, setChatGptImportMessage] = useState("");
   const [ttsGenerating, setTtsGenerating] = useState(false);
   const [ttsVoice, setTtsVoice] = useState("my-MM-ThihaNeural");
+  const [elevenLabsVoiceId, setElevenLabsVoiceId] = useState("21m00Tcm4TlvDq8ikWAM");
   const [ttsUrl, setTtsUrl] = useState("");
   const [ttsImportedFileName, setTtsImportedFileName] = useState("");
   const [ttsMessage, setTtsMessage] = useState("");
@@ -77,20 +78,7 @@ export default function StudioPage() {
   const [asrSelectedIndices, setAsrSelectedIndices] = useState<number[]>([]);
   const [asrMessage, setAsrMessage] = useState("");
 
-  useEffect(() => {
-    let active = true;
-    fetch("/api/tts/voices", { cache: "no-store" })
-      .then(async response => {
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || "ElevenLabs Free is not configured yet.");
-        if (active) {
-          setElevenLabsVoices(Array.isArray(data.voices) ? data.voices : []);
-          setElevenLabsVoiceMessage(Array.isArray(data.voices) && data.voices.length ? "" : "ElevenLabs Free voice မတွေ့ပါ။");
-        }
-      })
-      .catch(error => { if (active) setElevenLabsVoiceMessage(error instanceof Error ? error.message : "ElevenLabs voice list မရပါ။"); });
-    return () => { active = false; };
-  }, []);
+  // Use a supplied Voice ID so voice discovery does not require the voices_read permission.
 
   useEffect(() => {
     try {
@@ -424,12 +412,13 @@ export default function StudioPage() {
 
   async function generateThihaTts() {
     if (!script.trim()) { setTtsMessage("Enter narration text before generating audio."); return; }
-    if (script.trim().length > 5000) { setTtsMessage("This script is over 5,000 characters. Split it into smaller chunks first."); return; }
+    if (script.trim().length > (ttsVoice.startsWith("elevenlabs:") ? 2000 : 5000)) { setTtsMessage(ttsVoice.startsWith("elevenlabs:") ? "ElevenLabs supports up to 2,000 characters per request. Split the script into smaller chunks first." : "This script is over 5,000 characters. Split it into smaller chunks first."); return; }
+    if (ttsVoice === "elevenlabs:default" && !/^[A-Za-z0-9_-]{8,64}$/.test(elevenLabsVoiceId.trim())) { setTtsMessage("Enter a valid ElevenLabs Voice ID."); return; }
     setTtsGenerating(true); setTtsMessage(""); setTtsUrl(""); setTtsImportedFileName("");
     try {
       const response = await fetch("/api/tts", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: script.trim(), voice: ttsVoice })
+        body: JSON.stringify({ text: script.trim(), voice: ttsVoice === "elevenlabs:default" ? "elevenlabs:" + elevenLabsVoiceId.trim() : ttsVoice })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "TTS generation failed.");
@@ -621,10 +610,10 @@ export default function StudioPage() {
       <select id="cv-tts-voice-select" className="cv-field" value={ttsVoice} onChange={event => setTtsVoice(event.target.value)}>
         <option value="my-MM-ThihaNeural">Thiha · my-MM-ThihaNeural (Default)</option>
         <option value="it-IT-GiuseppeMultilingualNeural">Giusepp · it-IT-GiuseppeMultilingualNeural</option>
-        {elevenLabsVoices.length > 0 && <optgroup label="ElevenLabs Free · Eleven v4">{elevenLabsVoices.map(voice => <option key={voice.id} value={`elevenlabs:${voice.id}`}>{voice.name} · Burmese capable</option>)}</optgroup>}
+        <optgroup label="ElevenLabs · Eleven v4"><option value="elevenlabs:default">ElevenLabs · Custom Voice ID</option></optgroup>
       </select>
-      <div className="cv-tts-voice"><strong>{ttsVoice.startsWith("elevenlabs:") ? elevenLabsVoices.find(voice => `elevenlabs:${voice.id}` === ttsVoice)?.name || "ElevenLabs Free" : ttsVoice}</strong><span>{ttsVoice === "my-MM-ThihaNeural" ? "Thiha · Myanmar Burmese" : ttsVoice === "it-IT-GiuseppeMultilingualNeural" ? "Giusepp · Multilingual Neural" : "ElevenLabs · Eleven v4 · Burmese"}</span></div>
-      {elevenLabsVoiceMessage && <p className="cv-tool-note">{elevenLabsVoiceMessage} <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noreferrer">Get Free API Key</a></p>}
+      <div className="cv-tts-voice"><strong>{ttsVoice.startsWith("elevenlabs:") ? "ElevenLabs · Eleven v4" : ttsVoice}</strong><span>{ttsVoice === "my-MM-ThihaNeural" ? "Thiha · Myanmar Burmese" : ttsVoice === "it-IT-GiuseppeMultilingualNeural" ? "Giusepp · Multilingual Neural" : "ElevenLabs · Eleven v4 · Burmese"}</span></div>
+      {ttsVoice === "elevenlabs:default" && <><label className="cv-field-label" htmlFor="cv-elevenlabs-voice-id">ElevenLabs Voice ID</label><input id="cv-elevenlabs-voice-id" className="cv-field" value={elevenLabsVoiceId} onChange={event => setElevenLabsVoiceId(event.target.value)} placeholder="Paste your ElevenLabs Voice ID" autoComplete="off" /><p className="cv-tool-note">Voice စာရင်း API မလိုဘဲ Voice ID ကို တိုက်ရိုက်သုံးပါတယ်။ Voice ID ကို ElevenLabs ထဲက ကိုယ်သုံးမယ့် Voice ရဲ့ Details မှာ ရယူပါ။</p></>}
       <p className="cv-tool-note">Generate audio from the current script. For reliable processing, each request supports up to 5,000 characters. Split longer scripts into chunks first.</p>
       <div className="cv-tool-actions">
         <a className="cv-button cv-button--secondary" href="https://crikk.com/generate-audio" target="_blank" rel="noreferrer">Crikk Free မှာ အသံထုတ်ရန်</a>
