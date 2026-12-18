@@ -986,14 +986,40 @@ function splitTtsText(text, limit) {
   return chunks;
 }
 
-async function generateGeminiTtsChunk(text, outputPath) {
+const GEMINI_TTS_STYLES = {
+  neutral: "",
+  happy: "Cheerful, upbeat, and friendly Burmese narration with a light smile.",
+  sad: "Sad, tender, and emotionally restrained Burmese narration; convey sorrow without overacting.",
+  angry: "Firm, angry, and forceful Burmese narration with controlled intensity.",
+  fearful: "Fearful and anxious Burmese narration with a tense, cautious delivery.",
+  excited: "Excited, energetic, and lively Burmese narration.",
+  surprised: "Surprised and astonished Burmese narration, with natural emphasis.",
+  serious: "Serious, composed, and authoritative Burmese documentary narration.",
+  deep: "Use a slightly lower, fuller, resonant delivery while keeping Charon's same voice identity.",
+  calm: "Calm, peaceful, smooth, and unhurried Burmese narration.",
+  whispering: "Very soft, intimate, whispered Burmese narration; keep every word intelligible.",
+  crying: "Tearful, emotionally affected Burmese narration, restrained and clear.",
+  suspenseful: "Tense, suspenseful Burmese narration with deliberate pacing and anticipation.",
+  mysterious: "Mysterious, hushed, and intriguing Burmese narration.",
+  confident: "Confident, assertive, and assured Burmese narration.",
+  sarcastic: "Dry, subtly sarcastic Burmese narration; avoid exaggerated comedy.",
+  romantic: "Warm, gentle, affectionate Burmese narration.",
+  disgusted: "Disapproving and disgusted Burmese narration with controlled aversion.",
+  urgent: "Urgent, brisk, and pressing Burmese narration while keeping words clear.",
+  dramatic: "Expressive, cinematic Burmese narration with controlled dramatic emphasis."
+};
+
+async function generateGeminiTtsChunk(text, tone, outputPath) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error("Gemini API Key မရှိပါ။ Railway Variables ထဲမှာ GEMINI_API_KEY ကို စစ်ပါ။");
   const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-tts:generateContent", {
     method: "POST",
     headers: { "x-goog-api-key": apiKey, "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify({
-      contents: [{ role: "user", parts: [{ text }] }],
+      contents: [{ role: "user", parts: [{
+        text,
+        ...(GEMINI_TTS_STYLES[tone] ? { speechMetadata: { style: GEMINI_TTS_STYLES[tone] } } : {})
+      }] }],
       generationConfig: {
         responseModalities: ["AUDIO"],
         speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Charon" } } }
@@ -1077,10 +1103,10 @@ app.post("/api/tts", async (req, res) => {
   if (!allowedVoices.has(voice) && !(isElevenLabsVoice && /^[A-Za-z0-9_-]{8,64}$/.test(voiceId))) return res.status(400).json({ error: "Unsupported narration voice." });
   if (!text) return res.status(400).json({ error: "Enter Burmese narration text first." });
   if (Array.from(text).length > 70000) return res.status(413).json({ error: "ဇာတ်ညွှန်းသည် ကာရိုက်တာ ၇၀,၀၀၀ ထက်ကျော်နေပါတယ်။" });
-  if (!isElevenLabsVoice && tone !== "neutral") return res.status(400).json({ error: "Thiha / Giusepp Edge TTS တွင် Voice Tone ပြောင်းလဲမှု မရနိုင်ပါ။ ElevenLabs ကိုရွေးပါ။" });
+  if (!isElevenLabsVoice && !isGeminiVoice && tone !== "neutral") return res.status(400).json({ error: "Thiha / Giusepp Edge TTS တွင် Voice Tone ပြောင်းလဲမှု မရနိုင်ပါ။ Gemini Charon သို့မဟုတ် ElevenLabs ကိုရွေးပါ။" });
   if (isElevenLabsVoice && !getElevenLabsApiKey()) return res.status(503).json({ error: "ElevenLabs API key မထည့်ရသေးပါ။" });
   if (isGeminiVoice && !process.env.GEMINI_API_KEY) return res.status(503).json({ error: "Gemini API key မထည့်ရသေးပါ။ Railway Variables ထဲက GEMINI_API_KEY ကို စစ်ပါ။" });
-  if (isGeminiVoice && tone !== "neutral") return res.status(400).json({ error: "Gemini Charon တွင် လက်ရှိ Neutral narration သာ အသုံးပြုနိုင်ပါတယ်။" });
+
 
   const chunks = splitTtsText(text, isElevenLabsVoice || isGeminiVoice ? 1800 : 4500);
   const filename = randomUUID() + ".mp3";
@@ -1093,7 +1119,7 @@ app.post("/api/tts", async (req, res) => {
       for (let index = 0; index < chunks.length; index++) {
         const chunkPath = path.join(workDir, "part-" + String(index + 1).padStart(4, "0") + (isGeminiVoice ? ".wav" : ".mp3"));
         if (isGeminiVoice) {
-          await generateGeminiTtsChunk(chunks[index], chunkPath);
+          await generateGeminiTtsChunk(chunks[index], tone, chunkPath);
         } else if (isElevenLabsVoice) {
           const response = await fetch("https://api.elevenlabs.io/v1/text-to-dialogue?output_format=mp3_44100_128", {
             method: "POST",
