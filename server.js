@@ -1774,7 +1774,24 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     }
     const outputDuration = Math.max(totalDuration, narrationDuration, soundEffectEndSeconds);
     if (outputDuration > 3600) throw new Error("Final video and audio timeline cannot exceed 60 minutes.");
-    if (narrationDuration > totalDuration + 0.25) console.info("[recap-export] Extending final video to preserve the complete narration", jobId, "video", totalDuration.toFixed(3), "audio", narrationDuration.toFixed(3));
+    // Keep moving source footage visible for the complete narration instead of
+    // freezing the final frame when TTS is longer than the uploaded video.
+    const videoStretchFactor = outputDuration / totalDuration;
+    const sourceAudioTempoFilters = [];
+    let sourceAudioTempo = 1 / videoStretchFactor;
+    while (sourceAudioTempo < 0.5) {
+      sourceAudioTempoFilters.push("atempo=0.5");
+      sourceAudioTempo /= 0.5;
+    }
+    while (sourceAudioTempo > 2) {
+      sourceAudioTempoFilters.push("atempo=2");
+      sourceAudioTempo /= 2;
+    }
+    if (Math.abs(sourceAudioTempo - 1) > 0.001) sourceAudioTempoFilters.push("atempo=" + sourceAudioTempo.toFixed(6));
+    if (Math.abs(videoStretchFactor - 1) > 0.01) {
+      console.info("[recap-export] Retiming full source video to cover narration without freezing the last frame", jobId,
+        "video", totalDuration.toFixed(3), "output", outputDuration.toFixed(3), "stretch", videoStretchFactor.toFixed(3) + "x");
+    }
     const minimumVoiceCoverage = Number(process.env.RECAP_MIN_VOICE_COVERAGE) || 0.75;
     const voiceCoverage = narrationDuration / totalDuration;
     console.info("[recap-export] Thiha narration coverage", jobId, "voice seconds", narrationDuration.toFixed(3), "timeline seconds", totalDuration.toFixed(3), "coverage", (voiceCoverage * 100).toFixed(1) + "%", "minimum", (minimumVoiceCoverage * 100).toFixed(1) + "%");
@@ -1826,9 +1843,9 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     const baseVideoFilters = [
       "scale=" + outputWidth + ":" + outputHeight + ":force_original_aspect_ratio=increase",
       "crop=" + outputWidth + ":" + outputHeight,
-      "fps=30"
+      "fps=30",
+      "setpts=PTS*" + videoStretchFactor.toFixed(8)
     ];
-    if (outputDuration > totalDuration) baseVideoFilters.push("tpad=stop_mode=clone:stop_duration=" + (outputDuration - totalDuration).toFixed(3));
     const safeWatermark = watermark.replace(/\\/g, "\\\\").replace(/:/g, "\\:").replace(/'/g, "\\'").replace(/%/g, "\\%").replace(/,/g, "\\,");
     const watermarkYExpression = "h-text_h-h*" + (watermarkY / 100).toFixed(3);
     const designVideoFilters = [];
@@ -1888,7 +1905,10 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     });
     filterParts.push("[narration]asplit=" + narrationBranches.length + narrationBranches.map(label => "[" + label + "]").join(""));
     if (sourceHasAudio && sourceAudioVolume > 0) {
-      filterParts.push("[0:a:0]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=" + sourceAudioVolume.toFixed(2) + "[original]");
+      filterParts.push("[0:a:0]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo," +
+        (sourceAudioTempoFilters.length ? sourceAudioTempoFilters.join(",") + "," : "") +
+        "apad=whole_dur=" + outputDuration.toFixed(3) + ",atrim=duration=" + outputDuration.toFixed(3) +
+        ",volume=" + sourceAudioVolume.toFixed(2) + "[original]");
       filterParts.push("[original][" + sourceDuckingBranch + "]sidechaincompress=threshold=0.025:ratio=8:attack=20:release=350[ducked]");
       audioMixLabels.push("[ducked]");
     }
