@@ -946,9 +946,11 @@ app.get("/api/tts/voices", async (_req, res) => {
     if (!response.ok) {
       const upstreamMessage = getElevenLabsErrorMessage(data);
       console.error("[tts] ElevenLabs voice catalog request rejected", response.status, upstreamMessage);
-      const message = response.status === 401
-        ? "ElevenLabs API Key ကို လက်မခံပါ။ Key မှန်မမှန်နှင့် ElevenLabs API Key permissions ကို စစ်ပါ။ Railway Variables ထဲက ELEVENLABS_API_KEY ကို ပြန်ထည့်ပါ။"
-        : "ElevenLabs voice list မရပါ (" + response.status + "): " + upstreamMessage;
+      const message = response.status === 401 && /missing_permissions.*voices_read|voices_read.*missing_permissions/i.test(upstreamMessage)
+        ? "ElevenLabs API Key မှာ voices_read ခွင့်ပြုချက် မရှိပါ။ ElevenLabs API Keys မှာ key အသစ်ဖန်တီးပြီး Voices Read နှင့် Text to Speech ခွင့်ပြုချက်နှစ်ခုလုံး ဖွင့်ပါ။ ထို့နောက် Railway Variables ထဲက ELEVENLABS_API_KEY ကို အသစ်နဲ့ အစားထိုးပါ။"
+        : response.status === 401
+          ? "ElevenLabs API Key ကို လက်မခံပါ။ Key မှန်ကန်မှုနှင့် API Key permissions ကို စစ်ပါ။"
+          : "ElevenLabs voice list မရပါ (" + response.status + "): " + upstreamMessage;
       return res.status(response.status).json({ error: message });
     }
     const voices = (Array.isArray(data.voices) ? data.voices : [])
@@ -988,9 +990,11 @@ app.post("/api/tts", async (req, res) => {
         try { parsed = JSON.parse(errorBody); } catch {}
         const upstreamMessage = getElevenLabsErrorMessage(parsed) || errorBody.slice(0, 500);
         console.error("[tts] ElevenLabs audio request rejected", elevenResponse.status, upstreamMessage);
-        const message = elevenResponse.status === 401
-          ? "ElevenLabs API Key ကို လက်မခံပါ။ API Key မှန်ကန်မှုနှင့် Text to Speech permission ကို စစ်ပါ။"
-          : "ElevenLabs TTS (" + elevenResponse.status + "): " + upstreamMessage;
+        const message = elevenResponse.status === 401 && /missing_permissions.*text_to_speech|text_to_speech.*missing_permissions/i.test(upstreamMessage)
+          ? "ElevenLabs API Key မှာ text_to_speech ခွင့်ပြုချက် မရှိပါ။ API Keys မှာ Text to Speech ခွင့်ပြုချက်ကို ဖွင့်ထားတဲ့ Key ကို အသုံးပြုပါ။"
+          : elevenResponse.status === 401
+            ? "ElevenLabs API Key ကို လက်မခံပါ။ API Key မှန်ကန်မှုနှင့် Text to Speech permission ကို စစ်ပါ။"
+            : "ElevenLabs TTS (" + elevenResponse.status + "): " + upstreamMessage;
         throw new Error(message);
       }
       const audioBytes = Buffer.from(await elevenResponse.arrayBuffer());
