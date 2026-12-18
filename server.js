@@ -1552,6 +1552,8 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   const watermarkSize = Math.max(10, Math.min(48, Math.round(Number(req.body?.watermarkSize ?? 22))));
   const watermarkX = Math.max(3, Math.min(97, Number(req.body?.watermarkX ?? 50)));
   const watermarkY = Math.max(3, Math.min(97, Number(req.body?.watermarkY ?? 12)));
+  const requestedMasks = Array.isArray(req.body?.blurMasks) ? req.body.blurMasks.slice(0, 8) : [];
+  const blurMasks = requestedMasks.map(mask => ({ x: Math.max(0, Math.min(97, Number(mask?.x) || 0)), y: Math.max(0, Math.min(97, Number(mask?.y) || 0)), width: Math.max(3, Math.min(100, Number(mask?.width) || 3)), height: Math.max(3, Math.min(100, Number(mask?.height) || 3)) }));
   const allowedRecapVoices = new Set(["my-MM-ThihaNeural", "it-IT-GiuseppeMultilingualNeural"]);
   const allowedTones = new Set(["neutral", "sad", "angry", "deep", "excited", "serious", "dramatic", "calm", "whispering", "suspenseful"]);
   if (!allowedTones.has(voiceTone)) return res.status(400).json({ error: "Unsupported Voice Tone." });
@@ -1566,8 +1568,8 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     : splitNarrationIntoCues(narrationText);
   if (!narrationText) return res.status(400).json({ error: "Add the Burmese narration script before exporting." });
   if (narrationText.length > 70000) return res.status(413).json({ error: "Narration script is limited to 70,000 characters per export." });
-  if (!Array.isArray(requested) || requested.length < 1 || requested.length > 40) return res.status(400).json({ error: "Add between 1 and 40 timeline clips before exporting." });
-  const segments = requested.map(item => ({ start: Number(item?.start), end: Number(item?.end) }));
+  const segments = Array.isArray(requested) && requested.length ? requested.map(item => ({ start: Number(item?.start), end: Number(item?.end) })) : [{ start: 0, end: video.duration }];
+  if (segments.length !== 1 || segments.some(item => !Number.isFinite(item.start) || !Number.isFinite(item.end))) return res.status(400).json({ error: "Recap export uses the complete uploaded video; clip editing is not supported here." });
   if (segments.some(item => !Number.isFinite(item.start) || !Number.isFinite(item.end) || item.start < 0 || item.end <= item.start || item.end > video.duration)) {
     return res.status(400).json({ error: "Each clip must have a valid start and end time within the source video." });
   }
@@ -1792,25 +1794,36 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     const outputHeight = aspectRatio === "9:16" ? Math.round(outputSize * 16 / 9) : aspectRatio === "16:9" ? outputSize : outputSize;
     const marginV = Math.max(20, Math.round(outputHeight * subtitlePosition / 100));
     const subtitleFilter = "subtitles=filename='" + escapedSubtitlePath + "':charenc=UTF-8:force_style='FontName=Noto Sans Myanmar,FontSize=" + subtitleFontSize + ",Outline=2,Shadow=1,Alignment=2,MarginV=" + marginV + "'";
-    let finalVideoFilter = "scale=" + outputWidth + ":" + outputHeight + ":force_original_aspect_ratio=increase,crop=" + outputWidth + ":" + outputHeight + ",fps=30," + (outputDuration > totalDuration ? "tpad=stop_mode=clone:stop_duration=" + (outputDuration - totalDuration).toFixed(3) + "," : "") + subtitleFilter;
-    if (watermark) {
-      const safeWatermark = watermark.replace(/\\/g, "\\\\").replace(/:/g, "\\:").replace(/'/g, "\\'").replace(/%/g, "\\%").replace(/,/g, "\\,");
-      const watermarkYExpression = "h-text_h-h*" + (watermarkY / 100).toFixed(3);
-      finalVideoFilter += ",drawtext=text='" + safeWatermark + "':fontsize=" + watermarkSize + ":fontcolor=white:borderw=2:bordercolor=black@0.65:x=(w-text_w)*" + (watermarkX / 100).toFixed(3) + ":y=" + watermarkYExpression;
-    }
-    console.info("[recap-export] Muxing measured Thiha audio and speech-aligned Burmese subtitles", jobId, "voice duration", narrationDuration);
-    const finalArgs = [
-      "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
-      "-filter_threads", "1", "-threads", "1",
-      "-i", joinedPath, "-i", narrationPath
-    ];
+    const baseVideoFilter = "scale=" + outputWidth + ":" + outputHeight + ":force_original_aspect_ratio=increase,crop=" + outputWidth + ":" + outputHeight + ",fps=30," + (outputDuration > totalDuration ? "tpad=stop_mode=clone:stop_duration=" + (outputDuration - totalDuration).toFixed(3) : "null");
+    let finalVideoFilter = baseVideoFilter + "," + subtitleFilter;
+    const safeWatermark = watermark.replace(/\\/g, "\\\\").replace(/:/g, "\\:").replace(/'/g, "\\'").replace(/%/g, "\\%").replace(/,/g, "\\,");
+    const watermarkYExpression = "h-text_h-h*" + (watermarkY / 100).toFixed(3);
+    const overlayAndSubtitle = (watermark ? ",drawtext=text='" + safeWatermark + "':fontsize=" + watermarkSize + ":fontcolor=white:borderw=2:bordercolor=black@0.65:x=(w-text_w)*" + (watermarkX / 100).toFixed(3) + ":y=" + watermarkYExpression : "") + "," + subtitleFilter;
+    console.info("[recap-export] Muxing full narration with blur masks and subtitles", jobId, "duration", narrationDuration, "masks", blurMasks.length);
+    const finalArgs = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-filter_threads", "1", "-threads", "1", "-i", joinedPath, "-i", narrationPath];
+    if (logoAsset) finalArgs.push("-i", logoAsset.path);
+    const filterParts = [];
+    let currentLabel = "0:v";
+    if (blurMasks.length) {
+      filterParts.push("[0:v]" + baseVideoFilter + "[maskbase0]");
+      currentLabel = "maskbase0";
+      blurMasks.forEach((mask, index) => {
+        const x = Math.round(outputWidth * mask.x / 100), y = Math.round(outputHeight * mask.y / 100);
+        const width = Math.max(2, Math.min(outputWidth - x, Math.round(outputWidth * mask.width / 100)));
+        const height = Math.max(2, Math.min(outputHeight - y, Math.round(outputHeight * mask.height / 100)));
+        filterParts.push("[" + currentLabel + "]split=2[maskmain" + index + "][maskcrop" + index + "]");
+        filterParts.push("[maskcrop" + index + "]crop=" + width + ":" + height + ":" + x + ":" + y + ",boxblur=12:2[maskblur" + index + "]");
+        const nextLabel = "maskbase" + (index + 1);
+        filterParts.push("[maskmain" + index + "][maskblur" + index + "]overlay=" + x + ":" + y + "[" + nextLabel + "]");
+        currentLabel = nextLabel;
+      });
+      filterParts.push("[" + currentLabel + "]" + overlayAndSubtitle + "[subbed]");
+    } else filterParts.push("[0:v]" + baseVideoFilter + overlayAndSubtitle + "[subbed]");
     if (logoAsset) {
-      finalArgs.push("-i", logoAsset.path,
-        "-filter_complex", "[0:v]" + finalVideoFilter + "[base];[2:v]scale=" + Math.round(outputWidth * logoWidth / 100) + ":-1[logo];[base][logo]overlay=x=(W-w)*" + (logoX / 100).toFixed(3) + ":y=(H-h)*" + (logoY / 100).toFixed(3) + ":format=auto[vout]",
-        "-map", "[vout]", "-map", "1:a:0");
-    } else {
-      finalArgs.push("-vf", finalVideoFilter, "-map", "0:v:0", "-map", "1:a:0");
-    }
+      filterParts.push("[2:v]scale=" + Math.round(outputWidth * logoWidth / 100) + ":-1[logo]");
+      filterParts.push("[subbed][logo]overlay=x=(W-w)*" + (logoX / 100).toFixed(3) + ":y=(H-h)*" + (logoY / 100).toFixed(3) + ":format=auto[vout]");
+    } else filterParts.push("[subbed]null[vout]");
+    finalArgs.push("-filter_complex", filterParts.join(";"), "-map", "[vout]", "-map", "1:a:0");
     finalArgs.push(
       "-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-crf", "23", "-pix_fmt", "yuv420p",
       "-c:a", "aac", "-b:a", "160k", "-t", String(outputDuration),
