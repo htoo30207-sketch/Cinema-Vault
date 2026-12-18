@@ -1550,8 +1550,11 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     const rawStart = item.startSeconds;
     const startSeconds = rawStart === null || rawStart === undefined || rawStart === "" ? null : Number(rawStart);
     const trackVolume = Number(item.volume ?? 1);
-    return { startSeconds, volume: trackVolume };
+    const kind = ["narration", "bgm", "sfx"].includes(item.kind) ? item.kind : "narration";
+    return { startSeconds, volume: trackVolume, kind };
   });
+  const narrationAudioAssets = audioAssets.filter((_, index) => audioTrackSettings[index]?.kind === "narration");
+  const narrationTrackSettings = audioTrackSettings.filter(item => item.kind === "narration");
   const logoAssetId = typeof req.body?.logoAssetId === "string" ? req.body.logoAssetId : "";
   const logoAsset = logoAssetId ? recapAssets.get(logoAssetId) : null;
   const logoWidth = Math.max(5, Math.min(60, Number(req.body?.logoWidth ?? 22)));
@@ -1578,7 +1581,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   const allowedTones = new Set(["neutral", "happy", "sad", "angry", "fearful", "excited", "surprised", "serious", "deep", "calm", "whispering", "crying", "suspenseful", "mysterious", "confident", "sarcastic", "romantic", "disgusted", "urgent", "dramatic"]);
   if (!allowedTones.has(voiceTone)) return res.status(400).json({ error: "Unsupported Voice Tone." });
   if (audioAssetIds.length > 10 || audioAssets.some(asset => !asset || asset.kind !== "audio")) return res.status(400).json({ error: "Narration audio upload expired or invalid. Upload the audio files again." });
-  if (audioTrackSettings.some(item => (item.startSeconds !== null && (!Number.isFinite(item.startSeconds) || item.startSeconds < 0 || item.startSeconds > 3600)) || !Number.isFinite(item.volume) || item.volume < 0 || item.volume > 2)) return res.status(400).json({ error: "Audio track start time must be 0–3600 seconds and track volume 0–200%." });
+  if (audioTrackSettings.some(item => (item.startSeconds !== null && (!Number.isFinite(item.startSeconds) || item.startSeconds < 0 || item.startSeconds > 3600)) || !Number.isFinite(item.volume) || item.volume < 0 || item.volume > 2 || !["narration", "bgm", "sfx"].includes(item.kind))) return res.status(400).json({ error: "Audio track start time must be 0–3600 seconds and track volume 0–200%." });
   if (logoAssetId && (!logoAsset || logoAsset.kind !== "logo")) return res.status(400).json({ error: "Logo upload expired or invalid. Upload the logo again." });
   if (!allowedRecapVoices.has(voice) && !(isElevenLabsVoice && /^[A-Za-z0-9_-]{8,64}$/.test(elevenLabsVoiceId))) return res.status(400).json({ error: "Unsupported narration voice for recap export." });
   if (isElevenLabsVoice && !getElevenLabsApiKey()) return res.status(503).json({ error: "ElevenLabs API key မထည့်ရသေးပါ။" });
@@ -1658,12 +1661,12 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       dramatic: ["asetrate=22560", "aresample=24000", "atempo=1.0638", "equalizer=f=180:t=q:w=1:g=2"]
     };
     const selectedToneFilters = toneFilters[voiceTone];
-    if (audioAssets.length) {
+    if (narrationAudioAssets.length) {
       const preparedTrackPaths = [];
       const preparedTrackDurations = [];
-      for (let index = 0; index < audioAssets.length; index += 1) {
-        const asset = audioAssets[index];
-        const settings = audioTrackSettings[index] || { startSeconds: null, volume: 1 };
+      for (let index = 0; index < narrationAudioAssets.length; index += 1) {
+        const asset = narrationAudioAssets[index];
+        const settings = narrationTrackSettings[index] || { startSeconds: null, volume: 1 };
         const preparedPath = path.join(OUTPUT_DIR, jobId + "-audio-track-" + String(index + 1).padStart(2, "0") + ".wav");
         tempFiles.push(preparedPath);
         const trackFilters = ["aresample=24000", "aformat=sample_fmts=s16:channel_layouts=mono"];
@@ -1682,7 +1685,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
         preparedTrackPaths.push(preparedPath);
         preparedTrackDurations.push(measuredDuration);
       }
-      const audioTimeline = buildAudioTrackTimeline(preparedTrackDurations, audioTrackSettings);
+      const audioTimeline = buildAudioTrackTimeline(preparedTrackDurations, narrationTrackSettings);
       const preparedTracks = audioTimeline.tracks.map(track => ({ ...track, path: preparedTrackPaths[track.index] }));
       narrationDuration = audioTimeline.duration;
       const inputArgs = [];
@@ -1760,7 +1763,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     const minimumVoiceCoverage = Number(process.env.RECAP_MIN_VOICE_COVERAGE) || 0.75;
     const voiceCoverage = narrationDuration / totalDuration;
     console.info("[recap-export] Thiha narration coverage", jobId, "voice seconds", narrationDuration.toFixed(3), "timeline seconds", totalDuration.toFixed(3), "coverage", (voiceCoverage * 100).toFixed(1) + "%", "minimum", (minimumVoiceCoverage * 100).toFixed(1) + "%");
-    if (!audioAssets.length && voiceCoverage < minimumVoiceCoverage) {
+    if (!narrationAudioAssets.length && voiceCoverage < minimumVoiceCoverage) {
       throw new Error("Thiha အသံက ဗီဒီယိုအချိန်ရဲ့ " + (voiceCoverage * 100).toFixed(1) + "% ပဲရှိပါတယ်။ ဇာတ်ညွှန်းအပြည့်မပါသေးနိုင်လို့ Export ကို ရပ်ထားပါတယ်။ ၅၉ စက္ကန့်ဗီဒီယိုအတွက် စာကြောင်း ၂ ကြောင်းလို စာသားတိုနဲ့ မထုတ်ပါနဲ့။ ဇာတ်ကြောင်းအပြည့်အစုံကို ထည့်ပြီး ပြန် Export လုပ်ပါ။");
     }
 
@@ -1778,7 +1781,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     await writeFile(subtitlePath, "\uFEFF" + srt, "utf8");
     tempFiles.push(subtitlePath);
 
-    if (!audioAssets.length) {
+    if (!narrationAudioAssets.length) {
       await writeFile(narrationConcatPath, audioCuePaths.map(file => "file '" + file.replace(/'/g, "'\\''") + "'").join("\n") + "\n", "utf8");
       tempFiles.push(narrationConcatPath);
       await enqueueProcessing(() => run("ffmpeg", [
