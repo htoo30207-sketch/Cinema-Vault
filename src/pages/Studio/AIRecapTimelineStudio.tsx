@@ -23,7 +23,6 @@ const button: CSSProperties = { display: "inline-flex", alignItems: "center", ju
 export default function AIRecapTimelineStudio() {
   const [file, setFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState("");
-  const [duration, setDuration] = useState(0);
   const [video, setVideo] = useState<VideoRecord | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
@@ -57,7 +56,7 @@ export default function AIRecapTimelineStudio() {
   const videoRef = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
-    if (!file) { setPreviewUrl(""); setDuration(0); return; }
+    if (!file) { setPreviewUrl(""); return; }
     const url = URL.createObjectURL(file);
     setPreviewUrl(url);
     return () => URL.revokeObjectURL(url);
@@ -117,7 +116,7 @@ export default function AIRecapTimelineStudio() {
         request.onerror = () => reject(new Error("Network error during upload."));
         request.send(form);
       });
-      setVideo(result.video); setDuration(result.video.duration);
+      setVideo(result.video);
       setMessage("Video Upload အောင်မြင်ပါပြီ။");
     } catch (error) { setMessage(error instanceof Error ? error.message : "Upload မအောင်မြင်ပါ။"); }
     finally { setUploading(false); }
@@ -193,7 +192,7 @@ export default function AIRecapTimelineStudio() {
       <div className="cv-tool-actions"><button style={button} onClick={uploadSource} disabled={!file || uploading}><Upload size={14}/>{uploading ? "Uploading…" : "Upload video"}</button>{video && <span className="cv-timeline-source">{video.filename} · {timeLabel(video.duration)}</span>}</div>
       {uploading && <div className="cv-transfer-progress"><div><span>Upload progress</span><strong>{uploadProgress}%</strong></div><progress max="100" value={uploadProgress}/></div>}
       {previewUrl && <div ref={previewRef} style={{ position: "relative", width: "100%", maxWidth: 560, margin: "16px auto 0", aspectRatio: aspect.replace(":", "/"), background: "#000", overflow: "hidden", borderRadius: 12, border: "1px solid #ffffff22" }}>
-        <video ref={videoRef} src={previewUrl} controls playsInline onLoadedMetadata={e => setDuration(e.currentTarget.duration)} style={{ width: "100%", height: "100%", objectFit: "cover" }}/>
+        <video ref={videoRef} src={previewUrl} controls playsInline style={{ width: "100%", height: "100%", objectFit: "cover" }}/>
         <div onPointerDown={e => dragOverlay(e, "subtitle")} style={{ position: "absolute", left: "50%", bottom: `${subtitleY}%`, transform: "translate(-50%,50%)", maxWidth: "90%", padding: "3px 7px", color: "white", background: "#000a", fontSize: subtitleSize, textAlign: "center", lineHeight: 1.35, cursor: "move", touchAction: "none", userSelect: "none", border: "1px dashed #ff6471", textShadow: "0 1px 3px #000" }}>{generatedCues[0]?.text || "စာတန်းကို ဒီမှာရွှေ့ပါ"}</div>
         {logoPreviewUrl && <img src={logoPreviewUrl} alt="Export logo preview" style={{ position: "absolute", width: `${logoWidth}%`, maxHeight: "30%", objectFit: "contain", left: `${logoX}%`, top: `${logoY}%`, transform: "translate(-50%,-50%)", pointerEvents: "none" }}/>}
         {watermark.trim() && <div onPointerDown={e => dragOverlay(e, "watermark")} style={{ position: "absolute", left: `${watermarkX}%`, bottom: `${watermarkY}%`, transform: "translate(-50%,50%)", color: "white", fontWeight: 800, fontSize: watermarkSize, textShadow: "0 1px 4px #000", cursor: "move", touchAction: "none", userSelect: "none", border: "1px dashed #ff6471", padding: 4 }}>{watermark}</div>}
