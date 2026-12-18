@@ -501,20 +501,20 @@ export default function StudioPage() {
         for (const item of parsed.translations) {
           const id = Number(item?.id); const value = typeof item?.text === "string" ? item.text.trim() : "";
           if (!Number.isInteger(id) || id < 1 || id > originalLines.length || byId.has(id)) throw new Error("JSON ID မမှန်ပါ သို့မဟုတ် ထပ်နေပါတယ်။");
-          if (!value || /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/.test(value) || !/[\u1000-\u109F\uAA60-\uAA7F\uA9E0-\uA9FF]/.test(value)) throw new Error(\`ID \${id} မှာ မြန်မာဘာသာပြန်စာသား မပြည့်စုံပါ။\`);
+          if (!value || /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/.test(value) || !/[\u1000-\u109F\uAA60-\uAA7F\uA9E0-\uA9FF]/.test(value)) throw new Error(`ID ${id} မှာ မြန်မာဘာသာပြန်စာသား မပြည့်စုံပါ။`);
           byId.set(id, value);
         }
-        output = Array.from({ length: originalLines.length }, (_, i) => { const value = byId.get(i + 1); if (!value) throw new Error(\`ID \${i + 1} ပျောက်နေပါတယ်။\`); return value; });
+        output = Array.from({ length: originalLines.length }, (_, i) => { const value = byId.get(i + 1); if (!value) throw new Error(`ID ${i + 1} ပျောက်နေပါတယ်။`); return value; });
       } else {
         const extracted = extractFormattedStorytelling(raw);
         if (!extracted) throw new Error("Storytelling ပုံစံ မပြည့်စုံပါ။ [CHECK ...]၊ [CAST]၊ [WHO]၊ [1] မှ [END] အထိ ပြည့်စုံအောင် ထည့်ပါ။");
         output = extracted.split("\n");
-        if (output.length !== originalLines.length) throw new Error(\`မူရင်း Block \${originalLines.length} ခုရှိပေမဲ့ Storytelling Block \${output.length} ခုပဲ ရှိပါတယ်။\`);
+        if (output.length !== originalLines.length) throw new Error(`မူရင်း Block ${originalLines.length} ခုရှိပေမဲ့ Storytelling Block ${output.length} ခုပဲ ရှိပါတယ်။`);
       }
       setScript(output.join("\n"));
       const matching = subtitleCues.length === output.length;
       if (matching) setSubtitleCues(current => current.map((cue, index) => ({ ...cue, text: output[index] }))); else if (subtitleCues.length) setSubtitleCues([]);
-      setChatGptImportMessage(\`အောင်မြင်ပါပြီ။ Block 1 မှ \${output.length} အထိ Storytelling စာသားကို Step 04 သို့ ထည့်ပြီးပါပြီ။ \${matching ? "မူရင်း Subtitle အချိန်များကို ထိန်းသိမ်းထားပါတယ်။" : "ကိုက်ညီသော မူရင်း Subtitle Timing မရှိသေးပါ။"}\`);
+      setChatGptImportMessage(`အောင်မြင်ပါပြီ။ Block 1 မှ ${output.length} အထိ Storytelling စာသားကို Step 04 သို့ ထည့်ပြီးပါပြီ။ ${matching ? "မူရင်း Subtitle အချိန်များကို ထိန်းသိမ်းထားပါတယ်။" : "ကိုက်ညီသော မူရင်း Subtitle Timing မရှိသေးပါ။"}`);
     } catch (error) { setChatGptImportMessage(error instanceof Error ? error.message : "Storytelling Script ကို ဖတ်မရပါ။ မူရင်း Script ကို မပြောင်းထားပါ။"); }
   }
 
