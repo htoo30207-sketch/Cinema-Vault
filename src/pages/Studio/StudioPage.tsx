@@ -106,6 +106,37 @@ function saveTextFile(name: string, content: string, type: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function extractFormattedStorytelling(value: string): string | null {
+  const raw = value.trim()
+    .replace(/^\x60{3}(?:text|txt)?\s*/i, "")
+    .replace(/\s*\x60{3}$/, "")
+    .replace(/<escape>/gi, "")
+    .replace(/<\/escape>/gi, "")
+    .replace(/\\{1,3}\s*/g, "\n")
+    .replace(/^\s*CHECK(\s+\S+\]\s+OK)/m, "[function isDirectVideoUrl(value: string) {")
+    .replace(/^\s*CHECK\s+(\S+)\]\s+OK\s*$/m, "[CHECK $1] OK");
+  if (!/^\[?CHECK\s+\S+\]\s+OK\s*$/m.test(raw) || !/^\[CAST\]/m.test(raw) || !/^\[WHO\]/m.test(raw) || !/^\[END\]\s*$/m.test(raw)) return null;
+  const headerPattern = /^\[(\d+)\](?:[ \t]+(.*))?[ \t]*$/gm;
+  const headers: { id: number; inline: string; index: number; end: number }[] = [];
+  let header: RegExpExecArray | null;
+  while ((header = headerPattern.exec(raw)) !== null) headers.push({ id: Number(header[1]), inline: (header[2] || "").trim(), index: header.index, end: headerPattern.lastIndex });
+  if (!headers.length) return null;
+  const byId = new Map<number, string>();
+  for (let i = 0; i < headers.length; i++) {
+    const current = headers[i];
+    if (current.id !== i + 1) return null;
+    const nextIndex = headers[i + 1]?.index ?? raw.search(/^\[END\]\s*$/m);
+    const body = [current.inline, raw.slice(current.end, nextIndex)].filter(Boolean).join("\n");
+    const spoken = body.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+      .map(line => line.replace(/^L\d+\s*/, "").trim())
+      .filter(line => !/^\[(?:CHECK|CAST|WHO|END)\b/i.test(line))
+      .join(" ").trim();
+    if (!spoken || !/[\u1000-\u109F\uAA60-\uAA7F\uA9E0-\uA9FF]/.test(spoken) || /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/.test(spoken)) return null;
+    byId.set(current.id, spoken);
+  }
+  return Array.from(byId.keys()).sort((a, b) => a - b).map(id => byId.get(id)!).join("\n");
+}
+
 function isDirectVideoUrl(value: string) {
   try {
     const url = new URL(value);
@@ -457,7 +488,9 @@ export default function StudioPage() {
         .replace(/^\x60{3}(?:text|txt)?\s*/i, "")
         .replace(/\s*\x60{3}$/, "")
         .replace(/<escape>/gi, "")
-        .replace(/<\/escape>/gi, "");
+        .replace(/<\/escape>/gi, "")
+        .replace(/\\{1,3}\s*/g, "\n")
+        .replace(/^\s*CHECK\s+(\S+)\]\s+OK\s*$/m, "[CHECK $1] OK");
       let output: string[] = [];
       if (raw.includes('"translations"')) {
         const first = raw.indexOf("{"); const last = raw.lastIndexOf("}");
@@ -473,36 +506,26 @@ export default function StudioPage() {
         }
         output = Array.from({ length: originalLines.length }, (_, i) => { const value = byId.get(i + 1); if (!value) throw new Error(\`ID \${i + 1} ပျောက်နေပါတယ်။\`); return value; });
       } else {
-        if (!/^\[CHECK\s+\S+\]\s+OK\s*$/m.test(raw)) throw new Error("[CHECK ...] OK မတွေ့ပါ။");
-        if (!/^\[CAST\]/m.test(raw) || !/^\[WHO\]/m.test(raw) || !/^\[END\]\s*$/m.test(raw)) throw new Error("[CAST], [WHO], သို့မဟုတ် [END] မပြည့်စုံပါ။");
-
-        // Accept [1] alone or [1] L1 narration on the same line.
-        const headerPattern = /^\[(\d+)\](?:[ \t]+(.*))?[ \t]*$/gm;
-        const headers: { id: number; inline: string; index: number; end: number }[] = [];
-        let header: RegExpExecArray | null;
-        while ((header = headerPattern.exec(raw)) !== null) {
-          headers.push({ id: Number(header[1]), inline: (header[2] || "").trim(), index: header.index, end: headerPattern.lastIndex });
-        }
-        const byId = new Map<number, string>();
-        for (let i = 0; i < headers.length; i++) {
-          const current = headers[i];
-          if (current.id < 1 || current.id > originalLines.length || byId.has(current.id)) throw new Error(\`Block \${current.id} မမှန်ပါ သို့မဟုတ် ထပ်နေပါတယ်။\`);
-          const nextIndex = headers[i + 1]?.index ?? raw.search(/^\[END\]\s*$/m);
-          const body = [current.inline, raw.slice(current.end, nextIndex)].filter(Boolean).join("\n");
-          const spoken = body.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
-            .map(line => line.replace(/^L\d+\s*/, "").trim())
-            .filter(line => !/^\[(?:CHECK|CAST|WHO|END)\b/i.test(line))
-            .join(" ").trim();
-          if (!spoken || !/[\u1000-\u109F\uAA60-\uAA7F\uA9E0-\uA9FF]/.test(spoken) || /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/.test(spoken)) throw new Error(\`Block \${current.id} မှာ မြန်မာ Storytelling စာသား မရှိပါ။\`);
-          byId.set(current.id, spoken);
-        }
-        output = Array.from({ length: originalLines.length }, (_, i) => { const value = byId.get(i + 1); if (!value) throw new Error(\`Block [\${i + 1}] ပျောက်နေပါတယ်။\`); return value; });
+        const extracted = extractFormattedStorytelling(raw);
+        if (!extracted) throw new Error("Storytelling ပုံစံ မပြည့်စုံပါ။ [CHECK ...]၊ [CAST]၊ [WHO]၊ [1] မှ [END] အထိ ပြည့်စုံအောင် ထည့်ပါ။");
+        output = extracted.split("\n");
+        if (output.length !== originalLines.length) throw new Error(\`မူရင်း Block \${originalLines.length} ခုရှိပေမဲ့ Storytelling Block \${output.length} ခုပဲ ရှိပါတယ်။\`);
       }
       setScript(output.join("\n"));
       const matching = subtitleCues.length === output.length;
       if (matching) setSubtitleCues(current => current.map((cue, index) => ({ ...cue, text: output[index] }))); else if (subtitleCues.length) setSubtitleCues([]);
       setChatGptImportMessage(\`အောင်မြင်ပါပြီ။ Block 1 မှ \${output.length} အထိ Storytelling စာသားကို Step 04 သို့ ထည့်ပြီးပါပြီ။ \${matching ? "မူရင်း Subtitle အချိန်များကို ထိန်းသိမ်းထားပါတယ်။" : "ကိုက်ညီသော မူရင်း Subtitle Timing မရှိသေးပါ။"}\`);
     } catch (error) { setChatGptImportMessage(error instanceof Error ? error.message : "Storytelling Script ကို ဖတ်မရပါ။ မူရင်း Script ကို မပြောင်းထားပါ။"); }
+  }
+
+  function handleFormattedScriptPaste(event: React.ClipboardEvent<HTMLTextAreaElement>) {
+    const pasted = event.clipboardData.getData("text");
+    const extracted = extractFormattedStorytelling(pasted);
+    if (!extracted) return;
+    event.preventDefault();
+    setScript(extracted);
+    if (subtitleCues.length) setSubtitleCues([]);
+    setChatGptImportMessage("Storytelling ပုံစံအပြည့်အစုံကို Step 04 မှာ လက်ခံပြီး ဇာတ်ကြောင်းစာသားသီးသန့် ထည့်ပြီးပါပြီ။");
   }
   useEffect(() => {
     return () => { if (ttsUrl.startsWith("blob:")) URL.revokeObjectURL(ttsUrl); };
@@ -748,7 +771,7 @@ export default function StudioPage() {
 
     <section className="cv-studio-panel">
       <div className="cv-studio-step"><span>04</span><div><h2>မြန်မာဇာတ်ကြောင်း / Thiha အသံထုတ်မည့်စာသား</h2><p>Step 03 မှ အောင်မြင်စွာ အတည်ပြုထားသော မြန်မာဘာသာပြန်စာသား</p></div></div>
-      <textarea id="cv-burmese-script" className="cv-script-editor" value={script} onChange={e => { setScript(e.target.value); setSubtitleCues([]); }} placeholder="Step 03 မှ အတည်ပြုထားသော မြန်မာဇာတ်ကြောင်းကို ဒီနေရာမှာ စစ်ဆေးပြင်ဆင်ပါ..."/>
+      <textarea id="cv-burmese-script" className="cv-script-editor" value={script} onChange={e => { setScript(e.target.value); setSubtitleCues([]); }} onPaste={handleFormattedScriptPaste} placeholder="Step 03 မှ အတည်ပြုထားသော မြန်မာဇာတ်ကြောင်း သို့မဟုတ် ChatGPT Storytelling Script အပြည့်အစုံကို ဒီနေရာမှာ Paste လုပ်ပါ..."/>
       <div className="cv-studio-meta"><span>{lines.length} script lines {subtitleCues.length ? "· original timing preserved" : ""}</span><button className="cv-outline-button" onClick={copyScript}><Copy size={14}/>{copied ? "Copied" : "Copy script"}</button></div>
       <div className="cv-tool-actions">
         <button className="cv-button cv-button--primary" onClick={saveProject} disabled={!script.trim()}><FileText size={15}/> ဘာသာပြန် Script သိမ်းမည်</button>
