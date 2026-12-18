@@ -614,7 +614,6 @@ export default function StudioPage() {
         <optgroup label="Google Gemini TTS"><option value="gemini:charon">Charon · Gemini Burmese Narration</option></optgroup>
         <optgroup label="ElevenLabs · Eleven v4"><option value="elevenlabs:IKne3meq5aSn9XLyUdCD">My Voice 1</option><option value="elevenlabs:iP95p4xoKVk53GoZ742B">My Voice 2</option><option value="elevenlabs:custom">Custom Voice ID</option></optgroup>
       </select>
-      {ttsVoice !== "gemini:charon" && <>
       <label className="cv-field-label" htmlFor="cv-tts-tone-select">Voice Tone · အသံအမူအရာ</label>
       <select id="cv-tts-tone-select" className="cv-field" value={ttsTone} onChange={event => setTtsTone(event.target.value)}>
         <option value="neutral">Neutral · သာမန်တည်ငြိမ်သောအသံ</option>
@@ -658,10 +657,9 @@ export default function StudioPage() {
         </ul>
         <p>ဤတွဲစပ်မှုများသည် အကြံပြုချက်သာဖြစ်သည်။ လက်ရှိ Voice Tone dropdown မှာ တစ်ကြိမ်လျှင် Tone တစ်မျိုးသာ ရွေးနိုင်သေးသည်။</p>
       </div>
-      <p className="cv-tool-note">Tone ၂၀ မျိုးကို ElevenLabs My Voice 1, My Voice 2 နှင့် Custom Voice ID တွင် အသုံးပြုနိုင်သည်။ Thiha / Giusepp Edge TTS တွင် Tone ပြောင်းလဲမှု မထောက်ပံ့ပါ။</p>
-      </>}
+      <p className="cv-tool-note">{ttsVoice === "gemini:charon" ? "Gemini Charon တွင် ရွေးထားသော Tone ကို speech style metadata အဖြစ် ပို့ပြီး မူရင်း Script စာသားကို မပြောင်းဘဲ အသံပုံစံကိုသာ ညွှန်ကြားသည်။ Deep သည် အသံကို အနည်းငယ် ပိုပြည့်ဝ/နိမ့်သလို ပြောရန် ညွှန်ကြားချက်သာဖြစ်ပြီး Charon ၏ မူလအသံအရည်အသွေးကို အစားထိုးမည်မဟုတ်ပါ။" : ttsVoice.startsWith("elevenlabs:") ? "Tone ၂၀ မျိုးကို ElevenLabs My Voice 1, My Voice 2 နှင့် Custom Voice ID တွင် အသုံးပြုနိုင်သည်။" : "Thiha / Giusepp Edge TTS တွင် Voice Tone ပြောင်းလဲမှု မထောက်ပံ့ပါ။"}</p>
       <div className="cv-tts-voice"><strong>{ttsVoice === "gemini:charon" ? "Google Gemini · Charon" : ttsVoice.startsWith("elevenlabs:") ? "ElevenLabs · Eleven v4" : ttsVoice}</strong><span>{ttsVoice === "gemini:charon" ? "Charon · Gemini 3.8 Flash TTS · Burmese" : ttsVoice === "my-MM-ThihaNeural" ? "Thiha · Myanmar Burmese" : ttsVoice === "it-IT-GiuseppeMultilingualNeural" ? "Giusepp · Multilingual Neural" : "ElevenLabs · Eleven v4 · Burmese"}</span></div>
-      {ttsVoice === "gemini:charon" && <p className="cv-tool-note">Gemini Charon သည် မြန်မာစာကို အပိုင်းခွဲပြီး အသံထုတ်ကာ MP3 တစ်ဖိုင်တည်း ပေါင်းပေးမည်။ Gemini API Key ကို Railway Variables ထဲရှိ GEMINI_API_KEY မှ အသုံးပြုသည်။ Voice Tone ကို Gemini ၏ မူရင်း narration အတိုင်းထားသည်။</p>}
+      {ttsVoice === "gemini:charon" && <p className="cv-tool-note">Gemini Charon သည် မြန်မာစာကို အပိုင်းခွဲပြီး အသံထုတ်ကာ MP3 တစ်ဖိုင်တည်း ပေါင်းပေးမည်။ Tone dropdown မှ ရွေးချယ်ထားသော အသံအမူအရာကို Gemini TTS သို့ တိုက်ရိုက်ညွှန်ကြားမည်။</p>}
       {ttsVoice === "elevenlabs:custom" && <><label className="cv-field-label" htmlFor="cv-elevenlabs-voice-id">ElevenLabs Voice ID</label><input id="cv-elevenlabs-voice-id" className="cv-field" value={elevenLabsVoiceId} onChange={event => setElevenLabsVoiceId(event.target.value)} placeholder="Paste your ElevenLabs Voice ID" autoComplete="off" /><p className="cv-tool-note">Voice စာရင်း API မလိုဘဲ Voice ID ကို တိုက်ရိုက်သုံးပါတယ်။ Voice ID ကို ElevenLabs ထဲက ကိုယ်သုံးမယ့် Voice ရဲ့ Details မှာ ရယူပါ။</p></>}
       <p className="cv-tool-note">စာသားရှည်လျားပါက စနစ်က အလိုအလျောက် အပိုင်းခွဲပြီး အသံထုတ်ကာ MP3 တစ်ဖိုင်တည်း ပြန်ဆက်ပေးပါမည်။</p>
       <div className="cv-tool-actions">
