@@ -1379,7 +1379,7 @@ app.post("/api/videos/:videoId/split", async (req, res) => {
   try { await ensureVideoAvailable(video); }
   catch (error) { return res.status(503).json({ error: error.message || "Source video could not be restored." }); }
   const minutes = Number(req.body?.splitMinutes);
-  if (![1, 3, 5, 10].includes(minutes)) return res.status(400).json({ error: "Split length must be 1, 3, 5, or 10 minutes." });
+  if (!Number.isInteger(minutes) || minutes < 1 || minutes > 10) return res.status(400).json({ error: "Split length must be between 1 and 10 minutes." });
   const jobId = randomUUID();
   const clipSeconds = minutes * 60;
   const count = Math.ceil(video.duration / clipSeconds);
