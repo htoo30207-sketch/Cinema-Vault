@@ -1103,10 +1103,6 @@ app.post("/api/tts", async (req, res) => {
   const isGeminiVoice = voice === "gemini:charon";
   const isElevenLabsVoice = voice.startsWith("elevenlabs:");
   const elevenLabsVoiceId = isElevenLabsVoice ? requestedVoiceId : "";
-  const requestedVoiceId = typeof req.body?.voiceId === "string" ? req.body.voiceId.trim() : "";
-  const isGeminiVoice = voice === "gemini:charon";
-  const isElevenLabsVoice = voice.startsWith("elevenlabs:");
-  const elevenLabsVoiceId = isElevenLabsVoice ? requestedVoiceId : "";
   const tone = typeof req.body?.tone === "string" ? req.body.tone : "neutral";
   const toneTag = TTS_TONE_TAGS[tone];
   const speed = Number(req.body?.speed ?? 1);
@@ -1550,6 +1546,10 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   const logoX = Math.max(3, Math.min(97, Number(req.body?.logoX ?? 50)));
   const logoY = Math.max(3, Math.min(97, Number(req.body?.logoY ?? 12)));
   const voice = typeof req.body?.voice === "string" ? req.body.voice : "my-MM-ThihaNeural";
+  const requestedVoiceId = typeof req.body?.voiceId === "string" ? req.body.voiceId.trim() : "";
+  const isGeminiVoice = voice === "gemini:charon";
+  const isElevenLabsVoice = voice.startsWith("elevenlabs:");
+  const elevenLabsVoiceId = isElevenLabsVoice ? requestedVoiceId : "";
   const speed = Number(req.body?.speed ?? 1);
   const volume = Number(req.body?.volume ?? 1);
   const aspectRatio = ["9:16", "16:9", "1:1"].includes(req.body?.aspectRatio) ? req.body.aspectRatio : "9:16";
