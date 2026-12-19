@@ -23,7 +23,7 @@ const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = process.env.DATA_DIR || "/tmp/cinema-vault";
 const UPLOAD_DIR = path.join(DATA_DIR, "uploads");
 const OUTPUT_DIR = path.join(DATA_DIR, "outputs");
-const MAX_UPLOAD_MB = Math.max(50, Math.min(1000, Number(process.env.MAX_UPLOAD_MB) || 200));
+const MAX_UPLOAD_MB = Math.max(500, Math.min(1000, Number(process.env.MAX_UPLOAD_MB) || 500));
 const MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024;
 const MAX_STORAGE_OBJECT_BYTES = 40 * 1024 * 1024;
 
@@ -1307,6 +1307,10 @@ app.post("/api/upload", (req, res) => {
     if (!req.file) return res.status(400).json({ error: "Choose a video file first." });
     try {
       const metadata = await probe(req.file.path);
+      if (metadata.duration > 10 * 60) {
+        await unlink(req.file.path).catch(() => {});
+        return res.status(413).json({ error: "ဗီဒီယိုအရှည်သည် ၁၀ မိနစ်ထက် မကျော်ရပါ။" });
+      }
       const id = randomUUID();
       const storedName = hasRemoteCatalog ? id + path.extname(req.file.originalname).toLowerCase() : req.file.filename;
       const objectPath = storedName;
