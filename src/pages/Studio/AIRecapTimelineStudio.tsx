@@ -129,6 +129,10 @@ export default function AIRecapTimelineStudio() {
   }, [jobId, jobStatus]);
 
   const generatedCues = useMemo(() => subtitleCues.length ? subtitleCues : splitScript(narration), [subtitleCues, narration]);
+  useEffect(() => {
+    setAutoSpeakerSegments([]);
+    setAutoSpeakerCueVoices([]);
+  }, [narration]);
 
   async function uploadSource() {
     if (!file) return;
