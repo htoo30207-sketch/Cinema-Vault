@@ -6,15 +6,24 @@ RUN python3 -c "from rapidocr import RapidOCR; RapidOCR(); print('RapidOCR Chine
 COPY package*.json ./
 RUN npm install
 COPY . .
-# Bundle the same Noto Myanmar font for browser preview and FFmpeg/libass rendering.
+# Bundle Noto Sans Myanmar and Padauk so both browser preview and libass have Myanmar glyph coverage.
 RUN mkdir -p public/fonts /usr/local/share/fonts/truetype/noto-myanmar \
- && FONT_FILE="$(fc-match -f '%{file}' 'Noto Sans Myanmar')" \
- && FONT_FAMILY="$(fc-match -f '%{family}' 'Noto Sans Myanmar')" \
- && echo "Myanmar subtitle font: $FONT_FAMILY ($FONT_FILE)" \
+ && FONT_FILE="$(fc-match -f '%{file}' 'Noto Sans Myanmar:lang=my')" \
+ && FONT_FAMILY="$(fc-match -f '%{family}' 'Noto Sans Myanmar:lang=my')" \
+ && PADAUK_FILE="$(fc-match -f '%{file}' 'Padauk:lang=my')" \
+ && PADAUK_FAMILY="$(fc-match -f '%{family}' 'Padauk:lang=my')" \
+ && echo "Myanmar primary font: $FONT_FAMILY ($FONT_FILE)" \
+ && echo "Myanmar fallback font: $PADAUK_FAMILY ($PADAUK_FILE)" \
  && echo "$FONT_FAMILY" | grep -qi 'Noto Sans Myanmar' \
+ && echo "$PADAUK_FAMILY" | grep -qi 'Padauk' \
+ && test -s "$FONT_FILE" && test -s "$PADAUK_FILE" \
  && cp "$FONT_FILE" /usr/local/share/fonts/truetype/noto-myanmar/NotoSansMyanmar.ttf \
+ && cp "$PADAUK_FILE" /usr/local/share/fonts/truetype/noto-myanmar/Padauk.ttf \
  && cp "$FONT_FILE" public/fonts/NotoSansMyanmar.ttf \
- && fc-cache -f
+ && cp "$PADAUK_FILE" public/fonts/Padauk.ttf \
+ && fc-cache -f \
+ && fc-match -f '%{family} %{file}\\n' 'Noto Sans Myanmar:lang=my' \
+ && fc-match -f '%{family} %{file}\\n' 'Padauk:lang=my'
 RUN npm run build
 ENV NODE_ENV=production
 # Keep the Node heap bounded; OpenAI handles OCR/ASR inference remotely.
