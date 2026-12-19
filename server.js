@@ -938,54 +938,7 @@ app.post("/api/translate", async (req, res) => {
     return res.status(error.status || 503).json({ error: error.message || "အခမဲ့ AI ဘာသာပြန်မှု မအောင်မြင်ပါ။" });
   }
 });
-app.post("/api/proofread-burmese", async (req, res) => {
-  const sourceText = typeof req.body?.text === "string" ? req.body.text.trim() : "";
-  if (!sourceText) return res.status(400).json({ error: "သတ်ပုံစစ်ရန် မြန်မာစာသား ထည့်ပါ။" });
-  if (sourceText.length > 20000) return res.status(413).json({ error: "တစ်ကြိမ်လျှင် စာလုံး ၂၀,၀၀၀ အထိသာ သတ်ပုံစစ်နိုင်ပါသည်။" });
-  const providers = translationProviders();
-  if (!providers.length) return res.status(503).json({ error: "မြန်မာစာ သတ်ပုံစစ်ရန် Gemini သို့မဟုတ် Groq API ချိတ်ဆက်ထားရန် လိုအပ်ပါသည်။" });
-  const sourceLines = sourceText.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-  const instructions = [
-    "You are a professional Myanmar Burmese language proofreader and movie-recap narration editor.",
-    "Correct Burmese spelling, orthography, spacing, particles, punctuation and grammar. Rewrite broken phrase fragments into complete, natural spoken Burmese sentences while preserving the original meaning.",
-    "Keep the original facts, names, relationships, actions, sequence, point of view and tone exactly. Never add plot details, guesses, explanations, emotions or information not present in the input.",
-    "Do not translate, summarize, shorten, embellish, or convert narration into dialogue. Do not invent missing words. If a word is uncertain, keep the closest original wording rather than guessing.",
-    "Use natural Myanmar Burmese script and correct Burmese sentence punctuation. Avoid unnecessary spaces inside Burmese words. Use spaces at natural phrase boundaries.",
-    "Return exactly one corrected item for every input id, in the same order. Preserve speaker labels if present. Return valid JSON only: {\"translations\":[{\"id\":1,\"text\":\"...\"}]}"
-  ].join("\n");
-  try {
-    const corrected = [];
-    for (let offset = 0; offset < sourceLines.length; offset += 4) {
-      const batch = sourceLines.slice(offset, offset + 4);
-      let accepted = null;
-      const failures = [];
-      for (const provider of providers) {
-        try {
-          const numbered = batch.map((source, index) => ({ id: index + 1, source }));
-          const raw = await provider.request(instructions, numbered);
-          const parsed = JSON.parse(raw.replace(/^\uFEFF/, ""));
-          const items = parsed?.translations;
-          if (!Array.isArray(items) || items.length !== batch.length) throw new Error("AI response line count mismatch");
-          const byId = new Map();
-          for (const item of items) {
-            if (!Number.isSafeInteger(item?.id) || item.id < 1 || item.id > batch.length || typeof item.text !== "string" || !item.text.trim() || byId.has(item.id)) throw new Error("AI response format invalid");
-            const text = item.text.trim();
-            if (!/[\u1000-\u109F\uAA60-\uAA7F\uA9E0-\uA9FF]/u.test(text) || /[\u3400-\u4DBF\u4E00-\u9FFF]/u.test(text)) throw new Error("AI response is not Burmese");
-            byId.set(item.id, text);
-          }
-          if (byId.size !== batch.length) throw new Error("AI response omitted a line");
-          accepted = batch.map((_, index) => byId.get(index + 1));
-          break;
-        } catch (error) { failures.push(provider.name + ": " + (error.message || String(error))); }
-      }
-      if (!accepted) throw Object.assign(new Error("မြန်မာစာ သတ်ပုံစစ်မှု မအောင်မြင်ပါ။ " + failures.join(" | ").slice(0, 500)), { status: 503 });
-      corrected.push(...accepted);
-    }
-    return res.set("Cache-Control", "no-store").json({ correctedText: corrected.join("\n"), provider: providers[0].name, lineCount: corrected.length });
-  } catch (error) {
-    return res.status(error.status || 502).json({ error: error.message || "မြန်မာစာ သတ်ပုံစစ်မှု မအောင်မြင်ပါ။" });
-  }
-});
+
 
 const getElevenLabsApiKey = () => String(process.env.ELEVENLABS_API_KEY || "")
   .trim()
@@ -2183,7 +2136,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     const graphemeSegmenter = new Intl.Segmenter("my", { granularity: "grapheme" });
     // Keep captions to a readable two-line block instead of shrinking long paragraphs
     // into a tiny vertical stack on mobile video.
-    const maxCaptionGraphemes = Math.max(18, Math.floor((outputWidth * 0.84) / (assFontSize * 0.90)));
+    const maxCaptionGraphemes = Math.max(16, Math.floor((outputWidth * 0.88) / (assFontSize * 0.82)));
     const wrapMyanmarSubtitleText = value => {
       const paragraphs = String(value || "").normalize("NFC").replace(/\r/g, "").split("\n");
       return paragraphs.map(paragraph => {
@@ -2220,8 +2173,8 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     const assEvents = alignedSubtitles.map(cue => {
       const wrappedText = wrapMyanmarSubtitleText(cue.text);
       const lineCount = Math.max(1, wrappedText.split("\n").length);
-      const cueFontSize = Math.max(18, Math.min(assFontSize, Math.floor((outputHeight * 0.24) / (lineCount * 1.45))));
-      const cueHeight = cueFontSize * 1.45 * lineCount;
+      const cueFontSize = Math.max(22, Math.min(assFontSize, Math.floor((outputHeight * 0.18) / (lineCount * 1.38))));
+      const cueHeight = cueFontSize * 1.38 * lineCount;
       const minCenterY = verticalMargin + cueHeight / 2;
       const maxCenterY = outputHeight - verticalMargin - cueHeight / 2;
       const cueCenterY = minCenterY <= maxCenterY
