@@ -1574,6 +1574,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   const outputSize = Number(req.body?.outputSize ?? 720);
   const subtitleFontSize = Math.max(14, Math.min(42, Math.round(Number(req.body?.subtitleFontSize ?? 22))));
   const subtitlePosition = Math.max(2, Math.min(40, Number(req.body?.subtitlePosition ?? 8)));
+  const subtitlePreviewWidth = Math.max(120, Math.min(2000, Number(req.body?.subtitlePreviewWidth ?? 560)));
   const watermark = typeof req.body?.watermark === "string" ? req.body.watermark.slice(0, 80).trim() : "";
   const watermarkSize = Math.max(10, Math.min(48, Math.round(Number(req.body?.watermarkSize ?? 22))));
   const watermarkX = Math.max(3, Math.min(97, Number(req.body?.watermarkX ?? 50)));
@@ -1653,6 +1654,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   const outputFilename = jobId + "-recap.mp4";
   const outputPath = path.join(OUTPUT_DIR, outputFilename);
   const subtitlePath = path.join(OUTPUT_DIR, jobId + "-burmese.srt");
+  const subtitleAssPath = path.join(OUTPUT_DIR, jobId + "-burmese.ass");
   const narrationConcatPath = path.join(OUTPUT_DIR, jobId + "-thiha-concat.txt");
   const narrationPath = path.join(OUTPUT_DIR, jobId + "-thiha.wav");
   try {
@@ -1980,10 +1982,34 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     job.completedClips = subtitles.length + 1;
     await updateJob(job);
     const escapedSubtitlePath = subtitlePath.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
+    const escapedSubtitleAssPath = subtitleAssPath.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
     const outputWidth = aspectRatio === "9:16" ? outputSize : aspectRatio === "16:9" ? Math.round(outputSize * 16 / 9) : outputSize;
     const outputHeight = aspectRatio === "9:16" ? Math.round(outputSize * 16 / 9) : aspectRatio === "16:9" ? outputSize : outputSize;
-    const marginV = Math.max(20, Math.round(outputHeight * subtitlePosition / 100));
-    const subtitleFilter = "subtitles=filename='" + escapedSubtitlePath + "':charenc=UTF-8:force_style='FontName=Padauk,FontSize=" + subtitleFontSize + ",Outline=2,Shadow=1,Alignment=2,MarginV=" + marginV + "'";
+    const assTime = value => {
+      const centiseconds = Math.max(0, Math.floor(Number(value || 0) / 10));
+      const hours = Math.floor(centiseconds / 360000).toString();
+      const minutes = Math.floor((centiseconds % 360000) / 6000).toString().padStart(2, "0");
+      const seconds = Math.floor((centiseconds % 6000) / 100).toString().padStart(2, "0");
+      const fraction = (centiseconds % 100).toString().padStart(2, "0");
+      return hours + ":" + minutes + ":" + seconds + "." + fraction;
+    };
+    const escapeAssText = value => String(value || "").replace(/\\/g, "\\\\").replace(/{/g, "\\{").replace(/}/g, "\\}").replace(/\r?\n/g, "\\N");
+    const assFontSize = Math.max(12, Math.round(subtitleFontSize * outputWidth / subtitlePreviewWidth));
+    const subtitleCenterY = Math.round(outputHeight * (1 - subtitlePosition / 100));
+    const assHeader = [
+      "[Script Info]", "ScriptType: v4.00+", "PlayResX: " + outputWidth, "PlayResY: " + outputHeight,
+      "WrapStyle: 2", "ScaledBorderAndShadow: yes", "", "[V4+ Styles]",
+      "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+      "Style: Default,Noto Sans Myanmar," + assFontSize + ",&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,5,0,0,0,1",
+      "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
+    ].join("\n");
+    const assEvents = alignedSubtitles.map(cue =>
+      "Dialogue: 0," + assTime(cue.startMs) + "," + assTime(cue.endMs) +
+      ",Default,,0,0,0,,{\\an5\\pos(" + Math.round(outputWidth / 2) + "," + subtitleCenterY + ")}" + escapeAssText(cue.text)
+    ).join("\n");
+    await writeFile(subtitleAssPath, assHeader + "\n" + assEvents + "\n", "utf8");
+    tempFiles.push(subtitleAssPath);
+    const subtitleFilter = "subtitles=filename='" + escapedSubtitleAssPath + "':charenc=UTF-8";
     const baseVideoFilters = [
       "scale=" + outputWidth + ":" + outputHeight + ":force_original_aspect_ratio=increase",
       "crop=" + outputWidth + ":" + outputHeight,

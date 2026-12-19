@@ -6,6 +6,15 @@ RUN python3 -c "from rapidocr import RapidOCR; RapidOCR(); print('RapidOCR Chine
 COPY package*.json ./
 RUN npm install
 COPY . .
+# Bundle the same Noto Myanmar font for browser preview and FFmpeg/libass rendering.
+RUN mkdir -p public/fonts /usr/local/share/fonts/truetype/noto-myanmar \
+ && FONT_FILE="$(fc-match -f '%{file}' 'Noto Sans Myanmar')" \
+ && FONT_FAMILY="$(fc-match -f '%{family}' 'Noto Sans Myanmar')" \
+ && echo "Myanmar subtitle font: $FONT_FAMILY ($FONT_FILE)" \
+ && echo "$FONT_FAMILY" | grep -qi 'Noto Sans Myanmar' \
+ && cp "$FONT_FILE" /usr/local/share/fonts/truetype/noto-myanmar/NotoSansMyanmar.ttf \
+ && cp "$FONT_FILE" public/fonts/NotoSansMyanmar.ttf \
+ && fc-cache -f
 RUN npm run build
 ENV NODE_ENV=production
 # Keep the Node heap bounded; OpenAI handles OCR/ASR inference remotely.
