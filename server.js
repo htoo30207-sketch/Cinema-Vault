@@ -1625,6 +1625,21 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   const subtitleEnabled = req.body?.subtitleEnabled !== false;
   const subtitleFontSize = getSubtitleFontSize(req.body?.subtitleFontSize ?? 22, subtitleSizeLevel);
   const subtitlePosition = Math.max(2, Math.min(40, Number(req.body?.subtitlePosition ?? 8)));
+  const safeHexColor = (value, fallback) => /^#[0-9a-f]{6}$/i.test(String(value || "")) ? String(value).toUpperCase() : fallback;
+  const toAssColor = value => {
+    const hex = safeHexColor(value, "#FFFFFF").slice(1);
+    return "&H00" + hex.slice(4, 6) + hex.slice(2, 4) + hex.slice(0, 2);
+  };
+  const subtitleColor = toAssColor(req.body?.subtitleColor);
+  const subtitleOutlineColor = toAssColor(req.body?.subtitleOutlineColor || "#000000");
+  const subtitleOutlineWidth = Math.max(0, Math.min(6, Number(req.body?.subtitleOutlineWidth ?? 2)));
+  const subtitleShadow = Math.max(0, Math.min(6, Number(req.body?.subtitleShadow ?? 1)));
+  const subtitleBold = req.body?.subtitleBold !== false;
+  const subtitleBackgroundEnabled = req.body?.subtitleBackgroundEnabled !== false;
+  const subtitleBackgroundColorHex = safeHexColor(req.body?.subtitleBackgroundColor, "#000000").slice(1);
+  const subtitleBackgroundOpacity = Math.max(0, Math.min(100, Number(req.body?.subtitleBackgroundOpacity ?? 65)));
+  const subtitleBackgroundAlpha = Math.round((100 - subtitleBackgroundOpacity) * 2.55).toString(16).padStart(2, "0").toUpperCase();
+  const subtitleBackColor = "&H" + subtitleBackgroundAlpha + subtitleBackgroundColorHex.slice(4, 6) + subtitleBackgroundColorHex.slice(2, 4) + subtitleBackgroundColorHex.slice(0, 2);
   const subtitlePreviewWidth = Math.max(120, Math.min(2000, Number(req.body?.subtitlePreviewWidth ?? 560)));
   const watermark = typeof req.body?.watermark === "string" ? req.body.watermark.slice(0, 80).trim() : "";
   const watermarkSize = Math.max(10, Math.min(48, Math.round(Number(req.body?.watermarkSize ?? 22))));
@@ -2148,7 +2163,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       "[Script Info]", "ScriptType: v4.00+", "PlayResX: " + outputWidth, "PlayResY: " + outputHeight,
       "WrapStyle: 0", "ScaledBorderAndShadow: yes", "", "[V4+ Styles]",
       "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-      "Style: Default," + subtitleFont + "," + assFontSize + ",&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,5," + horizontalMargin + "," + horizontalMargin + ",0,1",
+      "Style: Default," + subtitleFont + "," + assFontSize + "," + subtitleColor + ",&H000000FF," + subtitleOutlineColor + "," + subtitleBackColor + "," + (subtitleBold ? -1 : 0) + ",0,0,0,100,100,0,0," + (subtitleBackgroundEnabled ? 3 : 1) + "," + (subtitleBackgroundEnabled ? 0.8 : subtitleOutlineWidth) + "," + subtitleShadow + ",5," + horizontalMargin + "," + horizontalMargin + ",0,1",
       "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
     ].join("\n");
     const assEvents = alignedSubtitles.map(cue => {
