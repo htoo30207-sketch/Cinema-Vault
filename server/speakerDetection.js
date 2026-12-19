@@ -21,11 +21,24 @@ function parseJson(text) {
   return JSON.parse(cleaned.slice(start, end + 1));
 }
 
-export async function detectSpeakerGenders(videoPath) {
+function splitNarrationLines(value) {
+  const sourceLines = String(value || "").replace(/\r/g, "").split(/\n+/u).map(line => line.trim()).filter(Boolean);
+  return sourceLines.flatMap(line => {
+    const match = line.match(/^([^:：]{1,40})\s*[:：]\s*(.+)$/u);
+    const prefix = match ? match[1].trim() + ": " : "";
+    const body = match ? match[2].trim() : line;
+    return body.split(/(?<=[။!?])\s*/u).map(sentence => sentence.trim()).filter(Boolean).map(sentence => prefix + sentence);
+}
+
+export async function detectSpeakerGenders(videoPath, narrationText = "") {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error("Auto Speaker Detection အတွက် Railway Variables ထဲတွင် GEMINI_API_KEY လိုအပ်ပါတယ်။");
   const model = process.env.GEMINI_SPEAKER_MODEL || "gemini-2.5-flash";
   const chunkSeconds = 60;
+  const narrationLines = splitNarrationLines(narrationText);
+  if (!narrationLines.length) throw new Error("Auto Speaker Detection မလုပ်မီ Storytelling မြန်မာစာသားကို ထည့်ပါ။");
+  if (narrationLines.length > 200) throw new Error("Storytelling စာကြောင်း ၂၀၀ ထက် မကျော်ရပါ။");
+  const numberedScript = narrationLines.map((line, index) => (index + 1) + ". " + line).join("\n");
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "cinema-vault-speaker-"));
   try {
     const pattern = path.join(tempDir, "audio-%04d.wav");
@@ -36,20 +49,24 @@ export async function detectSpeakerGenders(videoPath) {
     if (!files.length) throw new Error("ဗီဒီယိုထဲတွင် စကားပြောအသံ မတွေ့ပါ။");
     if (files.length > 60) throw new Error("Auto Speaker Detection သည် ဗီဒီယို မိနစ် ၆၀ အထိသာ စစ်ဆေးနိုင်ပါတယ်။");
     const detected = [];
+    const cueMatches = new Map();
     for (let index = 0; index < files.length; index += 1) {
       const bytes = await readFile(path.join(tempDir, files[index]));
       const prompt = [
         "Analyze the audio and identify every distinct audible speaking turn.",
         "For each turn, estimate perceived voice gender from vocal acoustics only: male, female, or unknown. Do not infer gender from words, names, roles, or stereotypes.",
-        "Return ONLY JSON: { \"segments\": [{\"start\":0.0,\"end\":1.2,\"gender\":\"male|female|unknown\",\"confidence\":0.0}] }.",
-        "Times are seconds relative to this audio clip. Include speech only, not music or sound effects. Use unknown and low confidence when uncertain. Do not invent speakers."
+        "The numbered Burmese text below is rewritten movie-recap narration, not necessarily a verbatim transcript:",
+        numberedScript,
+        "Assign a narration line to a source speaker ONLY when its meaning clearly corresponds to a specific spoken moment in this audio clip and the speaker can be matched to that audible turn. Rewritten summaries, narrator exposition, uncertain matches, and lines with no corresponding dialogue MUST be omitted; they use default voice.",
+        "Never assign a voice just because a character is mentioned. cueIndex is zero-based. Return valid JSON only with a segments array and a cueAssignments array. Each cue assignment must include cueIndex, start, end, gender, confidence, and matchType set to clear.",
+        "All times are seconds relative to this audio clip. Include speech only, not music or sound effects. Do not invent speakers or matches."
       ].join(" ");
       const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent", {
         method: "POST",
         headers: { "x-goog-api-key": apiKey, "Content-Type": "application/json" },
         body: JSON.stringify({
           contents: [{ role: "user", parts: [{ text: prompt }, { inline_data: { mime_type: "audio/wav", data: bytes.toString("base64") } }] }],
-          generationConfig: { temperature: 0, responseMimeType: "application/json", maxOutputTokens: 2048 }
+          generationConfig: { temperature: 0, responseMimeType: "application/json", maxOutputTokens: 8192 }
         }),
         signal: AbortSignal.timeout(120000)
       });
@@ -72,11 +89,34 @@ export async function detectSpeakerGenders(videoPath) {
             confidence >= 0.65 && gender === "female" ? "my-MM-NilarNeural" : null
         });
       }
+      const assignments = Array.isArray(parsed?.cueAssignments) ? parsed.cueAssignments : [];
+        for (const item of assignments) {
+          const cueIndex = Number(item?.cueIndex);
+          const start = Number(item?.start), end = Number(item?.end);
+          const confidence = Math.max(0, Math.min(1, Number(item?.confidence) || 0));
+          const gender = ["male", "female"].includes(item?.gender) ? item.gender : "unknown";
+          if (!Number.isInteger(cueIndex) || cueIndex < 0 || cueIndex >= narrationLines.length ||
+              !Number.isFinite(start) || !Number.isFinite(end) || end <= start ||
+              start < 0 || start > chunkSeconds + 1 || confidence < 0.75 ||
+              gender === "unknown" || item?.matchType !== "clear") continue;
+          const assignment = {
+            cueIndex,
+            startMs: Math.round((index * chunkSeconds + start) * 1000),
+            endMs: Math.round((index * chunkSeconds + Math.min(end, chunkSeconds)) * 1000),
+            voice: gender === "male" ? "my-MM-ThihaNeural" : "my-MM-NilarNeural",
+            confidence
+          };
+          const previous = cueMatches.get(cueIndex);
+          if (!previous || assignment.confidence > previous.confidence) cueMatches.set(cueIndex, assignment);
+        }
     }
+
     return {
       model,
       segments: detected.sort((a, b) => a.startMs - b.startMs),
-      note: "Voice gender is an AI estimate. Low-confidence or unknown segments are left on the default voice."
+      cueAssignments: [...cueMatches.values()].sort((a, b) => a.cueIndex - b.cueIndex),
+      narrationLineCount: narrationLines.length,
+      note: "Only clear meaning-matched source dialogue receives an automatic character voice. Narration and uncertain matches use the default voice."
     };
   } finally {
     await rm(tempDir, { recursive: true, force: true });

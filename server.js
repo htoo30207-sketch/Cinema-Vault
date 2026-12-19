@@ -1412,7 +1412,9 @@ app.post("/api/videos/:videoId/speaker-detection", async (req, res) => {
   if (!video) return res.status(404).json({ error: "Uploaded video not found." });
   try {
     await ensureVideoAvailable(video);
-    const result = await detectSpeakerGenders(video.path);
+    const narrationText = typeof req.body?.narrationText === "string" ? req.body.narrationText.trim() : "";
+    if (!narrationText) return res.status(400).json({ error: "Auto Speaker Detection မလုပ်မီ Storytelling မြန်မာစာသားကို ထည့်ပါ။" });
+    const result = await detectSpeakerGenders(video.path, narrationText);
     return res.json(result);
   } catch (error) {
     return res.status(503).json({ error: error.message || "Auto Speaker Detection မအောင်မြင်ပါ။" });
@@ -1596,9 +1598,14 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
         confidence: Math.max(0, Math.min(1, Number(item?.confidence) || 0))
       })).filter(item => Number.isFinite(item.startMs) && Number.isFinite(item.endMs) && item.endMs > item.startMs)
     : [];
-  if (autoSpeakerSegments.length && (!["my-MM-ThihaNeural", "my-MM-NilarNeural"].includes(voice))) {
-    return res.status(400).json({ error: "Auto Speaker Detection အတွက် Thiha သို့မဟုတ် Nilar ကို Default Voice အဖြစ်ရွေးပါ။" });
-  }
+  const hasNarrationSpeakerAlignment = Array.isArray(req.body?.autoSpeakerCueVoices);
+  const autoSpeakerCueVoices = hasNarrationSpeakerAlignment
+    ? req.body.autoSpeakerCueVoices.slice(0, 200).map(item => ({
+        cueIndex: Number(item?.cueIndex),
+        voice: ["my-MM-ThihaNeural", "my-MM-NilarNeural"].includes(item?.voice) ? item.voice : null,
+        confidence: Math.max(0, Math.min(1, Number(item?.confidence) || 0))
+      })).filter(item => Number.isInteger(item.cueIndex) && item.cueIndex >= 0 && item.voice && item.confidence >= 0.75)
+    : [];
   const audioAssetIds = Array.isArray(req.body?.audioAssetIds) ? req.body.audioAssetIds.slice(0, 10) : [];
   const audioAssets = audioAssetIds.map(id => recapAssets.get(id));
   const requestedAudioTracks = Array.isArray(req.body?.audioAssetTracks) ? req.body.audioAssetTracks.slice(0, 10) : [];
@@ -1618,6 +1625,9 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   const logoX = Math.max(0, Math.min(100 - logoWidth, Number(req.body?.logoX ?? 50)));
   const logoY = Math.max(0, Math.min(70, Number(req.body?.logoY ?? 12)));
   const voice = typeof req.body?.voice === "string" ? req.body.voice : "my-MM-ThihaNeural";
+  if ((autoSpeakerSegments.length || hasNarrationSpeakerAlignment) && !["my-MM-ThihaNeural", "my-MM-NilarNeural"].includes(voice)) {
+    return res.status(400).json({ error: "Auto Speaker Detection အတွက် Thiha သို့မဟုတ် Nilar ကို Default Voice အဖြစ်ရွေးပါ။" });
+  }
   const requestedVoiceId = typeof req.body?.voiceId === "string" ? req.body.voiceId.trim() : "";
   const isGeminiVoice = voice === "gemini:charon";
   const isElevenLabsVoice = voice.startsWith("elevenlabs:");
@@ -1838,14 +1848,15 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
           ? cue.endMs
           : totalDuration * 1000 * (precedingWeight + cueWeight) / totalCueWeight;
         const sourceCueMidpoint = (sourceCueStartMs + sourceCueEndMs) / 2;
-        const autoVoice = autoSpeakerSegments.length
+        const autoVoice = autoSpeakerSegments.length && !hasNarrationSpeakerAlignment
           ? autoSpeakerSegments
               .filter(segment => segment.voice && segment.confidence >= 0.65)
               .map(segment => ({ segment, overlap: Math.max(0, Math.min(sourceCueEndMs, segment.endMs) - Math.max(sourceCueStartMs, segment.startMs)) }))
               .filter(item => item.overlap > 0)
               .sort((a, b) => b.overlap - a.overlap)[0]?.segment.voice
           : null;
-        const cueVoice = autoVoice || resolveSpeakerVoice(cue.speaker, speakerVoiceMap, voice);
+        const matchedCueVoice = autoSpeakerCueVoices.find(item => item.cueIndex === index)?.voice;
+        const cueVoice = matchedCueVoice || autoVoice || resolveSpeakerVoice(cue.speaker, speakerVoiceMap, voice);
         const cueRaw = cueStem + (isGeminiVoice ? ".raw.wav" : ".raw.mp3");
         const cueWav = cueStem + ".wav";
         tempFiles.push(cueRaw, cueWav);
