@@ -89,28 +89,29 @@ export async function detectSpeakerGenders(videoPath, narrationText = "") {
             confidence >= 0.65 && gender === "female" ? "my-MM-NilarNeural" : null
         });
       }
-    }
-    const assignments = Array.isArray(parsed?.cueAssignments) ? parsed.cueAssignments : [];
-      for (const item of assignments) {
-        const cueIndex = Number(item?.cueIndex);
-        const start = Number(item?.start), end = Number(item?.end);
-        const confidence = Math.max(0, Math.min(1, Number(item?.confidence) || 0));
-        const gender = ["male", "female"].includes(item?.gender) ? item.gender : "unknown";
-        if (!Number.isInteger(cueIndex) || cueIndex < 0 || cueIndex >= narrationLines.length ||
-            !Number.isFinite(start) || !Number.isFinite(end) || end <= start ||
-            start < 0 || start > chunkSeconds + 1 || confidence < 0.75 ||
-            gender === "unknown" || item?.matchType !== "clear") continue;
-        const assignment = {
-          cueIndex,
-          startMs: Math.round((index * chunkSeconds + start) * 1000),
-          endMs: Math.round((index * chunkSeconds + Math.min(end, chunkSeconds)) * 1000),
-          voice: gender === "male" ? "my-MM-ThihaNeural" : "my-MM-NilarNeural",
-          confidence
-        };
-        const previous = cueMatches.get(cueIndex);
-        if (!previous || assignment.confidence > previous.confidence) cueMatches.set(cueIndex, assignment);
+      const assignments = Array.isArray(parsed?.cueAssignments) ? parsed.cueAssignments : [];
+        for (const item of assignments) {
+          const cueIndex = Number(item?.cueIndex);
+          const start = Number(item?.start), end = Number(item?.end);
+          const confidence = Math.max(0, Math.min(1, Number(item?.confidence) || 0));
+          const gender = ["male", "female"].includes(item?.gender) ? item.gender : "unknown";
+          if (!Number.isInteger(cueIndex) || cueIndex < 0 || cueIndex >= narrationLines.length ||
+              !Number.isFinite(start) || !Number.isFinite(end) || end <= start ||
+              start < 0 || start > chunkSeconds + 1 || confidence < 0.75 ||
+              gender === "unknown" || item?.matchType !== "clear") continue;
+          const assignment = {
+            cueIndex,
+            startMs: Math.round((index * chunkSeconds + start) * 1000),
+            endMs: Math.round((index * chunkSeconds + Math.min(end, chunkSeconds)) * 1000),
+            voice: gender === "male" ? "my-MM-ThihaNeural" : "my-MM-NilarNeural",
+            confidence
+          };
+          const previous = cueMatches.get(cueIndex);
+          if (!previous || assignment.confidence > previous.confidence) cueMatches.set(cueIndex, assignment);
+        }
       }
     }
+
     return {
       model,
       segments: detected.sort((a, b) => a.startMs - b.startMs),
