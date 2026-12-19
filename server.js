@@ -2110,8 +2110,8 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     assertAudioFitsVideo(videoStreamDuration, audioStreamDuration);
     if (syncWasLimited) {
       job.audioVideoSync = "sync-limited";
-      job.audioVideoSyncWarning = "The 15% video slowdown limit was reached. Audio and video durations were kept equal, but some scene timing may remain unmatched.";
-      console.warn("[recap-export] Export completed with an allowed audio/video duration difference", jobId,
+      job.audioVideoSyncWarning = "Auto Sync reached a timing limit. Audio and video durations were kept equal, but some scene timing may remain unmatched.";
+      console.warn("[recap-export] Export completed with capped sync timing; audio/video endpoints match", jobId,
         "video", videoStreamDuration.toFixed(3), "audio", audioStreamDuration.toFixed(3), "difference", endDrift.toFixed(3), "seconds");
     } else {
       job.audioVideoSync = "aligned";
