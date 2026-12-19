@@ -52,6 +52,6 @@ test("prefers natural Myanmar phrase boundaries when splitting long captions", (
   const text = "သူဟာ အိမ်ထဲကို အမြန်ဝင်လာပြီး တံခါးကို ပိတ်လိုက်တယ်၊ ပြီးတော့ အခန်းထဲမှာ တစ်ယောက်ယောက် ရှိနေမလားဆိုတာကို သတိထားပြီး လိုက်ရှာနေခဲ့တယ်။";
   const cues = splitNarrationIntoCues(text);
   assert.ok(cues.length >= 1);
-  assert.equal(cues.map(cue => cue.text).join(""), text);
+  assert.equal(cues.map(cue => cue.text).join(" "), text);
   assert.ok(cues.every(cue => Array.from(cue.text).length <= 76));
 });
