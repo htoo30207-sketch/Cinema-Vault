@@ -195,7 +195,8 @@ export default function AIRecapTimelineStudio() {
 
   useEffect(() => {
     if (individualVoice === "elevenlabs:myvoice1") setIndividualVoiceId(myVoice1Id);
-    if (individualVoice === "elevenlabs:myvoice2") setIndividualVoiceId(myVoice2Id);
+    else if (individualVoice === "elevenlabs:myvoice2") setIndividualVoiceId(myVoice2Id);
+    else if (individualVoice === "elevenlabs:custom") setIndividualVoiceId("");
   }, [individualVoice]);
 
   useEffect(() => {
