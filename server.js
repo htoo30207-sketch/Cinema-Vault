@@ -1848,7 +1848,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
           ? cue.endMs
           : totalDuration * 1000 * (precedingWeight + cueWeight) / totalCueWeight;
         const sourceCueMidpoint = (sourceCueStartMs + sourceCueEndMs) / 2;
-        const autoVoice = autoSpeakerSegments.length && !hasNarrationSpeakerAlignment
+        const autoVoice = autoSpeakerSegments.length
           ? autoSpeakerSegments
               .filter(segment => segment.voice && segment.confidence >= 0.65)
               .map(segment => ({ segment, overlap: Math.max(0, Math.min(sourceCueEndMs, segment.endMs) - Math.max(sourceCueStartMs, segment.startMs)) }))
@@ -1856,6 +1856,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
               .sort((a, b) => b.overlap - a.overlap)[0]?.segment.voice
           : null;
         const matchedCueVoice = autoSpeakerCueVoices.find(item => item.cueIndex === index)?.voice;
+        // Prefer a confident semantic match; otherwise use the detected source-speaker segment at this cue's estimated video time.
         const cueVoice = matchedCueVoice || autoVoice || resolveSpeakerVoice(cue.speaker, speakerVoiceMap, voice);
         const cueRaw = cueStem + (isGeminiVoice ? ".raw.wav" : ".raw.mp3");
         const cueWav = cueStem + ".wav";
