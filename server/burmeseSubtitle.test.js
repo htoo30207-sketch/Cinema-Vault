@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getSubtitleFontSize, normalizeBurmeseSubtitleText } from "./burmeseSubtitle.js";
+import { getSubtitleFontFamily, getSubtitleFontSize, normalizeBurmeseSubtitleText } from "./burmeseSubtitle.js";
 
 test("normalizes subtitle line endings and removes a leading BOM", () => {
   assert.equal(normalizeBurmeseSubtitleText("\uFEFFမြန်မာစာ\r\nစာတန်း"), "မြန်မာစာ\nစာတန်း");
