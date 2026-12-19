@@ -256,13 +256,6 @@ export default function AIRecapTimelineStudio() {
 
   async function detectSpeakersAutomatically() {
     if (!video) { setJobMessage("အရင်ဆုံး မူရင်းဗီဒီယိုကို Upload လုပ်ပါ။"); return; }
-    const timed = generatedCues.length > 0 && generatedCues.every(cue =>
-      Number.isFinite(cue.startMs) && Number.isFinite(cue.endMs) && cue.endMs > cue.startMs
-    );
-    if (!timed) {
-      setJobMessage("Auto ခွဲရန် မူရင်းဗီဒီယိုအချိန်နဲ့ ကိုက်ညီတဲ့ SRT/VTT Subtitle ကို Import လုပ်ပါ။");
-      return;
-    }
     setSpeakerDetectionBusy(true);
     setJobMessage("မူရင်းဗီဒီယိုအသံကို AI ဖြင့် အမျိုးသား/အမျိုးသမီး အသံခွဲခြားနေပါတယ်။");
     try {
@@ -292,7 +285,7 @@ export default function AIRecapTimelineStudio() {
     const speakerVoiceMap: Record<string, string> = {};
     const exportVoice = voice === "auto:thiha-nilar" ? "my-MM-ThihaNeural" : voice;
     if (voice === "auto:thiha-nilar" && !autoSpeakerSegments.length) {
-      setJobMessage("Thiha + Nilar ကို အလှည့်ကျသုံးရန် မူရင်း SRT/VTT ထည့်ပြီး Auto Speaker Detection ကို အရင်နှိပ်ပါ။"); return;
+      setJobMessage("Thiha + Nilar ကို အလိုအလျောက်သုံးရန် မူရင်း Video ကို Upload လုပ်ပြီး Auto Speaker Detection ကို အရင်နှိပ်ပါ။"); return;
     }
     if (autoSpeakerSegments.length && (!["my-MM-ThihaNeural", "my-MM-NilarNeural"].includes(exportVoice) || voiceTone !== "neutral")) {
       setJobMessage("Auto Speaker အတွက် Thiha သို့မဟုတ် Nilar ကိုရွေးပြီး Voice Tone ကို Neutral ထားပါ။"); return;
@@ -446,7 +439,7 @@ export default function AIRecapTimelineStudio() {
         <button style={{ ...button, marginTop: 7, width: "100%" }} type="button" onClick={detectSpeakersAutomatically} disabled={!video || speakerDetectionBusy}>
           {speakerDetectionBusy ? "အသံခွဲခြားနေသည်…" : "မူရင်းဗီဒီယိုအသံကို Auto Detect လုပ်မည်"}
         </button>
-        <small style={{ color: "#999cab" }}>မူရင်းဗီဒီယိုအသံကို စစ်ပြီး အမျိုးသားအသံကို Thiha၊ အမျိုးသမီးအသံကို Nilar အဖြစ် အချိန်အလိုက် ချိတ်ပေးမည်။ အချိန်တံဆိပ်ပါသော မူရင်း SRT/VTT ကို Import လုပ်ထားရန်လိုသည်။ မသေချာသောအသံကို Default Voice သုံးမည်။</small>
+        <small style={{ color: "#999cab" }}>မူရင်း Video အသံကို AI ဖြင့် တိုက်ရိုက်စစ်ဆေးပြီး အမျိုးသားအသံကို Thiha၊ အမျိုးသမီးအသံကို Nilar အဖြစ် ခွဲပေးမည်။ SRT/VTT မလိုပါ။ မသေချာသောအသံကို Default Voice သုံးမည်။</small>
         {autoSpeakerSegments.length > 0 && <small style={{ display: "block", color: "#7bd6a5", marginTop: 6 }}>Auto Detect ပြီးပါပြီ · {autoSpeakerSegments.length} အသံအပိုင်း</small>}
       </div>
       <label className="cv-field-label">Voice Tone<select style={field} value={voiceTone} onChange={e => setVoiceTone(e.target.value)}><option value="neutral">Normal</option><option value="happy">Happy · ပျော်ရွှင်သံ</option><option value="sad">Sad · ဝမ်းနည်းသံ</option><option value="angry">Angry · ဒေါသသံ</option><option value="fearful">Fearful · ကြောက်ရွံ့သံ</option><option value="excited">Excited · စိတ်လှုပ်ရှားသံ</option><option value="surprised">Surprised · အံ့ဩသံ</option><option value="serious">Serious · လေးနက်သံ</option><option value="deep">Deep · အသံနက်</option><option value="calm">Calm · အေးဆေးသံ</option><option value="whispering">Whispering · တိုးတိုးသံ</option><option value="crying">Crying · ငိုသံ</option><option value="suspenseful">Suspenseful · သည်းထိတ်ရင်ဖိုသံ</option><option value="mysterious">Mysterious · လျှို့ဝှက်ဆန်းကြယ်သံ</option><option value="confident">Confident · ယုံကြည်မှုရှိသံ</option><option value="sarcastic">Sarcastic · သရော်သံ</option><option value="romantic">Romantic · နူးညံ့ကြင်နာသံ</option><option value="disgusted">Disgusted · ရွံရှာသံ</option><option value="urgent">Urgent · အရေးတကြီးသံ</option><option value="dramatic">Dramatic · ဇာတ်လမ်းဆန်သံ</option></select></label>

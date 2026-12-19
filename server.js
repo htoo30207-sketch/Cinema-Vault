@@ -1684,9 +1684,6 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     Number.isFinite(cue.startMs) && Number.isFinite(cue.endMs) &&
     cue.startMs >= 0 && cue.endMs > cue.startMs
   );
-  if (autoSpeakerSegments.length && !hasTimedSubtitleCues) {
-    return res.status(400).json({ error: "Auto Speaker အသံကို စာကြောင်းတစ်ကြောင်းချင်း ချိတ်ရန် အချိန်တံဆိပ်ပါသော SRT/VTT လိုအပ်ပါတယ်။" });
-  }
   if (subtitles.some(cue => !cue.text || cue.text.length > 500)) {
     return res.status(400).json({ error: "Every Burmese subtitle line must contain readable text (maximum 500 characters)." });
   }
@@ -1828,9 +1825,25 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       for (let index = 0; index < subtitles.length; index += 1) {
         const cue = subtitles[index];
         const cueStem = path.join(OUTPUT_DIR, jobId + "-voice-" + String(index + 1).padStart(3, "0"));
-        const cueMidpoint = (Number(cue.startMs) + Number(cue.endMs)) / 2;
-        const autoVoice = autoSpeakerSegments.length && Number.isFinite(cueMidpoint)
-          ? autoSpeakerSegments.find(segment => segment.voice && segment.confidence >= 0.65 && cueMidpoint >= segment.startMs && cueMidpoint <= segment.endMs)?.voice
+        // Without imported SRT/VTT, map narration lines proportionally across
+        // the source-video timeline. This lets source-audio diarization select a
+        // voice for each generated narration line without requiring subtitle files.
+        const cueWeight = Math.max(1, Array.from(cue.text).length);
+        const totalCueWeight = subtitles.reduce((sum, item) => sum + Math.max(1, Array.from(item.text).length), 0);
+        const precedingWeight = subtitles.slice(0, index).reduce((sum, item) => sum + Math.max(1, Array.from(item.text).length), 0);
+        const sourceCueStartMs = hasTimedSubtitleCues
+          ? cue.startMs
+          : totalDuration * 1000 * precedingWeight / totalCueWeight;
+        const sourceCueEndMs = hasTimedSubtitleCues
+          ? cue.endMs
+          : totalDuration * 1000 * (precedingWeight + cueWeight) / totalCueWeight;
+        const sourceCueMidpoint = (sourceCueStartMs + sourceCueEndMs) / 2;
+        const autoVoice = autoSpeakerSegments.length
+          ? autoSpeakerSegments
+              .filter(segment => segment.voice && segment.confidence >= 0.65)
+              .map(segment => ({ segment, overlap: Math.max(0, Math.min(sourceCueEndMs, segment.endMs) - Math.max(sourceCueStartMs, segment.startMs)) }))
+              .filter(item => item.overlap > 0)
+              .sort((a, b) => b.overlap - a.overlap)[0]?.segment.voice
           : null;
         const cueVoice = autoVoice || resolveSpeakerVoice(cue.speaker, speakerVoiceMap, voice);
         const cueRaw = cueStem + (isGeminiVoice ? ".raw.wav" : ".raw.mp3");
