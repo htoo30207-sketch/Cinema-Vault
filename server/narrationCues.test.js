@@ -1,10 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { splitNarrationIntoCues } from "./narrationCues.js";
+import { cleanNarrationForSubtitles, splitNarrationIntoCues } from "./narrationCues.js";
 
 test("splits Burmese narration into one cue per sentence", () => {
   const cues = splitNarrationIntoCues("သူ အိမ်ထဲဝင်လာတယ်။\nပြီးတော့ တံခါးပိတ်လိုက်တယ်။");
   assert.deepEqual(cues.map(cue => cue.text), [
+    "သူ အိမ်ထဲဝင်လာတယ်။",
+    "ပြီးတော့ တံခါးပိတ်လိုက်တယ်။"
+  ]);
+});
+
+test("removes storytelling metadata and source line markers before subtitles and TTS", () => {
+  const source = "[CHECK 8C81] OK\n\n[CAST] မင်းသား၊ အမေ\n\n[WHO] -\n\n[1] L1 သူ အိမ်ထဲဝင်လာတယ်။\n\nL1 ပြီးတော့ တံခါးပိတ်လိုက်တယ်။\n\n[END]";
+  assert.equal(cleanNarrationForSubtitles(source), "သူ အိမ်ထဲဝင်လာတယ်။\nပြီးတော့ တံခါးပိတ်လိုက်တယ်။");
+  assert.deepEqual(splitNarrationIntoCues(source).map(cue => cue.text), [
     "သူ အိမ်ထဲဝင်လာတယ်။",
     "ပြီးတော့ တံခါးပိတ်လိုက်တယ်။"
   ]);
