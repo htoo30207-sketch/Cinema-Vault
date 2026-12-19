@@ -1,3 +1,18 @@
+export function cleanNarrationForSubtitles(value) {
+  return String(value || "")
+    .replace(/\r/g, "")
+    .split("\n")
+    .filter(line => !/^\s*\[(?:CHECK|CAST|WHO|END)\b/i.test(line))
+    .map(line => line
+      .replace(/^\s*\[\d+\]\s*/u, "")
+      .replace(/^\s*L\d+\s+/u, "")
+      .trim())
+    .filter(Boolean)
+    .join("\n")
+    .replace(/\n{3,}/gu, "\n\n")
+    .trim();
+}
+
 export function splitNarrationIntoCues(source) {
   const normalized = cleanNarrationForSubtitles(source);
   if (!normalized) return [];
