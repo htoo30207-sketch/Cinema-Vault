@@ -113,6 +113,7 @@ export default function AIRecapTimelineStudio() {
   const [sourceAudioVolume, setSourceAudioVolume] = useState(0.18);
   const [subtitleCues, setSubtitleCues] = useState<SubtitleCue[]>([]);
   const [sceneBySceneSync, setSceneBySceneSync] = useState(true);
+  const [precisionAudioSync, setPrecisionAudioSync] = useState(false);
   const [subtitlePasteText, setSubtitlePasteText] = useState("");
   const [subtitleSize, setSubtitleSize] = useState(22);
   const [subtitleFont, setSubtitleFont] = useState<"Noto Sans Myanmar" | "Padauk">("Noto Sans Myanmar");
@@ -423,6 +424,7 @@ export default function AIRecapTimelineStudio() {
           // Scene sync uses imported timestamps when present; otherwise the backend
           // derives source intervals from narration sentence weights and measured TTS durations.
           autoSceneSync: sceneBySceneSync,
+          precisionAudioSync,
           subtitles: generatedCues.map(cue => ({ ...cue, startMs: (sceneBySceneSync || autoSpeakerSegments.length > 0) ? cue.startMs : 0, endMs: (sceneBySceneSync || autoSpeakerSegments.length > 0) ? cue.endMs : 0 })),
           voice: exportVoice, voiceId: voice === "elevenlabs:myvoice1" ? myVoice1Id : voice === "elevenlabs:myvoice2" ? myVoice2Id : voice === "elevenlabs:custom" ? customVoiceId : "", speakerVoiceMap, autoSpeakerSegments, autoSpeakerCueVoices, voiceTone, speed, volume, sourceAudioVolume, audioAssetIds, audioAssetTracks: audioTrackSettings.map(item => ({ startSeconds: item.startSeconds.trim() === "" ? null : Number(item.startSeconds), volume: item.volume, kind: item.kind })), logoAssetId,
           logoWidth, logoX, logoY, aspectRatio: aspect, outputSize: Number(resolution),
@@ -490,6 +492,13 @@ export default function AIRecapTimelineStudio() {
           <input type="checkbox" checked={sceneBySceneSync} onChange={e => setSceneBySceneSync(e.target.checked)} />
           Scene တစ်ခုချင်းစီ Auto Sync
         </label>
+        <label style={{ display: "flex", alignItems: "center", gap: 9, marginTop: 12, fontWeight: 700, fontSize: 12, cursor: "pointer" }}>
+          <input type="checkbox" checked={precisionAudioSync} onChange={e => setPrecisionAudioSync(e.target.checked)} />
+          AI Word-level Audio Sync (စကားလုံးအလိုက် အသံညှိခြင်း)
+        </label>
+        <p className="cv-tool-note" style={{ marginBottom: 0 }}>
+          အသံဖိုင်တစ်ဖိုင်တည်း Upload လုပ်ထားပါက Whisper ရဲ့ စကားလုံးအချိန်မှတ်တမ်းနဲ့ Subtitle ကို တိုက်ဆိုင်ညှိပါမည်။ GROQ_API_KEY သို့မဟုတ် OPENAI_API_KEY လိုအပ်ပြီး Gemini ASR ကို အသုံးပြုနေပါက ပုံမှန် Timing သို့ ပြန်သုံးပါမည်။ စာသားမကိုက်ညီပါက မမှန်ကန်သော Timing ကို အတင်းမသတ်မှတ်ပါ။
+        </p>
         <p className="cv-tool-note" style={{ marginBottom: 0 }}>
           {sceneBySceneSync
             ? "မြန်မာဇာတ်ကြောင်းအသံကို မူလအမြန်နှုန်းအတိုင်းထားပြီး Video ကို စာကြောင်းတစ်ကြောင်းချင်းစီရဲ့ အသံကြာချိန်နဲ့ ကိုက်ညီအောင် လိုအပ်သလို အနှေး/အမြန် အလိုအလျောက် ချိန်ညှိပါမည်။ သတ်မှတ်ရာခိုင်နှုန်း ကန့်သတ်ချက်မရှိပါ။ Scene ကို ထပ်မပြပါ။ SRT/VTT မလိုပါ။ သတိပြုရန် — လက်ရှိနည်းလမ်းသည် အချိန်အလိုက်ညှိခြင်းဖြစ်ပြီး စကားအဓိပ္ပာယ်အလိုက် မြင်ကွင်းကို AI ဖြင့်ရွေးချယ်ခြင်း မပါဝင်သေးပါ။"
