@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseSpeakerCue, stripSpeakerLabels, validateSpeakerVoiceMap } from "./speakerVoice.js";
+import { parseSpeakerCue, resolveSpeakerVoice, stripSpeakerLabels, validateSpeakerVoiceMap } from "./speakerVoice.js";
 
 test("speaker labels are separated from dialogue for TTS and captions", () => {
   assert.deepEqual(parseSpeakerCue("မေ: ကျွန်မ အိမ်ပြန်မလို့ပါ။"), { speaker: "မေ", text: "ကျွန်မ အိမ်ပြန်မလို့ပါ။" });
@@ -16,4 +16,8 @@ test("speaker voice mappings accept only Thiha and Nilar", () => {
 test("unlabelled narration keeps the existing default voice path", () => {
   assert.equal(parseSpeakerCue("မင်္ဂလာပါ။"), null);
   assert.deepEqual(validateSpeakerVoiceMap(undefined), {});
+  const map = validateSpeakerVoiceMap({ ကျော်: "my-MM-ThihaNeural", မေ: "my-MM-NilarNeural" });
+  assert.equal(resolveSpeakerVoice("ကျော်", map), "my-MM-ThihaNeural");
+  assert.equal(resolveSpeakerVoice("မေ", map), "my-MM-NilarNeural");
+  assert.equal(resolveSpeakerVoice("", map), "my-MM-ThihaNeural");
 });
