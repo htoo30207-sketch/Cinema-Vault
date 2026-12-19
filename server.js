@@ -1635,7 +1635,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   const subtitleOutlineWidth = Math.max(0, Math.min(6, Number(req.body?.subtitleOutlineWidth ?? 2)));
   const subtitleShadow = Math.max(0, Math.min(6, Number(req.body?.subtitleShadow ?? 1)));
   const subtitleBold = req.body?.subtitleBold !== false;
-  const subtitleBackgroundEnabled = req.body?.subtitleBackgroundEnabled !== false;
+  const subtitleBackgroundEnabled = req.body?.subtitleBackgroundEnabled === true;
   const subtitleBackgroundColorHex = safeHexColor(req.body?.subtitleBackgroundColor, "#000000").slice(1);
   const subtitleBackgroundOpacity = Math.max(0, Math.min(100, Number(req.body?.subtitleBackgroundOpacity ?? 65)));
   const subtitleBackgroundAlpha = Math.round((100 - subtitleBackgroundOpacity) * 2.55).toString(16).padStart(2, "0").toUpperCase();
@@ -2132,7 +2132,9 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     const horizontalMargin = Math.round(outputWidth * 0.05);
     const verticalMargin = Math.round(outputHeight * 0.04);
     const graphemeSegmenter = new Intl.Segmenter("my", { granularity: "grapheme" });
-    const maxCaptionGraphemes = Math.max(10, Math.floor((outputWidth * 0.90) / (assFontSize * 0.96)));
+    // Keep captions to a readable two-line block instead of shrinking long paragraphs
+    // into a tiny vertical stack on mobile video.
+    const maxCaptionGraphemes = Math.max(18, Math.floor((outputWidth * 0.84) / (assFontSize * 0.90)));
     const wrapMyanmarSubtitleText = value => {
       const paragraphs = String(value || "").normalize("NFC").replace(/\r/g, "").split("\n");
       return paragraphs.map(paragraph => {
@@ -2169,7 +2171,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     const assEvents = alignedSubtitles.map(cue => {
       const wrappedText = wrapMyanmarSubtitleText(cue.text);
       const lineCount = Math.max(1, wrappedText.split("\n").length);
-      const cueFontSize = Math.max(12, Math.min(assFontSize, Math.floor((outputHeight * 0.28) / (lineCount * 1.45))));
+      const cueFontSize = Math.max(18, Math.min(assFontSize, Math.floor((outputHeight * 0.24) / (lineCount * 1.45))));
       const cueHeight = cueFontSize * 1.45 * lineCount;
       const minCenterY = verticalMargin + cueHeight / 2;
       const maxCenterY = outputHeight - verticalMargin - cueHeight / 2;
