@@ -53,5 +53,5 @@ test("prefers natural Myanmar phrase boundaries when splitting long captions", (
   const cues = splitNarrationIntoCues(text);
   assert.ok(cues.length >= 1);
   assert.equal(cues.map(cue => cue.text).join(" "), text);
-  assert.ok(cues.every(cue => Array.from(cue.text).length <= 76));
+  assert.ok(cues.every(cue => Array.from(cue.text).length <= 42));
 });
