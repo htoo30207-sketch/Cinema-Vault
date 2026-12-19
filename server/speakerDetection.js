@@ -14,7 +14,7 @@ function run(command, args) {
 }
 
 function parseJson(text) {
-  const cleaned = String(text || "").trim().replace(/^\`\`\`(?:json)?/i, "").replace(/\`\`\`$/u, "").trim();
+  const cleaned = String(text || "").trim().replace(/^```(?:json)?/i, "").replace(/```$/u, "").trim();
   const start = cleaned.indexOf("{");
   const end = cleaned.lastIndexOf("}");
   if (start < 0 || end <= start) throw new Error("Speaker analysis returned invalid JSON.");
@@ -32,7 +32,7 @@ export async function detectSpeakerGenders(videoPath) {
     await run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", videoPath,
       "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
       "-f", "segment", "-segment_time", String(chunkSeconds), "-reset_timestamps", "1", pattern]);
-    const files = (await readdir(tempDir)).filter(name => /^audio-\\d{4}\\.wav$/u.test(name)).sort();
+    const files = (await readdir(tempDir)).filter(name => /^audio-\d{4}\.wav$/u.test(name)).sort();
     if (!files.length) throw new Error("ဗီဒီယိုထဲတွင် စကားပြောအသံ မတွေ့ပါ။");
     if (files.length > 90) throw new Error("Auto Speaker Detection သည် ဗီဒီယို မိနစ် ၃၀ အထိသာ စစ်ဆေးနိုင်ပါတယ်။");
     const detected = [];
