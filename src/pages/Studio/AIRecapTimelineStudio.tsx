@@ -145,16 +145,20 @@ export default function AIRecapTimelineStudio() {
   }, [jobId, jobStatus]);
 
   const generatedCues = useMemo(() => {
+    // Narration is the single source of truth for every visible/exported subtitle.
+    // Imported SRT/VTT timing is reused only when every cue matches the exact
+    // narration sentence at the same index; imported wording is never displayed.
     const narrationCues = splitScript(narration);
-    if (!subtitleCues.length) return narrationCues;
-    const stripPrefix = (value: string) => value.replace(/^([^:：]{1,40})\\s*[:：]\\s*/gmu, "");
-    const normalizeText = (value: string) => value.normalize("NFC").replace(/[\\s\\p{P}\\p{S}]/gu, "");
-    const narrationText = normalizeText(stripPrefix(narration));
-    const subtitleText = normalizeText(subtitleCues.map(cue => stripPrefix(cue.text)).join(""));
-    // Keep imported SRT timing only when its text matches the narration.
-    // Otherwise rebuild subtitle cues from the narration so Export cannot be
-    // blocked by stale or unrelated subtitle text.
-    return narrationText === subtitleText ? subtitleCues : narrationCues;
+    if (!subtitleCues.length || subtitleCues.length !== narrationCues.length) return narrationCues;
+    const sameText = narrationCues.every((cue, index) =>
+      cue.text.normalize("NFC").trim() === String(subtitleCues[index]?.text || "").normalize("NFC").trim()
+    );
+    if (!sameText) return narrationCues;
+    return narrationCues.map((cue, index) => ({
+      ...cue,
+      startMs: subtitleCues[index].startMs,
+      endMs: subtitleCues[index].endMs
+    }));
   }, [subtitleCues, narration]);
   useEffect(() => {
     setAutoSpeakerSegments([]);
@@ -327,12 +331,12 @@ export default function AIRecapTimelineStudio() {
     if (autoSpeakerSegments.length && (!["my-MM-ThihaNeural", "my-MM-NilarNeural"].includes(exportVoice) || voiceTone !== "neutral")) {
       setJobMessage("Auto Speaker အတွက် Thiha သို့မဟုတ် Nilar ကိုရွေးပြီး Voice Tone ကို Neutral ထားပါ။"); return;
     }
-    const stripSpeakerPrefix = (value: string) => value.replace(/^([^:：]{1,40})\s*[:：]\s*/gmu, "");
-    const normalized = (s: string) => s.normalize("NFC").replace(/[\s\p{P}\p{S}]/gu, "");
-    const narrationWords = stripSpeakerPrefix(narration);
-    const cueWords = generatedCues.map(cue => stripSpeakerPrefix(cue.text)).join("");
-    if (normalized(narrationWords) !== normalized(cueWords)) {
-      setJobMessage("Narration နဲ့ Subtitle စာသား မတူပါ။ စာသားတူညီအောင် ပြင်ပါ။"); return;
+    // Subtitle wording is generated from narration above, so a second
+    // client-side text-equality gate is both redundant and prone to false
+    // negatives when punctuation, speaker labels, or line breaks differ.
+    // The server independently rebuilds canonical subtitle text from narration.
+    if (!generatedCues.length) {
+      setJobMessage("Narration စာသားကို Subtitle အဖြစ် ခွဲမရပါ။ စာကြောင်း ၂၀၀ ထက်မပိုအောင် ပြင်ပါ။"); return;
     }
     setExported(null); setSubtitleFile(null); setJobStatus("starting"); setJobMessage("");
     try {
@@ -532,7 +536,7 @@ export default function AIRecapTimelineStudio() {
       {jobMessage && <p className="cv-import-message" role="status">{jobMessage}</p>}
       {exported && <a className="cv-button cv-button--secondary cv-timeline-download" href={exported.url} download={exported.filename}><Download size={16}/> Download MP4 · {(exported.size / 1048576).toFixed(1)} MB</a>}
       {subtitleFile && <a className="cv-button cv-button--secondary cv-timeline-download" href={subtitleFile.url} download={subtitleFile.filename}><Subtitles size={16}/> Download speech-synced SRT · {(subtitleFile.size / 1024).toFixed(1)} KB</a>}
-      <p className="cv-tool-note"><WandSparkles size={12} style={{ display: "inline", verticalAlign: "middle" }}/> Export မလုပ်ခင် Preview နဲ့ Setting တွေကို ပြန်စစ်ပါ။ Audio ducking, BGM, transitions နဲ့ keyframe pan/zoom များကို backend မချိတ်ဆက်မချင်း အလုပ်လုပ်နေပြီဟု မယူဆပါနှင့်။</p>
+      <p className="cv-tool-note"><WandSparkles size={12} style={{ display: "inline", verticalAlign: "middle" }}/> Export မလုပ်မီ Preview၊ စာတန်းနဲ့ Setting များကို စစ်ဆေးပါ။ လက်ရှိ Export တွင် မူရင်းဗီဒီယိုအသံကို ပိတ်ထားပြီး သီးခြား BGM/SFX ဖိုင်များကို ထည့်သွင်းနိုင်ပါသည်။ Automatic audio ducking၊ video transitions နဲ့ keyframe pan/zoom တို့ကို မထောက်ပံ့သေးပါ။</p>
     </section>
     <Link className="cv-back" to="/studio">← Back to Recap Studio</Link>
   </div>;
