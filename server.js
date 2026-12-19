@@ -15,6 +15,7 @@ import { parseSpeakerCue, resolveSpeakerVoice, stripSpeakerLabels, validateSpeak
 import { buildSubtitleTimingsFromAudioTracks } from "./server/subtitleTiming.js";
 import { getVideoStretchPolicy, isAcceptablePerSceneVideoTiming, assertAudioFitsVideo } from "./server/videoSyncPolicy.js";
 import { normalizeBurmeseSubtitleText, getSubtitleFontSize } from "./server/burmeseSubtitle.js";
+import { splitNarrationIntoCues } from "./server/narrationCues.js";
 
 const app = express();
 const PORT = Number(process.env.PORT || 10000);
@@ -1553,31 +1554,6 @@ app.post("/api/videos/:videoId/timeline-export", async (req, res) => {
 
 
 
-function splitNarrationIntoCues(source) {
-  const normalized = String(source || "").replace(/\r/g, "").trim();
-  if (!normalized) return [];
-  const sentences = normalized.split(/(?<=[။!?])\s*|\n+/u).map(value => value.trim()).filter(Boolean);
-  const lines = [];
-  for (const sentence of sentences) {
-    if (sentence.length <= 450) { lines.push(sentence); continue; }
-    const clauses = sentence.split(/(?<=၊)\s*/u).filter(Boolean);
-    let current = "";
-    for (const clause of clauses) {
-      if ((current + clause).length <= 450) current += clause;
-      else {
-        if (current.trim()) lines.push(current.trim());
-        current = "";
-        const chars = Array.from(clause);
-        while (chars.length > 450) lines.push(chars.splice(0, 450).join(""));
-        current = chars.join("");
-      }
-    }
-    if (current.trim()) lines.push(current.trim());
-  }
-  if (lines.length > 200) return [];
-  return lines.map((text, index) => ({ id: index + 1, text }));
-}
-
 app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   const video = videos.get(req.params.videoId);
   if (!video) return res.status(404).json({ error: "Uploaded video not found." });
@@ -1694,7 +1670,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     const parsedSpeaker = parseSpeakerCue(rawText);
     return {
       id: index + 1,
-      text: rawText,
+      text: parsedSpeaker ? parsedSpeaker.text : rawText,
       speechText: parsedSpeaker ? parsedSpeaker.text : rawText,
       speaker: parsedSpeaker?.speaker || "",
       startMs: Number(cue?.startMs),
@@ -1876,10 +1852,10 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
         tempFiles.push(cueRaw, cueWav);
         console.info("[recap-export] Generating narration speech cue", jobId, index + 1, "of", subtitles.length, "voice", voice, "tone", voiceTone);
         await enqueueProcessing(async () => {
-          if (isGeminiVoice) { await generateGeminiTtsChunk(cue.text, voiceTone, cueRaw); return; }
+          if (isGeminiVoice) { await generateGeminiTtsChunk(cue.speechText, voiceTone, cueRaw); return; }
           if (isElevenLabsVoice) {
             const toneTag = TTS_TONE_TAGS[voiceTone] || "";
-            const response = await fetch("https://api.elevenlabs.io/v1/text-to-dialogue?output_format=mp3_44100_128", { method: "POST", headers: { "xi-api-key": getElevenLabsApiKey(), "Content-Type": "application/json", Accept: "audio/mpeg" }, body: JSON.stringify({ inputs: [{ text: (toneTag ? toneTag + " " : "") + cue.text, voice_id: elevenLabsVoiceId }], model_id: "eleven_v4", language_code: "my" }), signal: AbortSignal.timeout(180000) });
+            const response = await fetch("https://api.elevenlabs.io/v1/text-to-dialogue?output_format=mp3_44100_128", { method: "POST", headers: { "xi-api-key": getElevenLabsApiKey(), "Content-Type": "application/json", Accept: "audio/mpeg" }, body: JSON.stringify({ inputs: [{ text: (toneTag ? toneTag + " " : "") + cue.speechText, voice_id: elevenLabsVoiceId }], model_id: "eleven_v4", language_code: "my" }), signal: AbortSignal.timeout(180000) });
             if (!response.ok) { const body = await response.text(); let parsed = {}; try { parsed = JSON.parse(body); } catch {} throw new Error("ElevenLabs narration failed (" + response.status + "): " + (getElevenLabsErrorMessage(parsed) || body.slice(0, 350))); }
             const bytes = Buffer.from(await response.arrayBuffer());
             if (!bytes.length || (bytes.subarray(0, 3).toString("ascii") !== "ID3" && !(bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0))) throw new Error("ElevenLabs returned invalid audio data.");
