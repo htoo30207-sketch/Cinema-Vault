@@ -1837,17 +1837,16 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     if (hasTimedSubtitleCues && narrationDuration > totalDuration + 0.05) {
       throw new Error("SRT အချိန်နဲ့ အသံဖိုင်အရှည်က ဗီဒီယိုအချိန်ထက် ကျော်နေပါတယ်။ SRT အချိန်ကို ပြန်ချိန်ပြီး Export လုပ်ပါ။");
     }
-    // With imported SRT/VTT, cue start times are already tied to source scenes.
-    // Never stretch the whole movie to fit narration: that would move every scene
-    // away from its imported subtitle timestamp.
-    const requestedVideoStretchFactor = hasTimedSubtitleCues ? 1 : Math.max(1, narrationDuration / totalDuration);
+    // With imported SRT/VTT, cue start times remain authoritative. Without timed
+    // subtitles, map the complete source timeline to the measured narration duration.
+    // There is deliberately no fixed percentage cap: cue intervals can speed up
+    // or slow down as required, while narration remains at its generated speed.
+    const requestedVideoStretchFactor = hasTimedSubtitleCues ? 1 : narrationDuration / totalDuration;
     const videoStretchPolicy = getVideoStretchPolicy(requestedVideoStretchFactor);
     const videoStretchFactor = videoStretchPolicy.factor;
     const videoStretchLimited = videoStretchPolicy.limited;
-    if (videoStretchLimited) {
-      console.warn("[recap-export] Video slowdown capped at 1.15x; narration audio remains at its original speed and may continue after the video", jobId,
-        "requested", requestedVideoStretchFactor.toFixed(3) + "x", "applied", videoStretchFactor.toFixed(3) + "x");
-    }
+    console.info("[recap-export] Variable video timing selected", jobId,
+      "requested", requestedVideoStretchFactor.toFixed(3) + "x", "narration remains at original speed");
     // For imported SRT/VTT, retime each source-scene interval to the measured
     // duration of its matching generated narration cue. Cue starts remain fixed;
     // the video inside each cue is sped up/slowed down independently, while the
@@ -1902,9 +1901,8 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
         points.push(point);
       }
       if (validTiming && points.length >= 2 && !isAcceptablePerSceneVideoTiming(points)) {
-        perSceneSlowdownLimited = true;
         validTiming = false;
-        console.warn("[recap-export] Per-scene timing skipped: it would require speeding up or slowing video by more than 15%; using capped global timing instead", jobId);
+        console.warn("[recap-export] Per-scene timing skipped because its source/target points are not monotonic", jobId);
       }
       if (validTiming && points.length >= 2) {
         let expression = points[points.length - 1].target.toFixed(6);
@@ -1923,20 +1921,19 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
         console.warn("[recap-export] Per-scene retiming skipped because imported cue intervals overlap or cannot form a monotonic timeline", jobId);
       }
     }
-    // Match the mux duration to the actual mapped video endpoint. If narration
-    // cannot fit inside the original video plus the allowed 15% slowdown, fail
-    // before encoding instead of leaving an audio-only tail in the MP4.
+    // Match the mux duration to the actual mapped video endpoint. Reject invalid
+    // timing before encoding instead of leaving an audio-only tail in the MP4.
     outputDuration = perSceneVideoOutputDuration ?? (totalDuration * videoStretchFactor);
     assertAudioFitsVideo(outputDuration, narrationDuration);
     if (soundEffectEndSeconds > outputDuration + 0.12) {
       console.info("[recap-export] Sound effects will be trimmed at the video endpoint", jobId,
         "effect end", soundEffectEndSeconds.toFixed(3), "video end", outputDuration.toFixed(3));
     }
-    // Keep source audio at its natural speed too. Only the video timeline may be
-    // slowed, and only within the 1.15x output-time cap.
+    // Keep narration and source audio at their natural speed. Video intervals
+    // are time-mapped without a fixed speed percentage cap.
     const sourceAudioTempoFilters = [];
     if (Math.abs(videoStretchFactor - 1) > 0.01) {
-      console.info("[recap-export] Retiming full source video to cover narration without freezing the last frame", jobId,
+      console.info("[recap-export] Retiming full source video to match narration without freezing the last frame", jobId,
         "video", totalDuration.toFixed(3), "output", outputDuration.toFixed(3), "stretch", videoStretchFactor.toFixed(3) + "x");
     }
     const minimumVoiceCoverage = Number(process.env.RECAP_MIN_VOICE_COVERAGE) || 0.75;
