@@ -1684,6 +1684,9 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     Number.isFinite(cue.startMs) && Number.isFinite(cue.endMs) &&
     cue.startMs >= 0 && cue.endMs > cue.startMs
   );
+  if (autoSpeakerSegments.length && !hasTimedSubtitleCues) {
+    return res.status(400).json({ error: "Auto Speaker အသံကို စာကြောင်းတစ်ကြောင်းချင်း ချိတ်ရန် အချိန်တံဆိပ်ပါသော SRT/VTT လိုအပ်ပါတယ်။" });
+  }
   if (subtitles.some(cue => !cue.text || cue.text.length > 500)) {
     return res.status(400).json({ error: "Every Burmese subtitle line must contain readable text (maximum 500 characters)." });
   }
