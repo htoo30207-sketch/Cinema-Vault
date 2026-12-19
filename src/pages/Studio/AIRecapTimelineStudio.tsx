@@ -95,7 +95,7 @@ export default function AIRecapTimelineStudio() {
         if (job.status === "completed") {
           if (job.clips?.[0]) setExported(job.clips[0]);
           if (job.subtitleFile?.url) setSubtitleFile(job.subtitleFile);
-          setJobMessage(job.audioVideoSync === "video-shorter-than-narration"
+          setJobMessage(job.audioVideoSync === "sync-limited"
             ? "MP4 Export ပြီးပါပြီ။ Video ကို ၁၅% ထက်ပိုမနှေးစေထားသောကြောင့် အချို့နေရာတွင် အသံနဲ့ Video မညီနိုင်ပါ။ အသံအမြန်နှုန်းကို မပြောင်းထားပါ။"
             : "MP4 နဲ့ အသံအချိန်ကိုက် SRT Export ပြီးပါပြီ။");
         }
