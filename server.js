@@ -1854,6 +1854,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     // exactly one measured audio track per subtitle cue. Retain the legacy path
     // for multi-cue audio tracks and when source audio is intentionally retained.
     let perSceneVideoTimingFilter = null;
+    let perSceneSlowdownLimited = false;
     if ((hasTimedSubtitleCues || autoSceneSync) && (!narrationAudioAssets.length || perCueAudioTracks) && sourceAudioVolume <= 0 &&
         alignedSubtitles.length === subtitles.length) {
       const timingPoints = [{ source: 0, target: 0 }];
@@ -1898,6 +1899,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
         points.push(point);
       }
       if (validTiming && points.length >= 2 && !isAcceptablePerSceneVideoTiming(points)) {
+        perSceneSlowdownLimited = true;
         validTiming = false;
         console.warn("[recap-export] Per-scene timing skipped: it would require speeding up or slowing video by more than 15%; using capped global timing instead", jobId);
       }
@@ -2089,13 +2091,14 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     const startDrift = Math.abs(videoStart - audioStart);
     const endDrift = Math.abs(videoStreamDuration - audioStreamDuration);
     const audioVideoSyncStatus = getVideoSyncStatus(videoStreamDuration, audioStreamDuration);
-    const expectedShortVideo = videoStretchLimited || autoSceneSync;
+    const syncWasLimited = videoStretchLimited || perSceneSlowdownLimited;
+    const expectedShortVideo = syncWasLimited || autoSceneSync;
     if (startDrift > 0.05 || (endDrift > 0.12 && !(expectedShortVideo && audioVideoSyncStatus === "video-shorter-than-narration"))) {
       throw new Error("Final MP4 audio/video timing validation failed (start drift " + startDrift.toFixed(3) + "s, duration drift " + endDrift.toFixed(3) + "s).");
     }
-    if (audioVideoSyncStatus === "video-shorter-than-narration" && expectedShortVideo) {
-      job.audioVideoSync = audioVideoSyncStatus;
-      job.audioVideoSyncWarning = "Video slowdown was capped at 15%. Narration audio was not slowed, so the audio may continue after the video ends.";
+    if (syncWasLimited || (audioVideoSyncStatus === "video-shorter-than-narration" && expectedShortVideo)) {
+      job.audioVideoSync = "sync-limited";
+      job.audioVideoSyncWarning = "Video slowdown was capped at 15%. Narration audio was not slowed; some scene timing may remain unmatched.";
       console.warn("[recap-export] Export completed with an allowed audio/video duration difference", jobId,
         "video", videoStreamDuration.toFixed(3), "audio", audioStreamDuration.toFixed(3), "difference", endDrift.toFixed(3), "seconds");
     } else {
