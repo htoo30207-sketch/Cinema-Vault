@@ -8,6 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { extractClearSubtitleText } from "./server/videoOcr.js";
 import { transcribeClearSpeech } from "./server/audioAsr.js";
+import { alignCuesToWordTimestamps } from "./server/audioAlignment.js";
 import { detectSpeakerGenders } from "./server/speakerDetection.js";
 import { joinFilterChain, joinFilterGraph } from "./server/ffmpegFilters.js";
 import { buildAudioTrackTimeline } from "./server/audioTimeline.js";
@@ -1567,6 +1568,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     : [{ start: 0, end: video.duration }];
   const suppliedCues = req.body?.subtitles;
   const autoSceneSync = req.body?.autoSceneSync === true;
+  const precisionAudioSync = req.body?.precisionAudioSync === true;
   const voiceTone = typeof req.body?.voiceTone === "string" ? req.body.voiceTone : "neutral";
   let speakerVoiceMap = {};
   try { speakerVoiceMap = validateSpeakerVoiceMap(req.body?.speakerVoiceMap); }
@@ -1807,7 +1809,19 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       // When there is exactly one uploaded narration file per subtitle cue,
       // use each measured audio track's real timeline rather than estimating
       // caption timing from character counts.
-      const cueTimings = buildSubtitleTimingsFromAudioTracks(subtitles, preparedTracks);
+      let cueTimings = buildSubtitleTimingsFromAudioTracks(subtitles, preparedTracks);
+      if (!cueTimings && precisionAudioSync && !process.env.GEMINI_API_KEY &&
+          (process.env.GROQ_API_KEY || process.env.OPENAI_API_KEY)) {
+        try {
+          console.info("[recap-export] Running opt-in word-level speech alignment", jobId);
+          const alignmentTranscript = await transcribeClearSpeech(narrationPath);
+          cueTimings = alignCuesToWordTimestamps(subtitles, alignmentTranscript.wordTimestamps);
+          if (cueTimings) console.info("[recap-export] Word-level alignment accepted", jobId, "words", alignmentTranscript.wordTimestamps.length, "cues", cueTimings.length);
+          else console.warn("[recap-export] Word-level transcript did not match every subtitle cue; using safe timing fallback", jobId);
+        } catch (alignmentError) {
+          console.warn("[recap-export] Word-level alignment unavailable; using safe timing fallback", jobId, alignmentError.message || alignmentError);
+        }
+      }
       if (cueTimings) {
         alignedSubtitles.push(...cueTimings);
         perCueAudioTracks = true;
