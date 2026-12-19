@@ -1967,7 +1967,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     const outputWidth = aspectRatio === "9:16" ? outputSize : aspectRatio === "16:9" ? Math.round(outputSize * 16 / 9) : outputSize;
     const outputHeight = aspectRatio === "9:16" ? Math.round(outputSize * 16 / 9) : aspectRatio === "16:9" ? outputSize : outputSize;
     const marginV = Math.max(20, Math.round(outputHeight * subtitlePosition / 100));
-    const subtitleFilter = "subtitles=filename='" + escapedSubtitlePath + "':charenc=UTF-8:force_style='FontName=Noto Sans Myanmar,FontSize=" + subtitleFontSize + ",Outline=2,Shadow=1,Alignment=2,MarginV=" + marginV + "'";
+    const subtitleFilter = "subtitles=filename='" + escapedSubtitlePath + "':charenc=UTF-8:force_style='FontName=Padauk,FontSize=" + subtitleFontSize + ",Outline=2,Shadow=1,Alignment=2,MarginV=" + marginV + "'";
     const baseVideoFilters = [
       "scale=" + outputWidth + ":" + outputHeight + ":force_original_aspect_ratio=increase",
       "crop=" + outputWidth + ":" + outputHeight,
