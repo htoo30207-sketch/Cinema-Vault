@@ -276,7 +276,7 @@ export default function AIRecapTimelineStudio() {
       const male = cueVoices.filter((item: any) => item.voice === "my-MM-ThihaNeural").length;
       const female = cueVoices.filter((item: any) => item.voice === "my-MM-NilarNeural").length;
       const defaults = Math.max(0, generatedCues.length - cueVoices.length);
-      setJobMessage(`စာသားနဲ့ အသံတိုက်ဆိုင်စစ်ဆေးပြီးပါပြီ။ Thiha ${male} ကြောင်း၊ Nilar ${female} ကြောင်း၊ Default Voice ${defaults} ကြောင်း။ မသေချာတဲ့စာကြောင်းတွေကို Default Voice ထားပါတယ်။`);
+      setJobMessage(`AI အဓိပ္ပာယ်တိုက်ဆိုင်မှု — Thiha ${male} ကြောင်း၊ Nilar ${female} ကြောင်း။ ကျန် ${defaults} ကြောင်းကို မူရင်းဗီဒီယိုအသံအပိုင်းနှင့် အချိန်အလိုက် ထပ်မံချိန်ညှိပြီး Export လုပ်ပါမည်။`);
     } catch (error) {
       setAutoSpeakerSegments([]);
       setAutoSpeakerCueVoices([]);
