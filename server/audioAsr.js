@@ -64,14 +64,14 @@ export function evaluateOpenAITranscript(text, startMs, endMs) {
   };
 }
 
-async function transcribeChunk(bytes, filename, apiKey) {
+async function transcribeChunk(bytes, filename, apiKey, provider = provider, model = model, apiUrl = apiUrl) {
   let lastError;
   const prompt = "Transcribe all clearly audible speech in this audio exactly in its original language and writing system. The audio may contain one or more languages. Preserve names, numbers, titles, repeated words, and wording. Do not translate, summarize, explain, infer missing words, or add sound descriptions. Do not silently omit any clearly audible spoken phrase. If a short span is genuinely unintelligible, do not guess its words. Return the transcript with timestamps when the selected response format supports them.";
   for (let attempt = 1; attempt <= 5; attempt += 1) {
     try {
       let requestBody;
       let headers;
-      if (PROVIDER === "Gemini") {
+      if (provider === "Gemini") {
         requestBody = JSON.stringify({ contents: [{ role: "user", parts: [
           { text: prompt }, { inline_data: { mime_type: "audio/wav", data: bytes.toString("base64") } }
         ] }], generationConfig: { temperature: 0, maxOutputTokens: 4096 } });
@@ -79,27 +79,27 @@ async function transcribeChunk(bytes, filename, apiKey) {
       } else {
         const form = new FormData();
         form.set("file", new Blob([bytes], { type: "audio/wav" }), filename);
-        form.set("model", MODEL);
-        const timestampCapable = PROVIDER === "Groq" || /whisper-1/i.test(MODEL);
+        form.set("model", model);
+        const timestampCapable = provider === "Groq" || /whisper-1/i.test(model);
         form.set("response_format", timestampCapable ? "verbose_json" : "json");
         form.set("prompt", prompt);
         if (timestampCapable) {
           form.append("timestamp_granularities[]", "segment");
           form.append("timestamp_granularities[]", "word");
         }
-        if (PROVIDER === "Groq" && process.env.GROQ_ASR_LANGUAGE) form.set("language", process.env.GROQ_ASR_LANGUAGE);
-        if (PROVIDER === "OpenAI" && process.env.OPENAI_ASR_LANGUAGES) {
+        if (provider === "Groq" && process.env.GROQ_ASR_LANGUAGE) form.set("language", process.env.GROQ_ASR_LANGUAGE);
+        if (provider === "OpenAI" && process.env.OPENAI_ASR_LANGUAGES) {
           const languages = process.env.OPENAI_ASR_LANGUAGES.split(",").map(value => value.trim()).filter(Boolean);
           for (const language of languages) form.append("languages[]", language);
         }
         requestBody = form;
         headers = { Authorization: "Bearer " + apiKey };
       }
-      const response = await fetch(API_URL, { method: "POST", headers, body: requestBody, signal: AbortSignal.timeout(120000) });
+      const response = await fetch(apiUrl, { method: "POST", headers, body: requestBody, signal: AbortSignal.timeout(120000) });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) {
         const detail = payload?.error?.message || payload?.error?.status || "speech transcription request failed.";
-        const error = new Error(PROVIDER + " ASR (" + response.status + "): " + String(detail).slice(0, 500));
+        const error = new Error(provider + " ASR (" + response.status + "): " + String(detail).slice(0, 500));
         error.status = response.status;
         if ((response.status === 429 || response.status >= 500) && attempt < 5) {
           lastError = error;
@@ -110,10 +110,10 @@ async function transcribeChunk(bytes, filename, apiKey) {
         }
         throw error;
       }
-      const transcript = PROVIDER === "Gemini"
+      const transcript = provider === "Gemini"
         ? (payload?.candidates?.[0]?.content?.parts || []).map(part => part.text || "").join("\n").trim()
         : payload.text;
-      if (typeof transcript !== "string" || !transcript.trim()) throw new Error(PROVIDER + " speech transcription response did not contain text.");
+      if (typeof transcript !== "string" || !transcript.trim()) throw new Error(provider + " speech transcription response did not contain text.");
       return { text: normalizeSpeech(transcript), segments: Array.isArray(payload?.segments) ? payload.segments : null, words: Array.isArray(payload?.words) ? payload.words : null };
     } catch (error) {
       lastError = error;
@@ -168,8 +168,18 @@ async function hasAudioStream(videoPath) {
   });
 }
 
-export async function transcribeClearSpeech(videoPath, onProgress = () => {}) {
-  const apiKey = PROVIDER === "Gemini" ? process.env.GEMINI_API_KEY : PROVIDER === "Groq" ? process.env.GROQ_API_KEY : process.env.OPENAI_API_KEY;
+export async function transcribeClearSpeech(videoPath, onProgress = () => {}, options = {}) {
+  const wordProvider = process.env.GROQ_API_KEY ? "Groq"
+    : (process.env.OPENAI_API_KEY && /whisper-1/i.test(process.env.OPENAI_ASR_MODEL || "") ? "OpenAI" : PROVIDER);
+  const selectedProvider = options.preferWordTimestamps ? wordProvider : PROVIDER;
+  const selectedModel = selectedProvider === "Groq" ? (process.env.GROQ_ASR_MODEL || "whisper-large-v3")
+    : selectedProvider === "OpenAI" ? (process.env.OPENAI_ASR_MODEL || "gpt-4o-mini-transcribe")
+    : MODEL;
+  const selectedApiUrl = selectedProvider === "Gemini"
+    ? "https://generativelanguage.googleapis.com/v1beta/models/" + selectedModel + ":generateContent"
+    : selectedProvider === "Groq" ? "https://api.groq.com/openai/v1/audio/transcriptions"
+    : "https://api.openai.com/v1/audio/transcriptions";
+  const apiKey = selectedProvider === "Gemini" ? process.env.GEMINI_API_KEY : selectedProvider === "Groq" ? process.env.GROQ_API_KEY : process.env.OPENAI_API_KEY;
   if (!apiKey) throw new Error("Set GEMINI_API_KEY (preferred), GROQ_API_KEY, or OPENAI_API_KEY to enable speech transcription.");
   const audioPresent = await hasAudioStream(videoPath);
   if (!audioPresent) {
@@ -203,7 +213,7 @@ export async function transcribeClearSpeech(videoPath, onProgress = () => {}) {
       const startMs = index * CHUNK_SECONDS * 1000;
       const endMs = startMs + CHUNK_SECONDS * 1000;
       onProgress({ stage: "transcribing", progress: Math.min(95, Math.round(index / files.length * 95)), completedClips: index, totalClips: files.length });
-      const transcript = await transcribeChunk(bytes, filename, apiKey);
+      const transcript = await transcribeChunk(bytes, filename, apiKey, selectedProvider, selectedModel, selectedApiUrl);
       if (Array.isArray(transcript.words)) {
         for (const word of transcript.words) {
           const wordText = normalizeSpeech(word?.word || word?.text);
@@ -223,9 +233,9 @@ export async function transcribeClearSpeech(videoPath, onProgress = () => {}) {
     }
     onProgress({ stage: "completed", progress: 100, completedClips: files.length, totalClips: files.length });
     return {
-      engine: PROVIDER === "Gemini" ? "Google Gemini Audio Transcription" : "Groq Whisper / OpenAI Transcription",
-      model: MODEL,
-      languageMode: PROVIDER === "Groq" ? (process.env.GROQ_ASR_LANGUAGE || "automatic") : (process.env.OPENAI_ASR_LANGUAGES || "automatic"),
+      engine: selectedProvider === "Gemini" ? "Google Gemini Audio Transcription" : "Groq Whisper / OpenAI Transcription",
+      model: selectedModel,
+      languageMode: selectedProvider === "Groq" ? (process.env.GROQ_ASR_LANGUAGE || "automatic") : (process.env.OPENAI_ASR_LANGUAGES || "automatic"),
       chunkSeconds: CHUNK_SECONDS,
       reviewRequired: segments.length > 0,
       segments,
