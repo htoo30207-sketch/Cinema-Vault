@@ -1996,17 +1996,57 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     const escapeAssText = value => String(value || "").replace(/\\/g, "\\\\").replace(/{/g, "\\{").replace(/}/g, "\\}").replace(/\r?\n/g, "\\N");
     const assFontSize = Math.max(12, Math.round(subtitleFontSize * outputWidth / subtitlePreviewWidth));
     const subtitleCenterY = Math.round(outputHeight * (1 - subtitlePosition / 100));
+    const horizontalMargin = Math.round(outputWidth * 0.05);
+    const verticalMargin = Math.round(outputHeight * 0.04);
+    const graphemeSegmenter = new Intl.Segmenter("my", { granularity: "grapheme" });
+    const maxCaptionGraphemes = Math.max(10, Math.floor((outputWidth * 0.90) / (assFontSize * 0.96)));
+    const wrapMyanmarSubtitleText = value => {
+      const paragraphs = String(value || "").replace(/\r/g, "").split("\n");
+      return paragraphs.map(paragraph => {
+        const graphemes = Array.from(graphemeSegmenter.segment(paragraph), part => part.segment);
+        const lines = [];
+        let line = [];
+        for (const grapheme of graphemes) {
+          if (line.length >= maxCaptionGraphemes && !/^\s+$/u.test(grapheme)) {
+            let breakAt = -1;
+            for (let index = line.length - 1; index >= 0; index -= 1) {
+              if (/^\s+$/u.test(line[index])) { breakAt = index; break; }
+            }
+            if (breakAt > 0) {
+              lines.push(line.slice(0, breakAt).join("").trimEnd());
+              line = line.slice(breakAt + 1);
+            } else {
+              lines.push(line.join(""));
+              line = [];
+            }
+          }
+          line.push(grapheme);
+        }
+        if (line.length) lines.push(line.join(""));
+        return lines.join("\n");
+      }).join("\n");
+    };
     const assHeader = [
       "[Script Info]", "ScriptType: v4.00+", "PlayResX: " + outputWidth, "PlayResY: " + outputHeight,
-      "WrapStyle: 2", "ScaledBorderAndShadow: yes", "", "[V4+ Styles]",
+      "WrapStyle: 0", "ScaledBorderAndShadow: yes", "", "[V4+ Styles]",
       "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-      "Style: Default,Noto Sans Myanmar," + assFontSize + ",&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,5,0,0,0,1",
+      "Style: Default,Noto Sans Myanmar," + assFontSize + ",&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,5," + horizontalMargin + "," + horizontalMargin + ",0,1",
       "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
     ].join("\n");
-    const assEvents = alignedSubtitles.map(cue =>
-      "Dialogue: 0," + assTime(cue.startMs) + "," + assTime(cue.endMs) +
-      ",Default,,0,0,0,,{\\an5\\pos(" + Math.round(outputWidth / 2) + "," + subtitleCenterY + ")}" + escapeAssText(cue.text)
-    ).join("\n");
+    const assEvents = alignedSubtitles.map(cue => {
+      const wrappedText = wrapMyanmarSubtitleText(cue.text);
+      const lineCount = Math.max(1, wrappedText.split("\n").length);
+      const cueFontSize = Math.max(12, Math.min(assFontSize, Math.floor((outputHeight * 0.28) / (lineCount * 1.45))));
+      const cueHeight = cueFontSize * 1.45 * lineCount;
+      const minCenterY = verticalMargin + cueHeight / 2;
+      const maxCenterY = outputHeight - verticalMargin - cueHeight / 2;
+      const cueCenterY = minCenterY <= maxCenterY
+        ? Math.max(minCenterY, Math.min(maxCenterY, subtitleCenterY))
+        : outputHeight / 2;
+      return "Dialogue: 0," + assTime(cue.startMs) + "," + assTime(cue.endMs) +
+        ",Default,," + horizontalMargin + "," + horizontalMargin + ",0,,{\\an5\\fs" + cueFontSize +
+        "\\pos(" + Math.round(outputWidth / 2) + "," + Math.round(cueCenterY) + ")}" + escapeAssText(wrappedText);
+    }).join("\n");
     await writeFile(subtitleAssPath, assHeader + "\n" + assEvents + "\n", "utf8");
     tempFiles.push(subtitleAssPath);
     const subtitleFilter = "subtitles=filename='" + escapedSubtitleAssPath + "':charenc=UTF-8";
