@@ -35,15 +35,23 @@ test("keeps speaker labels on newline-separated dialogue cues", () => {
   ]);
 });
 
-test("splits long sentences into bounded subtitle cues", () => {
+test("splits long sentences into readable bounded subtitle cues", () => {
   const longText = "က".repeat(920);
   const cues = splitNarrationIntoCues(longText);
-  assert.equal(cues.length, 3);
-  assert.ok(cues.every(cue => Array.from(cue.text).length <= 450));
+  assert.equal(cues.length, 13);
+  assert.ok(cues.every(cue => Array.from(cue.text).length <= 76));
   assert.equal(cues.map(cue => cue.text).join(""), longText);
 });
 
-test("rejects narration requiring more than 200 cues", () => {
-  const text = Array.from({ length: 201 }, () => "စမ်းသပ်စာ။").join("\n");
+test("rejects narration requiring more than 400 cues", () => {
+  const text = Array.from({ length: 401 }, () => "စမ်းသပ်စာ။").join("\n");
   assert.deepEqual(splitNarrationIntoCues(text), []);
+});
+
+test("prefers natural Myanmar phrase boundaries when splitting long captions", () => {
+  const text = "သူဟာ အိမ်ထဲကို အမြန်ဝင်လာပြီး တံခါးကို ပိတ်လိုက်တယ်၊ ပြီးတော့ အခန်းထဲမှာ တစ်ယောက်ယောက် ရှိနေမလားဆိုတာကို သတိထားပြီး လိုက်ရှာနေခဲ့တယ်။";
+  const cues = splitNarrationIntoCues(text);
+  assert.ok(cues.length >= 1);
+  assert.equal(cues.map(cue => cue.text).join(""), text);
+  assert.ok(cues.every(cue => Array.from(cue.text).length <= 76));
 });
