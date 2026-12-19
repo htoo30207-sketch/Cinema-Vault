@@ -95,7 +95,9 @@ export default function AIRecapTimelineStudio() {
         if (job.status === "completed") {
           if (job.clips?.[0]) setExported(job.clips[0]);
           if (job.subtitleFile?.url) setSubtitleFile(job.subtitleFile);
-          setJobMessage("MP4 နဲ့ အသံအချိန်ကိုက် SRT Export ပြီးပါပြီ။");
+          setJobMessage(job.audioVideoSync === "video-shorter-than-narration"
+            ? "MP4 Export ပြီးပါပြီ။ Video ကို ၁၅% ထက်ပိုမနှေးစေထားသောကြောင့် အချို့နေရာတွင် အသံနဲ့ Video မညီနိုင်ပါ။ အသံအမြန်နှုန်းကို မပြောင်းထားပါ။"
+            : "MP4 နဲ့ အသံအချိန်ကိုက် SRT Export ပြီးပါပြီ။");
         }
       } catch (error) {
         if (active) setJobMessage(error instanceof Error ? error.message : "Export status စစ်မရပါ။");
@@ -322,7 +324,7 @@ export default function AIRecapTimelineStudio() {
         </label>
         <p className="cv-tool-note" style={{ marginBottom: 0 }}>
           {sceneBySceneSync
-            ? "မြန်မာဇာတ်ကြောင်းစာသားကို စာကြောင်းအလိုက် TTS အသံထုတ်ပြီး အသံတစ်ကြောင်းချင်းစီရဲ့ တကယ့်ကြာချိန်ကို တိုင်းတာပါမည်။ အဲဒီအချိန်နဲ့ ကိုက်ညီအောင် ဗီဒီယိုအပိုင်းတစ်ခုချင်းစီကို ပြန်ညှိပါမည်။ SRT/VTT မလိုပါ၊ အသံအမြန်နှုန်းကိုလည်း Sync အတွက် မပြောင်းပါ။"
+            ? "မြန်မာဇာတ်ကြောင်းအသံကို မနှေးမမြန်ဘဲ မူလအမြန်နှုန်းအတိုင်းထားပါမည်။ အသံနဲ့ကိုက်ဖို့ Video ကို လိုအပ်လျှင် အများဆုံး ၁၅% သာ နှေးစေပါမည်။ အဲဒီထက်ပိုနှေးရမည်ဆိုလျှင် Video ကို အတင်းမနှေးတော့ဘဲ အသံနဲ့ Video မညီနိုင်ပါ။ Scene ကို ထပ်မပြပါ။ SRT/VTT မလိုပါ။"
             : "ပုံမှန် Export ဖြစ်သည်။ စာကြောင်းတစ်ကြောင်းချင်းစီ Auto Sync လုပ်ရန် အပေါ်က ခလုတ်ကို ဖွင့်ပါ။"}
         </p>
       </div>
