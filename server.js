@@ -11,6 +11,7 @@ import { transcribeClearSpeech } from "./server/audioAsr.js";
 import { joinFilterChain, joinFilterGraph } from "./server/ffmpegFilters.js";
 import { buildAudioTrackTimeline } from "./server/audioTimeline.js";
 import { buildSubtitleTimingsFromAudioTracks } from "./server/subtitleTiming.js";
+import { getVideoStretchPolicy, isAcceptablePerSceneVideoTiming, getVideoSyncStatus } from "./server/videoSyncPolicy.js";
 
 const app = express();
 const PORT = Number(process.env.PORT || 10000);
@@ -1837,7 +1838,14 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     // With imported SRT/VTT, cue start times are already tied to source scenes.
     // Never stretch the whole movie to fit narration: that would move every scene
     // away from its imported subtitle timestamp.
-    const videoStretchFactor = hasTimedSubtitleCues ? 1 : outputDuration / totalDuration;
+    const requestedVideoStretchFactor = hasTimedSubtitleCues ? 1 : outputDuration / totalDuration;
+    const videoStretchPolicy = getVideoStretchPolicy(requestedVideoStretchFactor);
+    const videoStretchFactor = videoStretchPolicy.factor;
+    const videoStretchLimited = videoStretchPolicy.limited;
+    if (videoStretchLimited) {
+      console.warn("[recap-export] Video slowdown capped at 1.15x; narration audio remains at its original speed and may continue after the video", jobId,
+        "requested", requestedVideoStretchFactor.toFixed(3) + "x", "applied", videoStretchFactor.toFixed(3) + "x");
+    }
     // For imported SRT/VTT, retime each source-scene interval to the measured
     // duration of its matching generated narration cue. Cue starts remain fixed;
     // the video inside each cue is sped up/slowed down independently, while the
@@ -1889,6 +1897,10 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
         }
         points.push(point);
       }
+      if (validTiming && points.length >= 2 && !isAcceptablePerSceneVideoTiming(points)) {
+        validTiming = false;
+        console.warn("[recap-export] Per-scene timing skipped: it would require speeding up or slowing video by more than 15%; using capped global timing instead", jobId);
+      }
       if (validTiming && points.length >= 2) {
         let expression = points[points.length - 1].target.toFixed(6);
         for (let index = points.length - 2; index >= 0; index -= 1) {
@@ -1905,17 +1917,9 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
         console.warn("[recap-export] Per-scene retiming skipped because imported cue intervals overlap or cannot form a monotonic timeline", jobId);
       }
     }
+    // Keep source audio at its natural speed too. Only the video timeline may be
+    // slowed, and only within the 1.15x output-time cap.
     const sourceAudioTempoFilters = [];
-    let sourceAudioTempo = 1 / videoStretchFactor;
-    while (sourceAudioTempo < 0.5) {
-      sourceAudioTempoFilters.push("atempo=0.5");
-      sourceAudioTempo /= 0.5;
-    }
-    while (sourceAudioTempo > 2) {
-      sourceAudioTempoFilters.push("atempo=2");
-      sourceAudioTempo /= 2;
-    }
-    if (Math.abs(sourceAudioTempo - 1) > 0.001) sourceAudioTempoFilters.push("atempo=" + sourceAudioTempo.toFixed(6));
     if (Math.abs(videoStretchFactor - 1) > 0.01) {
       console.info("[recap-export] Retiming full source video to cover narration without freezing the last frame", jobId,
         "video", totalDuration.toFixed(3), "output", outputDuration.toFixed(3), "stretch", videoStretchFactor.toFixed(3) + "x");
@@ -2084,10 +2088,21 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     }
     const startDrift = Math.abs(videoStart - audioStart);
     const endDrift = Math.abs(videoStreamDuration - audioStreamDuration);
-    if (startDrift > 0.05 || endDrift > 0.12) {
-      throw new Error("Final MP4 audio/video sync validation failed (start drift " + startDrift.toFixed(3) + "s, duration drift " + endDrift.toFixed(3) + "s).");
+    const audioVideoSyncStatus = getVideoSyncStatus(videoStreamDuration, audioStreamDuration);
+    const expectedShortVideo = videoStretchLimited || autoSceneSync;
+    if (startDrift > 0.05 || (endDrift > 0.12 && !(expectedShortVideo && audioVideoSyncStatus === "video-shorter-than-narration"))) {
+      throw new Error("Final MP4 audio/video timing validation failed (start drift " + startDrift.toFixed(3) + "s, duration drift " + endDrift.toFixed(3) + "s).");
     }
-    console.info("[recap-export] Final MP4 A/V sync verified", jobId, "start drift", startDrift.toFixed(3), "s", "duration drift", endDrift.toFixed(3), "s");
+    if (audioVideoSyncStatus === "video-shorter-than-narration" && expectedShortVideo) {
+      job.audioVideoSync = audioVideoSyncStatus;
+      job.audioVideoSyncWarning = "Video slowdown was capped at 15%. Narration audio was not slowed, so the audio may continue after the video ends.";
+      console.warn("[recap-export] Export completed with an allowed audio/video duration difference", jobId,
+        "video", videoStreamDuration.toFixed(3), "audio", audioStreamDuration.toFixed(3), "difference", endDrift.toFixed(3), "seconds");
+    } else {
+      job.audioVideoSync = "aligned";
+      job.audioVideoSyncWarning = null;
+      console.info("[recap-export] Final MP4 A/V timing verified", jobId, "start drift", startDrift.toFixed(3), "s", "duration drift", endDrift.toFixed(3), "s");
+    }
     const info = await stat(outputPath);
     if (!info.size) throw new Error("FFmpeg produced an empty final MP4.");
     await persistGeneratedAsset(outputFilename, "generated-clips", "video/mp4");
