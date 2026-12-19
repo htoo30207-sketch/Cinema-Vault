@@ -45,6 +45,7 @@ export default function AIRecapTimelineStudio() {
   const [narration, setNarration] = useState("");
   const [voice, setVoice] = useState("my-MM-ThihaNeural");
   const [autoSpeakerSegments, setAutoSpeakerSegments] = useState<Array<{ startMs: number; endMs: number; gender: string; confidence: number; voice: string | null }>>([]);
+  const [autoSpeakerCueVoices, setAutoSpeakerCueVoices] = useState<Array<{ cueIndex: number; voice: string; confidence: number }>>([]);
   const [speakerDetectionBusy, setSpeakerDetectionBusy] = useState(false);
   const [myVoice1Id, setMyVoice1Id] = useState("IKne3meq5aSn9XLyUdCD");
   const [myVoice2Id, setMyVoice2Id] = useState("iP95p4xoKVk53GoZ742B");
@@ -256,20 +257,25 @@ export default function AIRecapTimelineStudio() {
 
   async function detectSpeakersAutomatically() {
     if (!video) { setJobMessage("အရင်ဆုံး မူရင်းဗီဒီယိုကို Upload လုပ်ပါ။"); return; }
+    if (!narration.trim()) { setJobMessage("Auto Speaker Detection မလုပ်မီ Storytelling မြန်မာစာသားကို ထည့်ပါ။"); return; }
     setSpeakerDetectionBusy(true);
-    setJobMessage("မူရင်းဗီဒီယိုအသံကို AI ဖြင့် အမျိုးသား/အမျိုးသမီး အသံခွဲခြားနေပါတယ်။");
+    setJobMessage("မူရင်း Video အသံနဲ့ Storytelling စာကြောင်းတွေကို AI က အဓိပ္ပာယ်အလိုက် တိုက်ဆိုင်စစ်ဆေးနေပါတယ်။");
     try {
-      const response = await fetch(`/api/videos/${video.id}/speaker-detection`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      const response = await fetch(`/api/videos/${video.id}/speaker-detection`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ narrationText: narration }) });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Speaker Detection မအောင်မြင်ပါ။");
       const segments = Array.isArray(result.segments) ? result.segments : [];
       if (!segments.length) throw new Error("စကားပြောသူအသံကို မခွဲခြားနိုင်ပါ။ မူရင်းဗီဒီယိုအသံကို စစ်ပါ။");
       setAutoSpeakerSegments(segments);
-      const male = segments.filter((item: any) => item.voice === "my-MM-ThihaNeural").length;
-      const female = segments.filter((item: any) => item.voice === "my-MM-NilarNeural").length;
-      setJobMessage(`Auto ခွဲခြားပြီးပါပြီ။ အမျိုးသားအသံ ${male} ပိုင်း၊ အမျိုးသမီးအသံ ${female} ပိုင်း။ မသေချာသောအသံများကို Default Voice သုံးပါမယ်။`);
+      const cueVoices = Array.isArray(result.cueAssignments) ? result.cueAssignments : [];
+      setAutoSpeakerCueVoices(cueVoices);
+      const male = cueVoices.filter((item: any) => item.voice === "my-MM-ThihaNeural").length;
+      const female = cueVoices.filter((item: any) => item.voice === "my-MM-NilarNeural").length;
+      const defaults = Math.max(0, generatedCues.length - cueVoices.length);
+      setJobMessage(`စာသားနဲ့ အသံတိုက်ဆိုင်စစ်ဆေးပြီးပါပြီ။ Thiha ${male} ကြောင်း၊ Nilar ${female} ကြောင်း၊ Default Voice ${defaults} ကြောင်း။ မသေချာတဲ့စာကြောင်းတွေကို Default Voice ထားပါတယ်။`);
     } catch (error) {
       setAutoSpeakerSegments([]);
+      setAutoSpeakerCueVoices([]);
       setJobMessage(error instanceof Error ? error.message : "Speaker Detection မအောင်မြင်ပါ။");
     } finally {
       setSpeakerDetectionBusy(false);
@@ -320,7 +326,7 @@ export default function AIRecapTimelineStudio() {
           // derives source intervals from narration sentence weights and measured TTS durations.
           autoSceneSync: sceneBySceneSync,
           subtitles: generatedCues.map(cue => ({ ...cue, startMs: (sceneBySceneSync || autoSpeakerSegments.length > 0) ? cue.startMs : 0, endMs: (sceneBySceneSync || autoSpeakerSegments.length > 0) ? cue.endMs : 0 })),
-          voice: exportVoice, voiceId: voice === "elevenlabs:myvoice1" ? myVoice1Id : voice === "elevenlabs:myvoice2" ? myVoice2Id : voice === "elevenlabs:custom" ? customVoiceId : "", speakerVoiceMap, autoSpeakerSegments, voiceTone, speed, volume, sourceAudioVolume, audioAssetIds, audioAssetTracks: audioTrackSettings.map(item => ({ startSeconds: item.startSeconds.trim() === "" ? null : Number(item.startSeconds), volume: item.volume, kind: item.kind })), logoAssetId,
+          voice: exportVoice, voiceId: voice === "elevenlabs:myvoice1" ? myVoice1Id : voice === "elevenlabs:myvoice2" ? myVoice2Id : voice === "elevenlabs:custom" ? customVoiceId : "", speakerVoiceMap, autoSpeakerSegments, autoSpeakerCueVoices, voiceTone, speed, volume, sourceAudioVolume, audioAssetIds, audioAssetTracks: audioTrackSettings.map(item => ({ startSeconds: item.startSeconds.trim() === "" ? null : Number(item.startSeconds), volume: item.volume, kind: item.kind })), logoAssetId,
           logoWidth, logoX, logoY, aspectRatio: aspect, outputSize: Number(resolution),
           subtitleFontSize: subtitleSize, subtitleSizeLevel, subtitleEnabled, subtitlePosition: subtitleY, subtitlePreviewWidth: previewRef.current?.getBoundingClientRect().width || 560,
           watermark, watermarkSize, watermarkX, watermarkY, blurMasks: blurMasks.map(({ x, y, width, height }) => ({ x, y, width, height }))
