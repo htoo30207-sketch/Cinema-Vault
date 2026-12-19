@@ -66,7 +66,7 @@ export async function detectSpeakerGenders(videoPath, narrationText = "") {
         headers: { "x-goog-api-key": apiKey, "Content-Type": "application/json" },
         body: JSON.stringify({
           contents: [{ role: "user", parts: [{ text: prompt }, { inline_data: { mime_type: "audio/wav", data: bytes.toString("base64") } }] }],
-          generationConfig: { temperature: 0, responseMimeType: "application/json", maxOutputTokens: 2048 }
+          generationConfig: { temperature: 0, responseMimeType: "application/json", maxOutputTokens: 8192 }
         }),
         signal: AbortSignal.timeout(120000)
       });
@@ -109,7 +109,6 @@ export async function detectSpeakerGenders(videoPath, narrationText = "") {
           const previous = cueMatches.get(cueIndex);
           if (!previous || assignment.confidence > previous.confidence) cueMatches.set(cueIndex, assignment);
         }
-      }
     }
 
     return {
