@@ -45,6 +45,7 @@ export default function AIRecapTimelineStudio() {
   const [volume, setVolume] = useState(1);
   const [sourceAudioVolume, setSourceAudioVolume] = useState(0.18);
   const [subtitleCues, setSubtitleCues] = useState<SubtitleCue[]>([]);
+  const [sceneBySceneSync, setSceneBySceneSync] = useState(false);
   const [subtitlePasteText, setSubtitlePasteText] = useState("");
   const [subtitleSize, setSubtitleSize] = useState(22);
   const [subtitleY, setSubtitleY] = useState(8);
@@ -261,7 +262,7 @@ export default function AIRecapTimelineStudio() {
           narrationText: narration.trim(),
           // This studio rebuilds subtitle timing from the actual generated voice duration.
           // Imported source SRT timestamps are references only and must not constrain Burmese storytelling narration.
-          subtitles: generatedCues.map(cue => ({ ...cue, startMs: 0, endMs: 0 })),
+          subtitles: generatedCues.map(cue => ({ ...cue, startMs: sceneBySceneSync ? cue.startMs : 0, endMs: sceneBySceneSync ? cue.endMs : 0 })),
           voice, voiceId: voice === "elevenlabs:myvoice1" ? myVoice1Id : voice === "elevenlabs:myvoice2" ? myVoice2Id : voice === "elevenlabs:custom" ? customVoiceId : "", voiceTone, speed, volume, sourceAudioVolume, audioAssetIds, audioAssetTracks: audioTrackSettings.map(item => ({ startSeconds: item.startSeconds.trim() === "" ? null : Number(item.startSeconds), volume: item.volume, kind: item.kind })), logoAssetId,
           logoWidth, logoX, logoY, aspectRatio: aspect, outputSize: Number(resolution),
           subtitleFontSize: subtitleSize, subtitlePosition: subtitleY,
@@ -313,6 +314,18 @@ export default function AIRecapTimelineStudio() {
           </div>;
         })}
       </div>}
+      <div style={{ marginTop: 12, padding: 12, border: "1px solid #ff647155", borderRadius: 10, background: "#ff64710b" }}>
+        <label style={{ display: "flex", alignItems: "center", gap: 9, fontWeight: 700, fontSize: 12, cursor: "pointer" }}>
+          <input type="checkbox" checked={sceneBySceneSync} onChange={e => setSceneBySceneSync(e.target.checked)} />
+          Scene တစ်ခုချင်းစီ Auto Sync
+        </label>
+        <p className="cv-tool-note" style={{ marginBottom: 0 }}>
+          {sceneBySceneSync
+            ? "SRT/VTT အချိန်တံဆိပ်များကို Scene အစ/အဆုံးအဖြစ် အသုံးပြုပြီး အသံကြာချိန်နှင့် ကိုက်ညီအောင် Video Scene တစ်ခုချင်းစီ၏ အချိန်ကို ပြန်ညှိပါမည်။ အသံဖိုင်၏ အမြန်နှုန်းကို မပြောင်းပါ။"
+            : "ပုံမှန် Export ဖြစ်သည်။ Scene တစ်ခုချင်းစီ Auto Sync လုပ်ရန် SRT/VTT ကို Import လုပ်ပြီး အပေါ်က ခလုတ်ကို ဖွင့်ပါ။"}
+        </p>
+        {sceneBySceneSync && (!subtitleCues.length || subtitleCues.some(cue => cue.endMs <= cue.startMs)) && <p role="alert" style={{ color: "#ffb86b", fontSize: 11, marginBottom: 0 }}>Auto Sync အသုံးပြုရန် အချိန်တံဆိပ်ပါသော SRT/VTT ကို Import လုပ်ပါ။</p>}
+      </div>
       <label className="cv-field-label">မြန်မာဇာတ်ကြောင်းစာသား</label>
       <textarea className="cv-script-editor" value={narration} onChange={e => { setNarration(e.target.value); setSubtitleCues([]); }} placeholder="ဇာတ်ကြောင်းစာသားကို ဒီမှာထည့်ပါ။" />
       <label className="cv-field-label">သို့မဟုတ် SRT/VTT စာသားကို ဒီမှာ ကူးထည့်ပါ (အများဆုံး ၇၀,၀၀၀ လုံး)</label>
