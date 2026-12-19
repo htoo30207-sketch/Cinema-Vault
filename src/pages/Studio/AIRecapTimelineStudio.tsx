@@ -55,29 +55,36 @@ function splitScript(value: string): SubtitleCue[] {
   const cleaned = cleanNarrationForSubtitles(value);
   const sourceLines = cleaned.split(/\n+/u).map(line => line.trim()).filter(Boolean);
   const texts: string[] = [];
+  const segmenter = new Intl.Segmenter("my", { granularity: "grapheme" });
+  const maxCueGraphemes = 64;
+  const pushSentence = (prefix: string, sentence: string) => {
+    const graphemes = Array.from(segmenter.segment(sentence), part => part.segment);
+    let remaining = [...graphemes];
+    while (remaining.length) {
+      if (remaining.length <= maxCueGraphemes) {
+        const finalText = remaining.join("").trim();
+        if (finalText) texts.push(prefix + finalText);
+        break;
+      }
+      let breakAt = -1;
+      const preferredStart = Math.max(24, maxCueGraphemes - 22);
+      for (let i = maxCueGraphemes; i >= preferredStart; i -= 1) {
+        if (/^[\s၊။၊!?၊]$/u.test(remaining[i - 1])) { breakAt = i; break; }
+      }
+      if (breakAt < 0) breakAt = maxCueGraphemes;
+      const part = remaining.splice(0, breakAt).join("").trim();
+      if (part) texts.push(prefix + part);
+      while (remaining.length && /^[\s၊]$/u.test(remaining[0])) remaining.shift();
+    }
+  };
   for (const sourceLine of sourceLines) {
     const match = sourceLine.match(/^([^:：]{1,40})\s*[:：]\s*(.+)$/u);
     const prefix = match ? match[1].trim() + ": " : "";
     const body = match ? match[2].trim() : sourceLine;
     const sentences = body.split(/(?<=[။!?])\s*/u).map(sentence => sentence.trim()).filter(Boolean);
-    for (const sentence of sentences) {
-      const clauses = sentence.length <= 450 ? [sentence] : sentence.split(/(?<=၊)\s*/u).filter(Boolean);
-      let current = "";
-      for (const clause of clauses) {
-        if ((current + clause).length <= 450) {
-          current += clause;
-          continue;
-        }
-        if (current.trim()) texts.push(prefix + current.trim());
-        current = "";
-        const chars = Array.from(clause);
-        while (chars.length > 450) texts.push(prefix + chars.splice(0, 450).join(""));
-        current = chars.join("");
-      }
-      if (current.trim()) texts.push(prefix + current.trim());
-    }
+    for (const sentence of sentences) pushSentence(prefix, sentence);
   }
-  if (!texts.length || texts.length > 200) return [];
+  if (!texts.length || texts.length > 400) return [];
   return texts.map((text, i) => ({ id: i + 1, startMs: 0, endMs: 0, text }));
 }
 
