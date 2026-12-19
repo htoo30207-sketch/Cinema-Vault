@@ -1412,7 +1412,9 @@ app.post("/api/videos/:videoId/speaker-detection", async (req, res) => {
   if (!video) return res.status(404).json({ error: "Uploaded video not found." });
   try {
     await ensureVideoAvailable(video);
-    const result = await detectSpeakerGenders(video.path);
+    const narrationText = typeof req.body?.narrationText === "string" ? req.body.narrationText.trim() : "";
+    if (!narrationText) return res.status(400).json({ error: "Auto Speaker Detection မလုပ်မီ Storytelling မြန်မာစာသားကို ထည့်ပါ။" });
+    const result = await detectSpeakerGenders(video.path, narrationText);
     return res.json(result);
   } catch (error) {
     return res.status(503).json({ error: error.message || "Auto Speaker Detection မအောင်မြင်ပါ။" });
@@ -1595,6 +1597,13 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
         voice: ["my-MM-ThihaNeural", "my-MM-NilarNeural"].includes(item?.voice) ? item.voice : null,
         confidence: Math.max(0, Math.min(1, Number(item?.confidence) || 0))
       })).filter(item => Number.isFinite(item.startMs) && Number.isFinite(item.endMs) && item.endMs > item.startMs)
+    : [];
+  const autoSpeakerCueVoices = Array.isArray(req.body?.autoSpeakerCueVoices)
+    ? req.body.autoSpeakerCueVoices.slice(0, 200).map(item => ({
+        cueIndex: Number(item?.cueIndex),
+        voice: ["my-MM-ThihaNeural", "my-MM-NilarNeural"].includes(item?.voice) ? item.voice : null,
+        confidence: Math.max(0, Math.min(1, Number(item?.confidence) || 0))
+      })).filter(item => Number.isInteger(item.cueIndex) && item.cueIndex >= 0 && item.voice && item.confidence >= 0.75)
     : [];
   if (autoSpeakerSegments.length && (!["my-MM-ThihaNeural", "my-MM-NilarNeural"].includes(voice))) {
     return res.status(400).json({ error: "Auto Speaker Detection အတွက် Thiha သို့မဟုတ် Nilar ကို Default Voice အဖြစ်ရွေးပါ။" });
@@ -1845,7 +1854,8 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
               .filter(item => item.overlap > 0)
               .sort((a, b) => b.overlap - a.overlap)[0]?.segment.voice
           : null;
-        const cueVoice = autoVoice || resolveSpeakerVoice(cue.speaker, speakerVoiceMap, voice);
+        const matchedCueVoice = autoSpeakerCueVoices.find(item => item.cueIndex === index)?.voice;
+        const cueVoice = matchedCueVoice || autoVoice || resolveSpeakerVoice(cue.speaker, speakerVoiceMap, voice);
         const cueRaw = cueStem + (isGeminiVoice ? ".raw.wav" : ".raw.mp3");
         const cueWav = cueStem + ".wav";
         tempFiles.push(cueRaw, cueWav);
