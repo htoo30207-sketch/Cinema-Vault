@@ -316,8 +316,8 @@ export default function AIRecapTimelineStudio() {
     if (autoSpeakerSegments.length && (!["my-MM-ThihaNeural", "my-MM-NilarNeural"].includes(exportVoice) || voiceTone !== "neutral")) {
       setJobMessage("Auto Speaker အတွက် Thiha သို့မဟုတ် Nilar ကိုရွေးပြီး Voice Tone ကို Neutral ထားပါ။"); return;
     }
-    const stripSpeakerPrefix = (value: string) => value.replace(/^([^:：]{1,40})\\s*[:：]\\s*/gmu, "");
-    const normalized = (s: string) => s.normalize("NFC").replace(/[\\s\\p{P}\\p{S}]/gu, "");
+    const stripSpeakerPrefix = (value: string) => value.replace(/^([^:：]{1,40})\s*[:：]\s*/gmu, "");
+    const normalized = (s: string) => s.normalize("NFC").replace(/[\s\p{P}\p{S}]/gu, "");
     const narrationWords = stripSpeakerPrefix(narration);
     const cueWords = generatedCues.map(cue => stripSpeakerPrefix(cue.text)).join("");
     if (normalized(narrationWords) !== normalized(cueWords)) {
