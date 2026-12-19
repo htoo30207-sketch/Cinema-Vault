@@ -83,8 +83,10 @@ async function transcribeChunk(bytes, filename, apiKey) {
         const timestampCapable = PROVIDER === "Groq" || /whisper-1/i.test(MODEL);
         form.set("response_format", timestampCapable ? "verbose_json" : "json");
         form.set("prompt", prompt);
-        if (timestampCapable) form.append("timestamp_granularities[]", "segment");
-        form.append("timestamp_granularities[]", "word");
+        if (timestampCapable) {
+          form.append("timestamp_granularities[]", "segment");
+          form.append("timestamp_granularities[]", "word");
+        }
         if (PROVIDER === "Groq" && process.env.GROQ_ASR_LANGUAGE) form.set("language", process.env.GROQ_ASR_LANGUAGE);
         if (PROVIDER === "OpenAI" && process.env.OPENAI_ASR_LANGUAGES) {
           const languages = process.env.OPENAI_ASR_LANGUAGES.split(",").map(value => value.trim()).filter(Boolean);
