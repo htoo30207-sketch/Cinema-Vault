@@ -1125,7 +1125,24 @@ app.post("/api/tts", async (req, res) => {
   if (isElevenLabsVoice && !getElevenLabsApiKey()) return res.status(503).json({ error: "ElevenLabs API key မထည့်ရသေးပါ။" });
   if (isGeminiVoice && !process.env.GEMINI_API_KEY) return res.status(503).json({ error: "Gemini API key မထည့်ရသေးပါ။ Railway Variables ထဲက GEMINI_API_KEY ကို စစ်ပါ။" });
 
-  const chunks = splitTtsText(text, isElevenLabsVoice || isGeminiVoice ? 1800 : 4500);
+  let speakerVoiceMap = {};
+  try { speakerVoiceMap = validateSpeakerVoiceMap(req.body?.speakerVoiceMap); }
+  catch (error) { return res.status(400).json({ error: error.message || "Invalid speaker voice mapping." }); }
+  const hasSpeakerVoices = Object.keys(speakerVoiceMap).length > 0;
+  if (hasSpeakerVoices && !["my-MM-ThihaNeural", "my-MM-NilarNeural"].includes(voice)) {
+    return res.status(400).json({ error: "Speaker အလိုက် Thiha/Nilar ပြောင်းရန် Narration Voice ကို Edge TTS (Thiha သို့မဟုတ် Nilar) ရွေးပါ။" });
+  }
+  if (hasSpeakerVoices && tone !== "neutral") {
+    return res.status(400).json({ error: "Speaker အလိုက် Thiha/Nilar အသုံးပြုရာတွင် Voice Tone ကို Neutral ထားပါ။" });
+  }
+  const speakerUnits = hasSpeakerVoices ? text.split(/\\r?\\n/u).map(line => line.trim()).filter(Boolean).map(line => {
+    const cue = parseSpeakerCue(line);
+    if (!cue) throw new Error("Speaker mapping ဖွင့်ထားပါက စာကြောင်းတိုင်းကို ဇာတ်ကောင်နာမည်: စာသား ပုံစံဖြင့် ရေးပါ။");
+    const selectedVoice = speakerVoiceMap[cue.speaker];
+    if (!selectedVoice) throw new Error("ဇာတ်ကောင် " + cue.speaker + " အတွက် Thiha သို့မဟုတ် Nilar အသံ သတ်မှတ်ပေးပါ။");
+    return splitTtsText(cue.text, 4500).map(part => ({ text: part, voice: selectedVoice, speaker: cue.speaker }));
+  }).flat() : [];
+  const chunks = hasSpeakerVoices ? speakerUnits : splitTtsText(text, isElevenLabsVoice || isGeminiVoice ? 1800 : 4500).map(part => ({ text: part, voice }));
   const filename = randomUUID() + ".mp3";
   const outputPath = path.join(OUTPUT_DIR, filename);
   const workDir = path.join(OUTPUT_DIR, randomUUID());
@@ -1153,14 +1170,15 @@ app.post("/api/tts", async (req, res) => {
       mkdirSync(workDir, { recursive: true });
       await updateTtsJob({ stage: "generating", progress: 2 });
       for (let index = 0; index < chunks.length; index++) {
+        const unit = chunks[index];
         const chunkPath = path.join(workDir, "part-" + String(index + 1).padStart(4, "0") + (isGeminiVoice ? ".wav" : ".mp3"));
         if (isGeminiVoice) {
-          await generateGeminiTtsChunk(chunks[index], tone, chunkPath);
+          await generateGeminiTtsChunk(unit.text, tone, chunkPath);
         } else if (isElevenLabsVoice) {
           const response = await fetch("https://api.elevenlabs.io/v1/text-to-dialogue?output_format=mp3_44100_128", {
             method: "POST",
             headers: { "xi-api-key": getElevenLabsApiKey(), "Content-Type": "application/json", Accept: "audio/mpeg" },
-            body: JSON.stringify({ inputs: [{ text: (toneTag ? toneTag + " " : "") + chunks[index], voice_id: voiceId }], model_id: "eleven_v4", language_code: "my" })
+            body: JSON.stringify({ inputs: [{ text: (toneTag ? toneTag + " " : "") + unit.text, voice_id: voiceId }], model_id: "eleven_v4", language_code: "my" })
           });
           if (!response.ok) {
             const body = await response.text();
@@ -1172,12 +1190,12 @@ app.post("/api/tts", async (req, res) => {
           if (!bytes.length || (bytes.subarray(0, 3).toString("ascii") !== "ID3" && !(bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0))) throw new Error("ElevenLabs audio အပိုင်း " + (index + 1) + " မမှန်ကန်ပါ။");
           await writeFile(chunkPath, bytes);
         } else {
-          await generateEdgeTtsChunk(chunks[index], voice, chunkPath);
+          await generateEdgeTtsChunk(unit.text, unit.voice, chunkPath);
           if (!(await stat(chunkPath)).size) throw new Error("Edge TTS audio အပိုင်း " + (index + 1) + " ဗလာဖြစ်နေပါတယ်။");
         }
         chunkPaths.push(chunkPath);
         await updateTtsJob({ completedChunks: index + 1, progress: Math.min(82, 2 + Math.round(((index + 1) / chunks.length) * 80)), stage: "generating" });
-        console.info("[tts] Generated chunk", index + 1, "of", chunks.length);
+        console.info("[tts] Generated chunk", index + 1, "of", chunks.length, "voice", unit.voice, unit.speaker ? "speaker " + unit.speaker : "");
       }
 
       await updateTtsJob({ stage: "joining", progress: 86 });
@@ -1209,7 +1227,7 @@ app.post("/api/tts", async (req, res) => {
       await persistGeneratedAsset(filename, "tts-audio", "audio/mpeg");
       await updateTtsJob({
         status: "completed", stage: "completed", progress: 100,
-        audio: { filename, voice, size: info.size, url: "/media/" + filename, chunks: chunks.length, speed, volume }
+        audio: { filename, voice: hasSpeakerVoices ? "speaker-mixed" : voice, speakerVoices: hasSpeakerVoices ? [...new Set(speakerUnits.map(unit => unit.voice))] : [], size: info.size, url: "/media/" + filename, chunks: chunks.length, speed, volume }
       });
       console.info("[tts] Completed job", job.id, "voice", voice, "chunks", chunks.length, "speed", speed, "volume", volume);
     } catch (error) {
@@ -1220,7 +1238,7 @@ app.post("/api/tts", async (req, res) => {
       const { rm } = await import("node:fs/promises");
       await rm(workDir, { recursive: true, force: true }).catch(() => {});
     }
-  }, "chunked " + voice + " TTS").catch(async error => {
+  }, (hasSpeakerVoices ? "speaker-mixed Thiha/Nilar" : "chunked " + voice) + " TTS").catch(async error => {
     await updateTtsJob({ status: "failed", stage: "failed", error: error.message || "Could not queue voice generation." }).catch(() => {});
   });
 });
