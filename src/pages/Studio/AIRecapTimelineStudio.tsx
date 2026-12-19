@@ -276,8 +276,11 @@ export default function AIRecapTimelineStudio() {
     if (Object.keys(speakerVoiceMap).length && generatedCues.some(cue => !/^([^:：]{1,40})\\s*[:：]\\s*.+$/u.test(cue.text))) {
       setJobMessage("Speaker Mapping ဖွင့်ထားပါက Narration စာကြောင်းတိုင်းကို ဇာတ်ကောင်နာမည်: စာသား ပုံစံဖြင့်ရေးပါ။"); return;
     }
-    const normalized = (s: string) => s.normalize("NFC").replace(/[\s\p{P}\p{S}]/gu, "");
-    if (normalized(narration) !== normalized(generatedCues.map(c => c.text).join(""))) {
+    const stripSpeakerPrefix = (value: string) => value.replace(/^([^:：]{1,40})\\s*[:：]\\s*/gmu, "");
+    const normalized = (s: string) => s.normalize("NFC").replace(/[\\s\\p{P}\\p{S}]/gu, "");
+    const narrationWords = stripSpeakerPrefix(narration);
+    const cueWords = generatedCues.map(cue => stripSpeakerPrefix(cue.text)).join("");
+    if (normalized(narrationWords) !== normalized(cueWords)) {
       setJobMessage("Narration နဲ့ Subtitle စာသား မတူပါ။ စာသားတူညီအောင် ပြင်ပါ။"); return;
     }
     setExported(null); setSubtitleFile(null); setJobStatus("starting"); setJobMessage("");
