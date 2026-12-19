@@ -12,7 +12,13 @@ const timeLabel = (value: number) => {
   return `${Math.floor(n / 60).toString().padStart(2, "0")}:${(n % 60).toFixed(1).padStart(4, "0")}`;
 };
 function splitScript(value: string): SubtitleCue[] {
-  const sentences = value.replace(/\r/g, "").trim().split(/(?<=[။!?])\s*|\n+/u).map(x => x.trim()).filter(Boolean);
+  const sourceLines = value.replace(/\r/g, "").split(/\n+/u).map(line => line.trim()).filter(Boolean);
+  const sentences = sourceLines.flatMap(line => {
+    const match = line.match(/^([^:：]{1,40})\s*[:：]\s*(.+)$/u);
+    const prefix = match ? match[1].trim() + ": " : "";
+    const body = match ? match[2].trim() : line;
+    return body.split(/(?<=[။!?])\s*/u).map(sentence => sentence.trim()).filter(Boolean).map(sentence => prefix + sentence);
+  });
   if (!sentences.length || sentences.length > 200) return [];
   return sentences.map((text, i) => ({ id: i + 1, startMs: 0, endMs: 0, text }));
 }
