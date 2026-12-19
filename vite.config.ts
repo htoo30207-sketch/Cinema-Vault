@@ -9,5 +9,11 @@ export default defineConfig({
     port: 8080,
     strictPort: true,
     allowedHosts: ['.up.railway.app'],
+    proxy: {
+      '/api': { target: 'http://127.0.0.1:10000', changeOrigin: true },
+      '/media': { target: 'http://127.0.0.1:10000', changeOrigin: true },
+      '/source': { target: 'http://127.0.0.1:10000', changeOrigin: true },
+      '/healthz': { target: 'http://127.0.0.1:10000', changeOrigin: true },
+    },
   },
 });
