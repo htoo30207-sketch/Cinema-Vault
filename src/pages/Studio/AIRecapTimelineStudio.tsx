@@ -112,7 +112,6 @@ export default function AIRecapTimelineStudio() {
   const [logoX, setLogoX] = useState(50);
   const [logoY, setLogoY] = useState(12);
   const [narration, setNarration] = useState("");
-  const [proofreadBusy, setProofreadBusy] = useState(false);
   const [voice, setVoice] = useState("my-MM-ThihaNeural");
   const [autoSpeakerSegments, setAutoSpeakerSegments] = useState<Array<{ startMs: number; endMs: number; gender: string; confidence: number; voice: string | null }>>([]);
   const [autoSpeakerCueVoices, setAutoSpeakerCueVoices] = useState<Array<{ cueIndex: number; voice: string; confidence: number }>>([]);
@@ -143,7 +142,7 @@ export default function AIRecapTimelineStudio() {
   const [subtitleOutlineWidth, setSubtitleOutlineWidth] = useState(2);
   const [subtitleShadow, setSubtitleShadow] = useState(1);
   const [subtitleBold, setSubtitleBold] = useState(true);
-  const [subtitleBackgroundEnabled, setSubtitleBackgroundEnabled] = useState(true);
+  const [subtitleBackgroundEnabled, setSubtitleBackgroundEnabled] = useState(false);
   const [subtitleBackgroundColor, setSubtitleBackgroundColor] = useState("#000000");
   const [subtitleBackgroundOpacity, setSubtitleBackgroundOpacity] = useState(65);
   const [aspect, setAspect] = useState("9:16");
@@ -624,22 +623,8 @@ export default function AIRecapTimelineStudio() {
             : "ပုံမှန် Export ဖြစ်သည်။ စာကြောင်းတစ်ကြောင်းချင်းစီ Auto Sync လုပ်ရန် အပေါ်က ခလုတ်ကို ဖွင့်ပါ။"}
         </p>
       </div>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
-        <label className="cv-field-label" style={{ margin: 0 }}>မြန်မာဇာတ်ကြောင်းစာသား</label>
-        <button type="button" style={{ ...button, background: "#267a62", opacity: proofreadBusy ? 0.65 : 1 }} disabled={proofreadBusy || !narration.trim()} onClick={async () => {
-          setProofreadBusy(true); setJobMessage("မြန်မာစာ သတ်ပုံနဲ့ ဝါကျဖွဲ့စည်းပုံကို AI ဖြင့် စစ်ဆေးနေပါတယ်...");
-          try {
-            const response = await fetch("/api/proofread-burmese", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: narration }) });
-            const result = await response.json().catch(() => ({}));
-            if (!response.ok || typeof result.correctedText !== "string" || !result.correctedText.trim()) throw new Error(result.error || "သတ်ပုံစစ်ဆေးမှု မအောင်မြင်ပါ။");
-            setNarration(result.correctedText); setSubtitleCues([]);
-            setJobMessage("မြန်မာစာ သတ်ပုံနှင့် ဝါကျဖွဲ့စည်းပုံ စစ်ဆေးပြီးပါပြီ။ မူရင်းစာသားအစား ပြင်ဆင်ထားသောစာသားကို ထည့်ထားပါတယ်။ Export မလုပ်မီ ပြန်ဖတ်စစ်ဆေးပါ။");
-          } catch (error) { setJobMessage(error instanceof Error ? error.message : "သတ်ပုံစစ်ဆေးမှု မအောင်မြင်ပါ။"); }
-          finally { setProofreadBusy(false); }
-        }}>{proofreadBusy ? "စစ်ဆေးနေသည်..." : "မြန်မာစာ သတ်ပုံစစ်မည်"}</button>
-      </div>
+      <label className="cv-field-label">မြန်မာဇာတ်ကြောင်းစာသား</label>
       <textarea className="cv-script-editor" value={narration} onChange={e => { setNarration(e.target.value); setSubtitleCues([]); }} placeholder="ဇာတ်ကြောင်းစာသားကို ဒီမှာထည့်ပါ။" />
-      <p className="cv-tool-note">သတ်ပုံစစ်ဆေးမှုသည် အဓိပ္ပာယ်နှင့် ဇာတ်လမ်းအချက်အလက်ကို မပြောင်းဘဲ မြန်မာစာလုံးပေါင်း၊ ဝါကျဖွဲ့စည်းပုံနှင့် စာကြောင်းဆက်စပ်မှုကို ပြင်ဆင်ရန် ရည်ရွယ်ထားသည်။ ပြင်ပြီးသောစာသားကို Export မလုပ်မီ ပြန်ဖတ်စစ်ဆေးပါ။</p>
       <label className="cv-field-label">သို့မဟုတ် SRT/VTT စာသားကို ဒီမှာ ကူးထည့်ပါ (အများဆုံး ၇၀,၀၀၀ လုံး)</label>
       <textarea style={{ ...field, minHeight: 130 }} maxLength={70000} value={subtitlePasteText} onChange={e => setSubtitlePasteText(e.target.value)} placeholder="SRT/VTT စာသားကို ဒီမှာ Paste လုပ်ပါ..."/>
       <button style={{ ...button, marginTop: 8 }} type="button" onClick={() => {
