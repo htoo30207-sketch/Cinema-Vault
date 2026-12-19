@@ -497,7 +497,7 @@ export default function AIRecapTimelineStudio() {
           AI Word-level Audio Sync (စကားလုံးအလိုက် အသံညှိခြင်း)
         </label>
         <p className="cv-tool-note" style={{ marginBottom: 0 }}>
-          အသံဖိုင်တစ်ဖိုင်တည်း Upload လုပ်ထားပါက Whisper ရဲ့ စကားလုံးအချိန်မှတ်တမ်းနဲ့ Subtitle ကို တိုက်ဆိုင်ညှိပါမည်။ GROQ_API_KEY သို့မဟုတ် OPENAI_API_KEY လိုအပ်ပြီး Gemini ASR ကို အသုံးပြုနေပါက ပုံမှန် Timing သို့ ပြန်သုံးပါမည်။ စာသားမကိုက်ညီပါက မမှန်ကန်သော Timing ကို အတင်းမသတ်မှတ်ပါ။
+          အသံဖိုင်တစ်ဖိုင်တည်း Upload လုပ်ထားပါက Whisper ရဲ့ စကားလုံးအချိန်မှတ်တမ်းနဲ့ Subtitle ကို တိုက်ဆိုင်ညှိပါမည်။ GROQ_API_KEY (Whisper) သို့မဟုတ် OPENAI_API_KEY နှင့် OPENAI_ASR_MODEL=whisper-1 လိုအပ်ပါသည်။ Gemini ASR ကို အသုံးပြုနေပါက ပုံမှန် Timing သို့ ပြန်သုံးပါမည်။ စာသားမကိုက်ညီပါက မမှန်ကန်သော Timing ကို အတင်းမသတ်မှတ်ပါ။
         </p>
         <p className="cv-tool-note" style={{ marginBottom: 0 }}>
           {sceneBySceneSync
