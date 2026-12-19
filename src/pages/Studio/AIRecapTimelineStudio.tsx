@@ -44,7 +44,8 @@ export default function AIRecapTimelineStudio() {
   const [logoY, setLogoY] = useState(12);
   const [narration, setNarration] = useState("");
   const [voice, setVoice] = useState("my-MM-ThihaNeural");
-  const [speakerVoiceText, setSpeakerVoiceText] = useState("");
+  const [autoSpeakerSegments, setAutoSpeakerSegments] = useState<Array<{ startMs: number; endMs: number; gender: string; confidence: number; voice: string | null }>>([]);
+  const [speakerDetectionBusy, setSpeakerDetectionBusy] = useState(false);
   const [myVoice1Id, setMyVoice1Id] = useState("IKne3meq5aSn9XLyUdCD");
   const [myVoice2Id, setMyVoice2Id] = useState("iP95p4xoKVk53GoZ742B");
   const [customVoiceId, setCustomVoiceId] = useState("");
@@ -253,6 +254,35 @@ export default function AIRecapTimelineStudio() {
     window.addEventListener("pointercancel", stop);
   }
 
+  async function detectSpeakersAutomatically() {
+    if (!video) { setJobMessage("အရင်ဆုံး မူရင်းဗီဒီယိုကို Upload လုပ်ပါ။"); return; }
+    const timed = generatedCues.length > 0 && generatedCues.every(cue =>
+      Number.isFinite(cue.startMs) && Number.isFinite(cue.endMs) && cue.endMs > cue.startMs
+    );
+    if (!timed) {
+      setJobMessage("Auto ခွဲရန် မူရင်းဗီဒီယိုအချိန်နဲ့ ကိုက်ညီတဲ့ SRT/VTT Subtitle ကို Import လုပ်ပါ။");
+      return;
+    }
+    setSpeakerDetectionBusy(true);
+    setJobMessage("မူရင်းဗီဒီယိုအသံကို AI ဖြင့် အမျိုးသား/အမျိုးသမီး အသံခွဲခြားနေပါတယ်။");
+    try {
+      const response = await fetch(`/api/videos/${video.id}/speaker-detection`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Speaker Detection မအောင်မြင်ပါ။");
+      const segments = Array.isArray(result.segments) ? result.segments : [];
+      if (!segments.length) throw new Error("စကားပြောသူအသံကို မခွဲခြားနိုင်ပါ။ မူရင်းဗီဒီယိုအသံကို စစ်ပါ။");
+      setAutoSpeakerSegments(segments);
+      const male = segments.filter((item: any) => item.voice === "my-MM-ThihaNeural").length;
+      const female = segments.filter((item: any) => item.voice === "my-MM-NilarNeural").length;
+      setJobMessage(`Auto ခွဲခြားပြီးပါပြီ။ အမျိုးသားအသံ ${male} ပိုင်း၊ အမျိုးသမီးအသံ ${female} ပိုင်း။ မသေချာသောအသံများကို Default Voice သုံးပါမယ်။`);
+    } catch (error) {
+      setAutoSpeakerSegments([]);
+      setJobMessage(error instanceof Error ? error.message : "Speaker Detection မအောင်မြင်ပါ။");
+    } finally {
+      setSpeakerDetectionBusy(false);
+    }
+  }
+
   async function exportProject() {
     if (!video) return;
     const selectedElevenLabsId = voice === "elevenlabs:myvoice1" ? myVoice1Id : voice === "elevenlabs:myvoice2" ? myVoice2Id : voice === "elevenlabs:custom" ? customVoiceId : "";
@@ -260,21 +290,8 @@ export default function AIRecapTimelineStudio() {
     if (!narration.trim()) { setJobMessage("မြန်မာဇာတ်ကြောင်းစာသား ထည့်ပါ။"); return; }
     if (!generatedCues.length) { setJobMessage("စာကြောင်း ၂၀၀ အထိသာ Export လုပ်နိုင်ပါတယ်။"); return; }
     const speakerVoiceMap: Record<string, string> = {};
-    for (const line of speakerVoiceText.split(/\\r?\\n/u)) {
-      const separator = line.indexOf("=");
-      if (separator < 1) continue;
-      const speaker = line.slice(0, separator).trim();
-      const selected = line.slice(separator + 1).trim().toLowerCase();
-      if (speaker && (selected === "thiha" || selected === "nilar")) speakerVoiceMap[speaker] = selected === "thiha" ? "my-MM-ThihaNeural" : "my-MM-NilarNeural";
-    }
-    if (speakerVoiceText.trim() && Object.keys(speakerVoiceMap).length !== speakerVoiceText.split(/\\r?\\n/u).filter(line => line.trim()).length) {
-      setJobMessage("Speaker Mapping ကို ဇာတ်ကောင်နာမည် = Thiha သို့မဟုတ် Nilar ပုံစံဖြင့်ရေးပါ။"); return;
-    }
-    if (Object.keys(speakerVoiceMap).length && (!["my-MM-ThihaNeural", "my-MM-NilarNeural"].includes(voice) || voiceTone !== "neutral")) {
-      setJobMessage("Speaker အလိုက် Thiha/Nilar ပြောင်းရန် Thiha သို့မဟုတ် Nilar ကိုရွေးပြီး Voice Tone ကို Neutral ထားပါ။"); return;
-    }
-    if (Object.keys(speakerVoiceMap).length && generatedCues.some(cue => !/^([^:：]{1,40})\\s*[:：]\\s*.+$/u.test(cue.text))) {
-      setJobMessage("Speaker Mapping ဖွင့်ထားပါက Narration စာကြောင်းတိုင်းကို ဇာတ်ကောင်နာမည်: စာသား ပုံစံဖြင့်ရေးပါ။"); return;
+    if (autoSpeakerSegments.length && (!["my-MM-ThihaNeural", "my-MM-NilarNeural"].includes(voice) || voiceTone !== "neutral")) {
+      setJobMessage("Auto Speaker အတွက် Thiha သို့မဟုတ် Nilar ကိုရွေးပြီး Voice Tone ကို Neutral ထားပါ။"); return;
     }
     const stripSpeakerPrefix = (value: string) => value.replace(/^([^:：]{1,40})\\s*[:：]\\s*/gmu, "");
     const normalized = (s: string) => s.normalize("NFC").replace(/[\\s\\p{P}\\p{S}]/gu, "");
@@ -306,7 +323,7 @@ export default function AIRecapTimelineStudio() {
           // derives source intervals from narration sentence weights and measured TTS durations.
           autoSceneSync: sceneBySceneSync,
           subtitles: generatedCues.map(cue => ({ ...cue, startMs: sceneBySceneSync ? cue.startMs : 0, endMs: sceneBySceneSync ? cue.endMs : 0 })),
-          voice, voiceId: voice === "elevenlabs:myvoice1" ? myVoice1Id : voice === "elevenlabs:myvoice2" ? myVoice2Id : voice === "elevenlabs:custom" ? customVoiceId : "", speakerVoiceMap, voiceTone, speed, volume, sourceAudioVolume, audioAssetIds, audioAssetTracks: audioTrackSettings.map(item => ({ startSeconds: item.startSeconds.trim() === "" ? null : Number(item.startSeconds), volume: item.volume, kind: item.kind })), logoAssetId,
+          voice, voiceId: voice === "elevenlabs:myvoice1" ? myVoice1Id : voice === "elevenlabs:myvoice2" ? myVoice2Id : voice === "elevenlabs:custom" ? customVoiceId : "", speakerVoiceMap, autoSpeakerSegments, voiceTone, speed, volume, sourceAudioVolume, audioAssetIds, audioAssetTracks: audioTrackSettings.map(item => ({ startSeconds: item.startSeconds.trim() === "" ? null : Number(item.startSeconds), volume: item.volume, kind: item.kind })), logoAssetId,
           logoWidth, logoX, logoY, aspectRatio: aspect, outputSize: Number(resolution),
           subtitleFontSize: subtitleSize, subtitleSizeLevel, subtitleEnabled, subtitlePosition: subtitleY, subtitlePreviewWidth: previewRef.current?.getBoundingClientRect().width || 560,
           watermark, watermarkSize, watermarkX, watermarkY, blurMasks: blurMasks.map(({ x, y, width, height }) => ({ x, y, width, height }))
@@ -421,10 +438,13 @@ export default function AIRecapTimelineStudio() {
       }}/></label>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(150px,1fr))", gap: 12, marginTop: 14 }}>
         <label className="cv-field-label">Narration Voice<select style={field} value={voice} onChange={e => setVoice(e.target.value)}><option value="my-MM-ThihaNeural">Thiha · Myanmar</option><option value="my-MM-NilarNeural">Nilar · Myanmar</option><option value="it-IT-GiuseppeMultilingualNeural">Giuseppe · Multilingual</option><option value="gemini:charon">Gemini Charon</option><option value="elevenlabs:myvoice1">ElevenLabs · My Voice 1</option><option value="elevenlabs:myvoice2">ElevenLabs · My Voice 2</option><option value="elevenlabs:custom">ElevenLabs · Custom Voice ID</option></select></label>
-        <label className="cv-field-label">Speaker Voice Mapping · ဇာတ်ကောင်အလိုက် Thiha/Nilar အသံ
-        <textarea style={{ ...field, minHeight: 84, marginTop: 7 }} rows={3} value={speakerVoiceText} onChange={e => setSpeakerVoiceText(e.target.value)} placeholder={"ကျော် = Thiha\\nမေ = Nilar"} />
-        <small style={{ color: "#999cab" }}>Narration ကို ကျော်: စာသား၊ မေ: စာသား ပုံစံဖြင့်ရေးပါ။ Export လုပ်ရာတွင် Speaker တစ်ယောက်ချင်းစီ၏ အသံကို သီးခြားထုတ်ပြီး အစဉ်လိုက် ပေါင်းစပ်မည်။ Mapping မထည့်လျှင် ရွေးထားသော အသံတစ်မျိုးတည်းကို သုံးမည်။</small>
-      </label>
+        <div className="cv-field-label">Auto Speaker Detection · အသံအလိုအလျောက်ခွဲခြားခြင်း
+        <button style={{ ...button, marginTop: 7, width: "100%" }} type="button" onClick={detectSpeakersAutomatically} disabled={!video || speakerDetectionBusy}>
+          {speakerDetectionBusy ? "အသံခွဲခြားနေသည်…" : "မူရင်းဗီဒီယိုအသံကို Auto Detect လုပ်မည်"}
+        </button>
+        <small style={{ color: "#999cab" }}>မူရင်းဗီဒီယိုအသံကို စစ်ပြီး အမျိုးသားအသံကို Thiha၊ အမျိုးသမီးအသံကို Nilar အဖြစ် အချိန်အလိုက် ချိတ်ပေးမည်။ အချိန်တံဆိပ်ပါသော မူရင်း SRT/VTT ကို Import လုပ်ထားရန်လိုသည်။ မသေချာသောအသံကို Default Voice သုံးမည်။</small>
+        {autoSpeakerSegments.length > 0 && <small style={{ display: "block", color: "#7bd6a5", marginTop: 6 }}>Auto Detect ပြီးပါပြီ · {autoSpeakerSegments.length} အသံအပိုင်း</small>}
+      </div>
       <label className="cv-field-label">Voice Tone<select style={field} value={voiceTone} onChange={e => setVoiceTone(e.target.value)}><option value="neutral">Normal</option><option value="happy">Happy · ပျော်ရွှင်သံ</option><option value="sad">Sad · ဝမ်းနည်းသံ</option><option value="angry">Angry · ဒေါသသံ</option><option value="fearful">Fearful · ကြောက်ရွံ့သံ</option><option value="excited">Excited · စိတ်လှုပ်ရှားသံ</option><option value="surprised">Surprised · အံ့ဩသံ</option><option value="serious">Serious · လေးနက်သံ</option><option value="deep">Deep · အသံနက်</option><option value="calm">Calm · အေးဆေးသံ</option><option value="whispering">Whispering · တိုးတိုးသံ</option><option value="crying">Crying · ငိုသံ</option><option value="suspenseful">Suspenseful · သည်းထိတ်ရင်ဖိုသံ</option><option value="mysterious">Mysterious · လျှို့ဝှက်ဆန်းကြယ်သံ</option><option value="confident">Confident · ယုံကြည်မှုရှိသံ</option><option value="sarcastic">Sarcastic · သရော်သံ</option><option value="romantic">Romantic · နူးညံ့ကြင်နာသံ</option><option value="disgusted">Disgusted · ရွံရှာသံ</option><option value="urgent">Urgent · အရေးတကြီးသံ</option><option value="dramatic">Dramatic · ဇာတ်လမ်းဆန်သံ</option></select></label>
         <label className="cv-field-label">Voice Speed · {speed.toFixed(2)}×<input style={field} type="range" min="0.75" max="1.25" step="0.05" value={speed} onChange={e => setSpeed(Number(e.target.value))}/></label>
         <label className="cv-field-label">Voice Volume · {Math.round(volume * 100)}%<input style={field} type="range" min="0.5" max="1.5" step="0.05" value={volume} onChange={e => setVolume(Number(e.target.value))}/></label>
