@@ -587,6 +587,13 @@ export default function StudioPage() {
     if (speakerEntries.length && (!["my-MM-ThihaNeural", "my-MM-NilarNeural"].includes(ttsVoice) || ttsTone !== "neutral")) { setTtsMessage("Speaker အလိုက် Thiha/Nilar ပြောင်းရန် Thiha သို့မဟုတ် Nilar ကိုရွေးပြီး Voice Tone ကို Neutral ထားပါ။"); return; }
     if (speakerEntries.some(line => !/^[^=]{1,40}\\s*=\\s*(thiha|nilar)$/iu.test(line))) { setTtsMessage("Speaker Mapping ကို ဇာတ်ကောင်နာမည် = Thiha သို့မဟုတ် Nilar ပုံစံဖြင့် တစ်ကြောင်းစီရေးပါ။"); return; }
     if (speakerEntries.length && script.split(/\\r?\\n/u).map(line => line.trim()).filter(Boolean).some(line => !/^[^:：]{1,40}\\s*[:：]\\s*.+$/u.test(line))) { setTtsMessage("Speaker Mapping ဖွင့်ထားပါက Script စာကြောင်းတိုင်းကို ဇာတ်ကောင်နာမည်: စာသား ပုံစံဖြင့်ရေးပါ။"); return; }
+    const speakerVoiceMap: Record<string, string> = {};
+    for (const line of speakerEntries) {
+      const separator = line.indexOf("=");
+      const speaker = line.slice(0, separator).trim();
+      const selected = line.slice(separator + 1).trim().toLowerCase();
+      speakerVoiceMap[speaker] = selected === "thiha" ? "my-MM-ThihaNeural" : "my-MM-NilarNeural";
+    }
     setTtsGenerating(true); setTtsProgress(0); setTtsStage("starting"); setTtsMessage(""); setTtsUrl(""); setTtsImportedFileName("");
     try {
       const response = await fetch("/api/tts", {
@@ -594,7 +601,7 @@ export default function StudioPage() {
         body: JSON.stringify({
           text: script.trim(),
           voice: ttsVoice === "elevenlabs:custom" ? "elevenlabs:" + elevenLabsVoiceId.trim() : ttsVoice,
-          speakerVoiceMap: Object.fromEntries(speakerVoiceText.split(/\\r?\\n/u).map(line => { const separator = line.indexOf("="); if (separator < 1) return null; const speaker = line.slice(0, separator).trim(); const selected = line.slice(separator + 1).trim().toLowerCase(); return speaker && (selected === "thiha" || selected === "nilar") ? [speaker, selected === "thiha" ? "my-MM-ThihaNeural" : "my-MM-NilarNeural"] : null; }).filter(Boolean)),
+          speakerVoiceMap,
           tone: ttsTone,
           speed: ttsSpeed,
           volume: ttsVolume
