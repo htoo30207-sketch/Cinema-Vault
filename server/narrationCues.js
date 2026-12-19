@@ -4,7 +4,7 @@ export function splitNarrationIntoCues(source) {
   const sourceLines = normalized.split(/\n+/u).map(line => line.trim()).filter(Boolean);
   const cues = [];
   const segmenter = new Intl.Segmenter("my", { granularity: "grapheme" });
-  const maxGraphemes = 76;
+  const maxGraphemes = 42;
   for (const sourceLine of sourceLines) {
     const speakerMatch = sourceLine.match(/^([^:：]{1,40})\s*[:：]\s*(.+)$/u);
     const prefix = speakerMatch ? speakerMatch[1].trim() + ": " : "";
@@ -19,7 +19,7 @@ export function splitNarrationIntoCues(source) {
           break;
         }
         let breakAt = -1;
-        const minBreak = Math.max(32, maxGraphemes - 24);
+        const minBreak = Math.max(22, maxGraphemes - 14);
         for (let i = maxGraphemes; i >= minBreak; i -= 1) {
           if (/^[\s၊။!?]$/u.test(remaining[i - 1])) { breakAt = i; break; }
         }
