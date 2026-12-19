@@ -22,3 +22,10 @@ test("clamps invalid and out-of-range font sizes", () => {
   assert.equal(getSubtitleFontSize(80, "1L"), 42);
   assert.equal(getSubtitleFontSize(Number.NaN, "1L"), 22);
 });
+
+test("subtitle font selection defaults to Noto Sans Myanmar and allows Padauk", () => {
+  assert.equal(getSubtitleFontFamily(), "Noto Sans Myanmar");
+  assert.equal(getSubtitleFontFamily("Noto Sans Myanmar"), "Noto Sans Myanmar");
+  assert.equal(getSubtitleFontFamily("Padauk"), "Padauk");
+  assert.equal(getSubtitleFontFamily("unknown"), "Noto Sans Myanmar");
+});
