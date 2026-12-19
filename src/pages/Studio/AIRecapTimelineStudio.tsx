@@ -331,12 +331,12 @@ export default function AIRecapTimelineStudio() {
     if (autoSpeakerSegments.length && (!["my-MM-ThihaNeural", "my-MM-NilarNeural"].includes(exportVoice) || voiceTone !== "neutral")) {
       setJobMessage("Auto Speaker အတွက် Thiha သို့မဟုတ် Nilar ကိုရွေးပြီး Voice Tone ကို Neutral ထားပါ။"); return;
     }
-    const stripSpeakerPrefix = (value: string) => value.replace(/^([^:：]{1,40})\s*[:：]\s*/gmu, "");
-    const normalized = (s: string) => s.normalize("NFC").replace(/[\s\p{P}\p{S}]/gu, "");
-    const narrationWords = stripSpeakerPrefix(narration);
-    const cueWords = generatedCues.map(cue => stripSpeakerPrefix(cue.text)).join("");
-    if (normalized(narrationWords) !== normalized(cueWords)) {
-      setJobMessage("Narration နဲ့ Subtitle စာသား မတူပါ။ စာသားတူညီအောင် ပြင်ပါ။"); return;
+    // Subtitle wording is generated from narration above, so a second
+    // client-side text-equality gate is both redundant and prone to false
+    // negatives when punctuation, speaker labels, or line breaks differ.
+    // The server independently rebuilds canonical subtitle text from narration.
+    if (!generatedCues.length) {
+      setJobMessage("Narration စာသားကို Subtitle အဖြစ် ခွဲမရပါ။ စာကြောင်း ၂၀၀ ထက်မပိုအောင် ပြင်ပါ။"); return;
     }
     setExported(null); setSubtitleFile(null); setJobStatus("starting"); setJobMessage("");
     try {
