@@ -64,7 +64,7 @@ export function evaluateOpenAITranscript(text, startMs, endMs) {
   };
 }
 
-async function transcribeChunk(bytes, filename, apiKey, provider = provider, model = model, apiUrl = apiUrl) {
+async function transcribeChunk(bytes, filename, apiKey, provider = PROVIDER, model = MODEL, apiUrl = API_URL) {
   let lastError;
   const prompt = "Transcribe all clearly audible speech in this audio exactly in its original language and writing system. The audio may contain one or more languages. Preserve names, numbers, titles, repeated words, and wording. Do not translate, summarize, explain, infer missing words, or add sound descriptions. Do not silently omit any clearly audible spoken phrase. If a short span is genuinely unintelligible, do not guess its words. Return the transcript with timestamps when the selected response format supports them.";
   for (let attempt = 1; attempt <= 5; attempt += 1) {
