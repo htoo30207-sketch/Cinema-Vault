@@ -13,6 +13,7 @@ import { buildAudioTrackTimeline } from "./server/audioTimeline.js";
 import { parseSpeakerCue, resolveSpeakerVoice, stripSpeakerLabels, validateSpeakerVoiceMap } from "./server/speakerVoice.js";
 import { buildSubtitleTimingsFromAudioTracks } from "./server/subtitleTiming.js";
 import { getVideoStretchPolicy, isAcceptablePerSceneVideoTiming, assertAudioFitsVideo } from "./server/videoSyncPolicy.js";
+import { normalizeBurmeseSubtitleText, getSubtitleFontSize } from "./server/burmeseSubtitle.js";
 
 const app = express();
 const PORT = Number(process.env.PORT || 10000);
@@ -1537,7 +1538,7 @@ function splitNarrationIntoCues(source) {
 app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   const video = videos.get(req.params.videoId);
   if (!video) return res.status(404).json({ error: "Uploaded video not found." });
-  const narrationText = typeof req.body?.narrationText === "string" ? req.body.narrationText.trim() : "";
+  const narrationText = typeof req.body?.narrationText === "string" ? normalizeBurmeseSubtitleText(req.body.narrationText).trim() : "";
   const requested = Array.isArray(req.body?.segments) && req.body.segments.length
     ? req.body.segments
     : [{ start: 0, end: video.duration }];
@@ -1576,7 +1577,9 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   const sourceAudioVolume = 0;
   const aspectRatio = ["9:16", "16:9", "1:1"].includes(req.body?.aspectRatio) ? req.body.aspectRatio : "9:16";
   const outputSize = Number(req.body?.outputSize ?? 720);
-  const subtitleFontSize = Math.max(14, Math.min(42, Math.round(Number(req.body?.subtitleFontSize ?? 22))));
+  const subtitleSizeLevel = req.body?.subtitleSizeLevel === "2L" ? "2L" : "1L";
+  const subtitleEnabled = req.body?.subtitleEnabled !== false;
+  const subtitleFontSize = getSubtitleFontSize(req.body?.subtitleFontSize ?? 22, subtitleSizeLevel);
   const subtitlePosition = Math.max(2, Math.min(40, Number(req.body?.subtitlePosition ?? 8)));
   const subtitlePreviewWidth = Math.max(120, Math.min(2000, Number(req.body?.subtitlePreviewWidth ?? 560)));
   const watermark = typeof req.body?.watermark === "string" ? req.body.watermark.slice(0, 80).trim() : "";
@@ -1613,7 +1616,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   }
   if (!Array.isArray(cues) || cues.length < 1 || cues.length > 200) return res.status(400).json({ error: "The full narration could not be split into 1–200 speech lines. Shorten the script or split it into complete sentences." });
   const subtitles = cues.map((cue, index) => {
-    const rawText = typeof cue?.text === "string" ? cue.text.replace(/\r?\n/g, " ").trim() : "";
+    const rawText = typeof cue?.text === "string" ? normalizeBurmeseSubtitleText(cue.text).replace(/\r?\n/g, " ").trim() : "";
     const parsedSpeaker = parseSpeakerCue(rawText);
     return {
       id: index + 1,
@@ -1967,7 +1970,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       return hours + ":" + minutes + ":" + seconds + "," + millis;
     };
     const srt = alignedSubtitles.map((cue, index) =>
-      (index + 1) + "\n" + stamp(cue.startMs) + " --> " + stamp(cue.endMs) + "\n" + cue.text
+      (index + 1) + "\n" + stamp(cue.startMs) + " --> " + stamp(cue.endMs) + "\n" + normalizeBurmeseSubtitleText(cue.text)
     ).join("\n\n") + "\n";
     await writeFile(subtitlePath, "\uFEFF" + srt, "utf8");
     tempFiles.push(subtitlePath);
@@ -2006,7 +2009,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       const fraction = (centiseconds % 100).toString().padStart(2, "0");
       return hours + ":" + minutes + ":" + seconds + "." + fraction;
     };
-    const escapeAssText = value => String(value || "").normalize("NFC").replace(/\\/g, "\\\\").replace(/{/g, "\\{").replace(/}/g, "\\}").replace(/\r?\n/g, "\\N");
+    const escapeAssText = value => normalizeBurmeseSubtitleText(value).replace(/\\/g, "\\\\").replace(/{/g, "\\{").replace(/}/g, "\\}").replace(/\r?\n/g, "\\N");
     const assFontSize = Math.max(12, Math.round(subtitleFontSize * outputWidth / subtitlePreviewWidth));
     const subtitleCenterY = Math.round(outputHeight * (1 - subtitlePosition / 100));
     const horizontalMargin = Math.round(outputWidth * 0.05);
@@ -2075,7 +2078,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     if (watermark) designVideoFilters.push("drawtext=text='" + safeWatermark + "':fontsize=" + watermarkSize + ":fontcolor=white:borderw=2:bordercolor=black@0.65:x=(w-text_w)*" + (watermarkX / 100).toFixed(3) + ":y=" + watermarkYExpression);
     const baseVideoFilter = joinFilterChain(baseVideoFilters);
     const overlayDesign = joinFilterChain(designVideoFilters);
-    console.info("[recap-export] Muxing full narration with blur masks and subtitles", jobId, "duration", narrationDuration, "masks", blurMasks.length);
+    console.info("[recap-export] Muxing full narration with blur masks and subtitles", jobId, "duration", narrationDuration, "masks", blurMasks.length, "subtitle mode", subtitleEnabled ? subtitleSizeLevel : "OFF");
     const finalArgs = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-filter_complex_threads", "0", "-threads", "0", "-i", joinedPath, "-i", narrationPath];
     if (logoAsset) finalArgs.push("-i", logoAsset.path);
     let nextAudioInputIndex = logoAsset ? 3 : 2;
@@ -2111,7 +2114,8 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       filterParts.push("[2:v]scale=" + Math.round(outputWidth * logoWidth / 100) + ":-1[logo]");
       filterParts.push("[subbed][logo]overlay=x=W*" + (logoX / 100).toFixed(3) + ":y=H*" + (logoY / 100).toFixed(3) + ":format=auto[designed]");
     } else filterParts.push("[subbed]null[designed]");
-    filterParts.push("[designed]" + subtitleFilter + "[vout]");
+    if (subtitleEnabled) filterParts.push("[designed]" + subtitleFilter + "[vout]");
+    else filterParts.push("[designed]null[vout]");
     const sourceAudioProbe = await run("ffprobe", [
       "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=index", "-of", "json", joinedPath
     ]);
