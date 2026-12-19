@@ -45,7 +45,7 @@ export default function AIRecapTimelineStudio() {
   const [volume, setVolume] = useState(1);
   const [sourceAudioVolume, setSourceAudioVolume] = useState(0.18);
   const [subtitleCues, setSubtitleCues] = useState<SubtitleCue[]>([]);
-  const [sceneBySceneSync, setSceneBySceneSync] = useState(false);
+  const [sceneBySceneSync, setSceneBySceneSync] = useState(true);
   const [subtitlePasteText, setSubtitlePasteText] = useState("");
   const [subtitleSize, setSubtitleSize] = useState(22);
   const [subtitleY, setSubtitleY] = useState(8);
@@ -233,10 +233,6 @@ export default function AIRecapTimelineStudio() {
 
   async function exportProject() {
     if (!video) return;
-    if (sceneBySceneSync && (!subtitleCues.length || subtitleCues.some(cue => cue.endMs <= cue.startMs))) {
-      setJobMessage("Scene တစ်ခုချင်းစီ Auto Sync အတွက် အချိန်တံဆိပ်ပါသော SRT/VTT ကို အရင် Import လုပ်ပါ။");
-      return;
-    }
     const selectedElevenLabsId = voice === "elevenlabs:myvoice1" ? myVoice1Id : voice === "elevenlabs:myvoice2" ? myVoice2Id : voice === "elevenlabs:custom" ? customVoiceId : "";
     if (voice.startsWith("elevenlabs:") && !/^[A-Za-z0-9_-]{8,64}$/.test(selectedElevenLabsId)) { setJobMessage("ရွေးထားသော ElevenLabs Voice အတွက် မှန်ကန်သည့် Voice ID ထည့်ပါ။"); return; }
     if (!narration.trim()) { setJobMessage("မြန်မာဇာတ်ကြောင်းစာသား ထည့်ပါ။"); return; }
@@ -264,8 +260,9 @@ export default function AIRecapTimelineStudio() {
         body: JSON.stringify({
           segments: [{ start: 0, end: video.duration }],
           narrationText: narration.trim(),
-          // Default mode rebuilds subtitle timing from generated voice duration.
-          // Scene-by-scene sync is opt-in and preserves imported SRT/VTT timestamps as source-scene boundaries.
+          // Scene sync uses imported timestamps when present; otherwise the backend
+          // derives source intervals from narration sentence weights and measured TTS durations.
+          autoSceneSync: sceneBySceneSync,
           subtitles: generatedCues.map(cue => ({ ...cue, startMs: sceneBySceneSync ? cue.startMs : 0, endMs: sceneBySceneSync ? cue.endMs : 0 })),
           voice, voiceId: voice === "elevenlabs:myvoice1" ? myVoice1Id : voice === "elevenlabs:myvoice2" ? myVoice2Id : voice === "elevenlabs:custom" ? customVoiceId : "", voiceTone, speed, volume, sourceAudioVolume, audioAssetIds, audioAssetTracks: audioTrackSettings.map(item => ({ startSeconds: item.startSeconds.trim() === "" ? null : Number(item.startSeconds), volume: item.volume, kind: item.kind })), logoAssetId,
           logoWidth, logoX, logoY, aspectRatio: aspect, outputSize: Number(resolution),
@@ -325,10 +322,9 @@ export default function AIRecapTimelineStudio() {
         </label>
         <p className="cv-tool-note" style={{ marginBottom: 0 }}>
           {sceneBySceneSync
-            ? "SRT/VTT အချိန်တံဆိပ်များကို Scene အစ/အဆုံးအဖြစ် အသုံးပြုပြီး အသံကြာချိန်နှင့် ကိုက်ညီအောင် Video Scene တစ်ခုချင်းစီ၏ အချိန်ကို ပြန်ညှိပါမည်။ အသံဖိုင်၏ အမြန်နှုန်းကို မပြောင်းပါ။"
-            : "ပုံမှန် Export ဖြစ်သည်။ Scene တစ်ခုချင်းစီ Auto Sync လုပ်ရန် SRT/VTT ကို Import လုပ်ပြီး အပေါ်က ခလုတ်ကို ဖွင့်ပါ။"}
+            ? "မြန်မာဇာတ်ကြောင်းစာသားကို စာကြောင်းအလိုက် TTS အသံထုတ်ပြီး အသံတစ်ကြောင်းချင်းစီရဲ့ တကယ့်ကြာချိန်ကို တိုင်းတာပါမည်။ အဲဒီအချိန်နဲ့ ကိုက်ညီအောင် ဗီဒီယိုအပိုင်းတစ်ခုချင်းစီကို ပြန်ညှိပါမည်။ SRT/VTT မလိုပါ၊ အသံအမြန်နှုန်းကိုလည်း Sync အတွက် မပြောင်းပါ။"
+            : "ပုံမှန် Export ဖြစ်သည်။ စာကြောင်းတစ်ကြောင်းချင်းစီ Auto Sync လုပ်ရန် အပေါ်က ခလုတ်ကို ဖွင့်ပါ။"}
         </p>
-        {sceneBySceneSync && (!subtitleCues.length || subtitleCues.some(cue => cue.endMs <= cue.startMs)) && <p role="alert" style={{ color: "#ffb86b", fontSize: 11, marginBottom: 0 }}>Auto Sync အသုံးပြုရန် အချိန်တံဆိပ်ပါသော SRT/VTT ကို Import လုပ်ပါ။</p>}
       </div>
       <label className="cv-field-label">မြန်မာဇာတ်ကြောင်းစာသား</label>
       <textarea className="cv-script-editor" value={narration} onChange={e => { setNarration(e.target.value); setSubtitleCues([]); }} placeholder="ဇာတ်ကြောင်းစာသားကို ဒီမှာထည့်ပါ။" />

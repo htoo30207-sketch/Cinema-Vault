@@ -1540,6 +1540,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     ? req.body.segments
     : [{ start: 0, end: video.duration }];
   const suppliedCues = req.body?.subtitles;
+  const autoSceneSync = req.body?.autoSceneSync === true;
   const voiceTone = typeof req.body?.voiceTone === "string" ? req.body.voiceTone : "neutral";
   const audioAssetIds = Array.isArray(req.body?.audioAssetIds) ? req.body.audioAssetIds.slice(0, 10) : [];
   const audioAssets = audioAssetIds.map(id => recapAssets.get(id));
@@ -1828,7 +1829,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
         throw new Error("Background music must start before the end of the video or narration timeline.");
       }
     }
-    const outputDuration = Math.max(totalDuration, narrationDuration, soundEffectEndSeconds);
+    const outputDuration = Math.max(autoSceneSync && !hasTimedSubtitleCues ? narrationDuration : totalDuration, narrationDuration, soundEffectEndSeconds);
     if (outputDuration > 3600) throw new Error("Final video and audio timeline cannot exceed 60 minutes.");
     if (hasTimedSubtitleCues && narrationDuration > totalDuration + 0.05) {
       throw new Error("SRT အချိန်နဲ့ အသံဖိုင်အရှည်က ဗီဒီယိုအချိန်ထက် ကျော်နေပါတယ်။ SRT အချိန်ကို ပြန်ချိန်ပြီး Export လုပ်ပါ။");
@@ -1845,16 +1846,34 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     // exactly one measured audio track per subtitle cue. Retain the legacy path
     // for multi-cue audio tracks and when source audio is intentionally retained.
     let perSceneVideoTimingFilter = null;
-    if (hasTimedSubtitleCues && (!narrationAudioAssets.length || perCueAudioTracks) && sourceAudioVolume <= 0 &&
+    if ((hasTimedSubtitleCues || autoSceneSync) && (!narrationAudioAssets.length || perCueAudioTracks) && sourceAudioVolume <= 0 &&
         alignedSubtitles.length === subtitles.length) {
       const timingPoints = [{ source: 0, target: 0 }];
-      for (let index = 0; index < subtitles.length; index += 1) {
-        timingPoints.push(
-          { source: subtitles[index].startMs / 1000, target: alignedSubtitles[index].startMs / 1000 },
-          { source: subtitles[index].endMs / 1000, target: alignedSubtitles[index].endMs / 1000 }
-        );
+      if (hasTimedSubtitleCues) {
+        for (let index = 0; index < subtitles.length; index += 1) {
+          timingPoints.push(
+            { source: subtitles[index].startMs / 1000, target: alignedSubtitles[index].startMs / 1000 },
+            { source: subtitles[index].endMs / 1000, target: alignedSubtitles[index].endMs / 1000 }
+          );
+        }
+        timingPoints.push({ source: totalDuration, target: totalDuration });
+      } else {
+        // No SRT/VTT is required: split the source timeline by each narration
+        // sentence's share of the script, then map each interval to the actual
+        // measured TTS cue duration produced above.
+        const totalWeight = subtitles.reduce((sum, cue) => sum + Math.max(1, Array.from(cue.text).length), 0);
+        let sourceCursor = 0;
+        for (let index = 0; index < subtitles.length; index += 1) {
+          const sourceStart = sourceCursor;
+          sourceCursor = index === subtitles.length - 1
+            ? totalDuration
+            : sourceCursor + totalDuration * Math.max(1, Array.from(subtitles[index].text).length) / totalWeight;
+          timingPoints.push(
+            { source: sourceStart, target: alignedSubtitles[index].startMs / 1000 },
+            { source: sourceCursor, target: alignedSubtitles[index].endMs / 1000 }
+          );
+        }
       }
-      timingPoints.push({ source: totalDuration, target: totalDuration });
       timingPoints.sort((a, b) => a.source - b.source);
       const points = [];
       let validTiming = true;
