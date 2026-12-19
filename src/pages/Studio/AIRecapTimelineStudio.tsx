@@ -466,6 +466,18 @@ export default function AIRecapTimelineStudio() {
     const exportVoice = activeVoice === "auto:thiha-nilar" ? "my-MM-ThihaNeural" : activeVoice;
     const exportAutoSpeakerSegments = individualVoiceAudio ? [] : autoSpeakerSegments;
     const exportAutoSpeakerCueVoices = individualVoiceAudio ? [] : autoSpeakerCueVoices;
+    // A freshly generated individual narration replaces older narration tracks;
+    // keep only the user's BGM and SFX tracks alongside it.
+    const additionalAudioFiles = individualVoiceAudio
+      ? narrationAudioFiles.filter((_, index) => audioTrackSettings[index]?.kind !== "narration")
+      : narrationAudioFiles;
+    const additionalAudioTrackSettings = individualVoiceAudio
+      ? audioTrackSettings.filter(item => item.kind !== "narration")
+      : audioTrackSettings;
+    if (individualVoiceAudio && additionalAudioFiles.length > 9) {
+      setJobMessage("Individual Voice အပါအဝင် Audio Track ၁၀ ခုထက် မပိုရပါ။");
+      return;
+    }
     if (activeVoice === "auto:thiha-nilar" && !autoSpeakerSegments.length) {
       setJobMessage("Thiha + Nilar ကို အလိုအလျောက်သုံးရန် မူရင်း Video ကို Upload လုပ်ပြီး Auto Speaker Detection ကို အရင်နှိပ်ပါ။"); return;
     }
@@ -483,10 +495,10 @@ export default function AIRecapTimelineStudio() {
     try {
       let audioAssetIds: string[] = [];
       let logoAssetId: string | null = null;
-      if (narrationAudioFiles.length || logoFile || individualVoiceAudio) {
+      if (additionalAudioFiles.length || logoFile || individualVoiceAudio) {
         const assets = new FormData();
         if (individualVoiceAudio) assets.append("narrationAudio", individualVoiceAudio);
-        narrationAudioFiles.forEach(item => assets.append("narrationAudio", item));
+        additionalAudioFiles.forEach(item => assets.append("narrationAudio", item));
         if (logoFile) assets.append("logo", logoFile);
         const uploadResponse = await fetch("/api/recap-assets", { method: "POST", body: assets });
         const uploaded = await uploadResponse.json();
@@ -503,7 +515,7 @@ export default function AIRecapTimelineStudio() {
           // derives source intervals from narration sentence weights and measured TTS durations.
           autoSceneSync: sceneBySceneSync,
           precisionAudioSync,
-          subtitles: generatedCues.map(cue => ({ ...cue, startMs: (sceneBySceneSync || autoSpeakerSegments.length > 0) ? cue.startMs : 0, endMs: (sceneBySceneSync || autoSpeakerSegments.length > 0) ? cue.endMs : 0 })),
+          subtitles: generatedCues.map(cue => ({ ...cue, startMs: (sceneBySceneSync || exportAutoSpeakerSegments.length > 0) ? cue.startMs : 0, endMs: (sceneBySceneSync || exportAutoSpeakerSegments.length > 0) ? cue.endMs : 0 })),
           voice: exportVoice, voiceId: selectedElevenLabsId, speakerVoiceMap,
           autoSpeakerSegments: exportAutoSpeakerSegments, autoSpeakerCueVoices: exportAutoSpeakerCueVoices.length ? exportAutoSpeakerCueVoices : null,
           voiceTone: individualVoiceAudio ? "neutral" : voiceTone,
@@ -511,7 +523,7 @@ export default function AIRecapTimelineStudio() {
           sourceAudioVolume, audioAssetIds,
           audioAssetTracks: [
             ...(individualVoiceAudio ? [{ startSeconds: null, volume: 1, kind: "narration" as const }] : []),
-            ...audioTrackSettings.map(item => ({ startSeconds: item.startSeconds.trim() === "" ? null : Number(item.startSeconds), volume: item.volume, kind: item.kind }))
+            ...additionalAudioTrackSettings.map(item => ({ startSeconds: item.startSeconds.trim() === "" ? null : Number(item.startSeconds), volume: item.volume, kind: item.kind }))
           ], logoAssetId,
           logoWidth, logoX, logoY, aspectRatio: aspect, outputSize: Number(resolution),
           subtitleFontSize: subtitleSize, subtitleFont, subtitleSizeLevel, subtitleEnabled, subtitlePosition: subtitleY, subtitlePreviewWidth: previewRef.current?.getBoundingClientRect().width || 560,
@@ -639,6 +651,7 @@ export default function AIRecapTimelineStudio() {
         {individualVoiceMessage && <p className="cv-tool-note" role="status">{individualVoiceMessage}</p>}
         {individualVoiceAudioUrl && <div style={{ marginTop: 10 }}>
           <audio controls preload="metadata" src={individualVoiceAudioUrl} style={{ width: "100%" }}/>
+          <small className="cv-tool-note">ဒီအသံကို MP4 Export မှာ အဓိက Narration အဖြစ်သုံးပါမယ်။ ရှိပြီးသား Narration Track တွေကို အစားထိုးပြီး BGM / SFX ကို ဆက်ထည့်ပါမယ်။</small>
           <button type="button" style={{ ...button, marginTop: 8, background: "#555b6b" }} onClick={() => setIndividualVoiceAudio(null)}>Remove generated audio</button>
         </div>}
         <label className="cv-field-label">MP4 Export Voice / Dual Auto Speaker<select style={field} value={voice} onChange={e => setVoice(e.target.value)}><option value="my-MM-ThihaNeural">Thiha · Myanmar</option><option value="my-MM-NilarNeural">Nilar · Myanmar</option><option value="auto:thiha-nilar">Thiha + Nilar · Myanmar (Auto Speaker Dual Voice)</option><option value="it-IT-GiuseppeMultilingualNeural">Giuseppe · Multilingual</option><option value="gemini:charon">Gemini Charon</option><option value="elevenlabs:myvoice1">ElevenLabs · My Voice 1</option><option value="elevenlabs:myvoice2">ElevenLabs · My Voice 2</option><option value="elevenlabs:custom">ElevenLabs · Custom Voice ID</option></select></label>
