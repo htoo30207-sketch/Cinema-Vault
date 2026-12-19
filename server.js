@@ -1665,9 +1665,22 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   if (!Number.isFinite(volume) || volume < 0.5 || volume > 1.5) return res.status(400).json({ error: "Voice Volume သည် 50% မှ 150% အတွင်း ဖြစ်ရပါမယ်။" });
   if (!Number.isFinite(sourceAudioVolume) || sourceAudioVolume < 0 || sourceAudioVolume > 1) return res.status(400).json({ error: "Original movie audio volume must be between 0% and 100%." });
   if (![720, 1080].includes(outputSize)) return res.status(400).json({ error: "Output Size သည် 720p သို့မဟုတ် 1080p ဖြစ်ရပါမယ်။" });
-  const cues = Array.isArray(suppliedCues) && suppliedCues.length
-    ? suppliedCues
-    : splitNarrationIntoCues(narrationText);
+  const canonicalNarrationCues = splitNarrationIntoCues(narrationText);
+  const suppliedCueList = Array.isArray(suppliedCues) ? suppliedCues : [];
+  const suppliedTextMatches = suppliedCueList.length === canonicalNarrationCues.length &&
+    canonicalNarrationCues.every((cue, index) =>
+      typeof suppliedCueList[index]?.text === "string" &&
+      normalizeBurmeseSubtitleText(suppliedCueList[index].text).trim() === cue.text
+    );
+  // Always render the narration's exact wording. Imported cue text is never
+  // trusted; matching SRT/VTT may contribute timestamps only.
+  const cues = suppliedTextMatches
+    ? canonicalNarrationCues.map((cue, index) => ({
+        ...cue,
+        startMs: Number(suppliedCueList[index]?.startMs),
+        endMs: Number(suppliedCueList[index]?.endMs)
+      }))
+    : canonicalNarrationCues;
   if (!narrationText) return res.status(400).json({ error: "Add the Burmese narration script before exporting." });
   if (narrationText.length > 70000) return res.status(413).json({ error: "Narration script is limited to 70,000 characters per export." });
   const segments = Array.isArray(requested) && requested.length ? requested.map(item => ({ start: Number(item?.start), end: Number(item?.end) })) : [{ start: 0, end: video.duration }];
@@ -1681,7 +1694,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     const parsedSpeaker = parseSpeakerCue(rawText);
     return {
       id: index + 1,
-      text: parsedSpeaker ? parsedSpeaker.text : rawText,
+      text: rawText,
       speechText: parsedSpeaker ? parsedSpeaker.text : rawText,
       speaker: parsedSpeaker?.speaker || "",
       startMs: Number(cue?.startMs),
