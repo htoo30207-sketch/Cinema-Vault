@@ -38,8 +38,8 @@ test("keeps speaker labels on newline-separated dialogue cues", () => {
 test("splits long sentences into readable bounded subtitle cues", () => {
   const longText = "က".repeat(920);
   const cues = splitNarrationIntoCues(longText);
-  assert.equal(cues.length, 13);
-  assert.ok(cues.every(cue => Array.from(cue.text).length <= 76));
+  assert.equal(cues.length, 22);
+  assert.ok(cues.every(cue => Array.from(cue.text).length <= 42));
   assert.equal(cues.map(cue => cue.text).join(""), longText);
 });
 
