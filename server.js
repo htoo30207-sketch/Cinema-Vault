@@ -1694,9 +1694,15 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   const scriptText = normalizeSpeechText(stripSpeakerLabels(narrationText));
   if (subtitles.some(cue => cue.speaker && !speakerVoiceMap[cue.speaker])) return res.status(400).json({ error: "ဇာတ်ကောင် " + subtitles.find(cue => cue.speaker && !speakerVoiceMap[cue.speaker]).speaker + " အတွက် Thiha သို့မဟုတ် Nilar အသံကို သတ်မှတ်ပေးပါ။" });
   const captionText = normalizeSpeechText(subtitles.map(cue => cue.text).join(""));
+  // Narration and on-screen subtitles are separate user-controlled tracks.
+  // Do not reject MP4 export merely because their wording differs. The current
+  // cue-level TTS pipeline continues to synthesize the supplied subtitle cues.
+  // Keep a diagnostic for troubleshooting without blocking the user's render.
   if (!scriptText || scriptText !== captionText) {
-    return res.status(400).json({
-      error: "Thiha narration and Burmese subtitle text do not match. Make the subtitle lines contain the same narration words, in the same order, before exporting. This prevents captions from appearing ahead of or behind the spoken words."
+    console.warn("[recap-export] Narration/subtitle wording differs; continuing export with supplied subtitle cues.", {
+      narrationCharacters: Array.from(scriptText).length,
+      subtitleCharacters: Array.from(captionText).length,
+      subtitleCues: subtitles.length
     });
   }
   const totalDuration = segments.reduce((sum, item) => sum + item.end - item.start, 0);
