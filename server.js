@@ -1106,9 +1106,6 @@ const TTS_TONE_TAGS = {
 app.post("/api/tts", async (req, res) => {
   const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
   const voice = typeof req.body?.voice === "string" ? req.body.voice : "my-MM-ThihaNeural";
-  if ((autoSpeakerSegments.length || hasNarrationSpeakerAlignment) && !["my-MM-ThihaNeural", "my-MM-NilarNeural"].includes(voice)) {
-    return res.status(400).json({ error: "Auto Speaker Detection အတွက် Thiha သို့မဟုတ် Nilar ကို Default Voice အဖြစ်ရွေးပါ။" });
-  }
   const requestedVoiceId = typeof req.body?.voiceId === "string" ? req.body.voiceId.trim() : "";
   const isGeminiVoice = voice === "gemini:charon";
   const isElevenLabsVoice = voice.startsWith("elevenlabs:");
@@ -1628,6 +1625,9 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   const logoX = Math.max(0, Math.min(100 - logoWidth, Number(req.body?.logoX ?? 50)));
   const logoY = Math.max(0, Math.min(70, Number(req.body?.logoY ?? 12)));
   const voice = typeof req.body?.voice === "string" ? req.body.voice : "my-MM-ThihaNeural";
+  if ((autoSpeakerSegments.length || hasNarrationSpeakerAlignment) && !["my-MM-ThihaNeural", "my-MM-NilarNeural"].includes(voice)) {
+    return res.status(400).json({ error: "Auto Speaker Detection အတွက် Thiha သို့မဟုတ် Nilar ကို Default Voice အဖြစ်ရွေးပါ။" });
+  }
   const requestedVoiceId = typeof req.body?.voiceId === "string" ? req.body.voiceId.trim() : "";
   const isGeminiVoice = voice === "gemini:charon";
   const isElevenLabsVoice = voice.startsWith("elevenlabs:");
