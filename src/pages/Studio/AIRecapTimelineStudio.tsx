@@ -63,6 +63,7 @@ export default function AIRecapTimelineStudio() {
   const [exported, setExported] = useState<OutputClip | null>(null);
   const [subtitleFile, setSubtitleFile] = useState<SubtitleFile | null>(null);
   const previewRef = useRef<HTMLDivElement>(null);
+  const exportedPreviewRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
@@ -71,6 +72,14 @@ export default function AIRecapTimelineStudio() {
     setPreviewUrl(url);
     return () => URL.revokeObjectURL(url);
   }, [file]);
+
+  useEffect(() => {
+    if (!exported) return;
+    const frame = window.requestAnimationFrame(() => {
+      exportedPreviewRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [exported]);
 
   useEffect(() => {
     if (!logoFile) { setLogoPreviewUrl(""); return; }
@@ -300,14 +309,6 @@ export default function AIRecapTimelineStudio() {
         {watermark.trim() && <div onPointerDown={e => dragOverlay(e, "watermark")} style={{ position: "absolute", left: `${watermarkX}%`, bottom: `${watermarkY}%`, transform: "translate(-50%,50%)", color: "white", fontWeight: 800, fontSize: watermarkSize, textShadow: "0 1px 4px #000", cursor: "move", touchAction: "none", userSelect: "none", border: "1px dashed #ff6471", padding: 4, zIndex: 6 }}>{watermark}</div>}
         {blurMasks.map((mask, index) => <div key={mask.id} onPointerDown={e => dragOverlay(e, "mask", mask.id)} style={{ position: "absolute", left: `${mask.x}%`, top: `${mask.y}%`, width: `${mask.width}%`, height: `${mask.height}%`, background: "#7779", backdropFilter: "blur(8px)", border: "2px dashed #ff6471", boxSizing: "border-box", cursor: "move", touchAction: "none", userSelect: "none", zIndex: 4 }}><small style={{ color: "white", background: "#000b", padding: "1px 4px", pointerEvents: "none" }}>Mask {index + 1}</small><div role="slider" aria-label={`Resize Mask ${index + 1}`} onPointerDown={e => resizeMask(e, mask.id)} style={{ position: "absolute", width: 18, height: 18, right: -5, bottom: -5, borderRadius: 3, background: "#ff6471", border: "2px solid white", cursor: "nwse-resize", touchAction: "none" }}/></div>)}
       </div>}
-      {exported && <div style={{ marginTop: 18, padding: 14, border: "1px solid #55c98a66", borderRadius: 12, background: "#102018" }}>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap", marginBottom: 10 }}>
-          <div><strong style={{ display: "block", fontSize: 13 }}>Export ပြီးသား Video · Live Preview</strong><span style={{ color: "#aab7ad", fontSize: 11 }}>{exported.filename} · {timeLabel(exported.duration)}</span></div>
-          <span style={{ color: "#75d9a0", fontSize: 11, fontWeight: 700 }}>READY TO PLAY</span>
-        </div>
-        <video key={exported.url} src={exported.url} controls playsInline preload="metadata" style={{ display: "block", width: "100%", maxWidth: 560, maxHeight: "75vh", aspectRatio: aspect.replace(":", "/"), objectFit: "contain", background: "#000", borderRadius: 10, margin: "0 auto" }} />
-        <p className="cv-tool-note" style={{ marginBottom: 0 }}>ဒီနေရာမှာ Export ထွက်လာတဲ့ MP4 အစစ်ကို ပြန်ဖွင့်ကြည့်နိုင်ပါတယ်။ Play/Pause၊ Seek နဲ့ Volume ကို Video Controls မှာ ထိန်းချုပ်ပါ။</p>
-      </div>}
       {message && <p className="cv-import-message" role="status">{message}</p>}
       <p className="cv-tool-note">Preview မှာ Subtitle၊ Logo နဲ့ Watermark ကို စစ်ဆေးနိုင်ပါတယ်။ Export မှာလည်း သတ်မှတ်ထားတဲ့ Position နဲ့ Size ကို အသုံးပြုပါတယ်။</p>
     </section>
@@ -421,6 +422,15 @@ export default function AIRecapTimelineStudio() {
     <section style={panel}>
       {sectionTitle("04", "All Voice Over", "ရွေးချယ်ထားသော Voice များ၊ Audio Tracks၊ Logo နဲ့ Subtitle ကို MP4 တစ်ဖိုင်တည်းထုတ်ပါ")}
       <button style={button} onClick={exportProject} disabled={!video || !narration.trim() || jobStatus === "processing" || jobStatus === "starting"}><Scissors size={15}/>{jobStatus === "processing" || jobStatus === "starting" ? "Rendering…" : "Export final recap MP4"}</button>
+      {exported && <div ref={exportedPreviewRef} style={{ marginTop: 18, padding: 14, border: "1px solid #55c98a66", borderRadius: 12, background: "#102018" }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap", marginBottom: 10 }}>
+          <div><strong style={{ display: "block", fontSize: 13 }}>Export ပြီးသား Video · Live Preview</strong><span style={{ color: "#aab7ad", fontSize: 11 }}>{exported.filename} · {timeLabel(exported.duration)}</span></div>
+          <span style={{ color: "#75d9a0", fontSize: 11, fontWeight: 700 }}>READY TO PLAY</span>
+        </div>
+        <video key={exported.url} src={exported.url} controls playsInline preload="metadata" style={{ display: "block", width: "100%", maxWidth: 560, maxHeight: "75vh", aspectRatio: aspect.replace(":", "/"), objectFit: "contain", background: "#000", borderRadius: 10, margin: "0 auto" }} />
+        <p className="cv-tool-note" style={{ marginBottom: 0 }}>Export ပြီးတာနဲ့ ဒီနေရာမှာ Video အစစ်ကို အလိုအလျောက်ပြပေးပါမယ်။ Download မလုပ်ဘဲ Play/Pause၊ Seek နဲ့ Volume ကို ဒီနေရာမှာပဲ ထိန်းချုပ်နိုင်ပါတယ်။</p>
+      </div>}
+
       {(jobStatus === "processing" || jobStatus === "starting") && <div className="cv-transfer-progress"><div><span><span className="cv-spinner"/> FFmpeg Render</span><strong>{jobProgress}%</strong></div><progress max="100" value={jobProgress}/></div>}
       {jobMessage && <p className="cv-import-message" role="status">{jobMessage}</p>}
       {exported && <a className="cv-button cv-button--secondary cv-timeline-download" href={exported.url} download={exported.filename}><Download size={16}/> Download MP4 · {(exported.size / 1048576).toFixed(1)} MB</a>}
