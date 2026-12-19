@@ -14,6 +14,10 @@ export function stripSpeakerLabels(value) {
   }).join("");
 }
 
+export function resolveSpeakerVoice(speaker, mapping, defaultVoice = "my-MM-ThihaNeural") {
+  return speaker && mapping?.[speaker] ? mapping[speaker] : defaultVoice;
+}
+
 export function validateSpeakerVoiceMap(value) {
   if (value === undefined || value === null) return {};
   if (typeof value !== "object" || Array.isArray(value)) throw new Error("Speaker voice mapping must be an object.");
