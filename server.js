@@ -1106,6 +1106,9 @@ const TTS_TONE_TAGS = {
 app.post("/api/tts", async (req, res) => {
   const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
   const voice = typeof req.body?.voice === "string" ? req.body.voice : "my-MM-ThihaNeural";
+  if ((autoSpeakerSegments.length || hasNarrationSpeakerAlignment) && !["my-MM-ThihaNeural", "my-MM-NilarNeural"].includes(voice)) {
+    return res.status(400).json({ error: "Auto Speaker Detection အတွက် Thiha သို့မဟုတ် Nilar ကို Default Voice အဖြစ်ရွေးပါ။" });
+  }
   const requestedVoiceId = typeof req.body?.voiceId === "string" ? req.body.voiceId.trim() : "";
   const isGeminiVoice = voice === "gemini:charon";
   const isElevenLabsVoice = voice.startsWith("elevenlabs:");
@@ -1598,16 +1601,14 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
         confidence: Math.max(0, Math.min(1, Number(item?.confidence) || 0))
       })).filter(item => Number.isFinite(item.startMs) && Number.isFinite(item.endMs) && item.endMs > item.startMs)
     : [];
-  const autoSpeakerCueVoices = Array.isArray(req.body?.autoSpeakerCueVoices)
+  const hasNarrationSpeakerAlignment = Array.isArray(req.body?.autoSpeakerCueVoices);
+  const autoSpeakerCueVoices = hasNarrationSpeakerAlignment
     ? req.body.autoSpeakerCueVoices.slice(0, 200).map(item => ({
         cueIndex: Number(item?.cueIndex),
         voice: ["my-MM-ThihaNeural", "my-MM-NilarNeural"].includes(item?.voice) ? item.voice : null,
         confidence: Math.max(0, Math.min(1, Number(item?.confidence) || 0))
       })).filter(item => Number.isInteger(item.cueIndex) && item.cueIndex >= 0 && item.voice && item.confidence >= 0.75)
     : [];
-  if (autoSpeakerSegments.length && (!["my-MM-ThihaNeural", "my-MM-NilarNeural"].includes(voice))) {
-    return res.status(400).json({ error: "Auto Speaker Detection အတွက် Thiha သို့မဟုတ် Nilar ကို Default Voice အဖြစ်ရွေးပါ။" });
-  }
   const audioAssetIds = Array.isArray(req.body?.audioAssetIds) ? req.body.audioAssetIds.slice(0, 10) : [];
   const audioAssets = audioAssetIds.map(id => recapAssets.get(id));
   const requestedAudioTracks = Array.isArray(req.body?.audioAssetTracks) ? req.body.audioAssetTracks.slice(0, 10) : [];
@@ -1847,7 +1848,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
           ? cue.endMs
           : totalDuration * 1000 * (precedingWeight + cueWeight) / totalCueWeight;
         const sourceCueMidpoint = (sourceCueStartMs + sourceCueEndMs) / 2;
-        const autoVoice = autoSpeakerSegments.length
+        const autoVoice = autoSpeakerSegments.length && !hasNarrationSpeakerAlignment
           ? autoSpeakerSegments
               .filter(segment => segment.voice && segment.confidence >= 0.65)
               .map(segment => ({ segment, overlap: Math.max(0, Math.min(sourceCueEndMs, segment.endMs) - Math.max(sourceCueStartMs, segment.startMs)) }))
