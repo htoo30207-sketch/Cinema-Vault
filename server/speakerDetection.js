@@ -34,7 +34,7 @@ function splitNarrationLines(value) {
 export async function detectSpeakerGenders(videoPath, narrationText = "") {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error("Auto Speaker Detection အတွက် Railway Variables ထဲတွင် GEMINI_API_KEY လိုအပ်ပါတယ်။");
-  const model = process.env.GEMINI_SPEAKER_MODEL || "gemini-2.5-flash";
+  const model = process.env.GEMINI_SPEAKER_MODEL || "gemini-3.5-flash-lite";
   const chunkSeconds = 60;
   const narrationLines = splitNarrationLines(narrationText);
   if (!narrationLines.length) throw new Error("Auto Speaker Detection မလုပ်မီ Storytelling မြန်မာစာသားကို ထည့်ပါ။");
@@ -62,18 +62,68 @@ export async function detectSpeakerGenders(videoPath, narrationText = "") {
         "Never assign a voice just because a character is mentioned. cueIndex is zero-based. Return valid JSON only with a segments array and a cueAssignments array. Each cue assignment must include cueIndex, start, end, gender, confidence, and matchType set to clear.",
         "All times are seconds relative to this audio clip. Include speech only, not music or sound effects. Do not invent speakers or matches."
       ].join(" ");
-      const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent", {
+      const response = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
         method: "POST",
         headers: { "x-goog-api-key": apiKey, "Content-Type": "application/json" },
         body: JSON.stringify({
-          contents: [{ role: "user", parts: [{ text: prompt }, { inline_data: { mime_type: "audio/wav", data: bytes.toString("base64") } }] }],
-          generationConfig: { temperature: 0, responseMimeType: "application/json", maxOutputTokens: 8192 }
+          model,
+          store: false,
+          input: [
+            { type: "text", text: prompt },
+            { type: "audio", mime_type: "audio/wav", data: bytes.toString("base64") }
+          ],
+          response_format: [{
+            type: "text",
+            mime_type: "application/json",
+            schema: {
+              type: "object",
+              properties: {
+                segments: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      start: { type: "number" },
+                      end: { type: "number" },
+                      gender: { type: "string", enum: ["male", "female", "unknown"] },
+                      confidence: { type: "number" }
+                    },
+                    required: ["start", "end", "gender", "confidence"]
+                  }
+                },
+                cueAssignments: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      cueIndex: { type: "integer" },
+                      start: { type: "number" },
+                      end: { type: "number" },
+                      gender: { type: "string", enum: ["male", "female", "unknown"] },
+                      confidence: { type: "number" },
+                      matchType: { type: "string", enum: ["clear"] }
+                    },
+                    required: ["cueIndex", "start", "end", "gender", "confidence", "matchType"]
+                  }
+                }
+              },
+              required: ["segments", "cueAssignments"]
+            }
+          }]
         }),
         signal: AbortSignal.timeout(120000)
       });
       const payload = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error("Gemini Speaker Detection (" + response.status + "): " + (payload?.error?.message || "Request failed."));
-      const raw = (payload?.candidates?.[0]?.content?.parts || []).map(part => part.text || "").join("");
+      if (!response.ok) throw new Error("Gemini Speaker Detection (" + response.status + "): " + (payload?.error?.message || payload?.message || "Interactions API request failed."));
+      if (payload?.status && !["completed", "succeeded"].includes(payload.status)) {
+        throw new Error("Gemini Speaker Detection: interaction status " + payload.status + ".");
+      }
+      const raw = (payload?.steps || [])
+        .filter(step => step?.type === "model_output")
+        .flatMap(step => Array.isArray(step?.content) ? step.content : [])
+        .filter(item => item?.type === "text")
+        .map(item => item.text || "")
+        .join("");
       const parsed = parseJson(raw);
       const list = Array.isArray(parsed?.segments) ? parsed.segments : [];
       for (const item of list) {
