@@ -12,7 +12,13 @@ const timeLabel = (value: number) => {
   return `${Math.floor(n / 60).toString().padStart(2, "0")}:${(n % 60).toFixed(1).padStart(4, "0")}`;
 };
 function splitScript(value: string): SubtitleCue[] {
-  const sentences = value.replace(/\r/g, "").trim().split(/(?<=[။!?])\s*|\n+/u).map(x => x.trim()).filter(Boolean);
+  const sourceLines = value.replace(/\r/g, "").split(/\n+/u).map(line => line.trim()).filter(Boolean);
+  const sentences = sourceLines.flatMap(line => {
+    const match = line.match(/^([^:：]{1,40})\s*[:：]\s*(.+)$/u);
+    const prefix = match ? match[1].trim() + ": " : "";
+    const body = match ? match[2].trim() : line;
+    return body.split(/(?<=[။!?])\s*/u).map(sentence => sentence.trim()).filter(Boolean).map(sentence => prefix + sentence);
+  });
   if (!sentences.length || sentences.length > 200) return [];
   return sentences.map((text, i) => ({ id: i + 1, startMs: 0, endMs: 0, text }));
 }
@@ -38,6 +44,7 @@ export default function AIRecapTimelineStudio() {
   const [logoY, setLogoY] = useState(12);
   const [narration, setNarration] = useState("");
   const [voice, setVoice] = useState("my-MM-ThihaNeural");
+  const [speakerVoiceText, setSpeakerVoiceText] = useState("");
   const [myVoice1Id, setMyVoice1Id] = useState("IKne3meq5aSn9XLyUdCD");
   const [myVoice2Id, setMyVoice2Id] = useState("iP95p4xoKVk53GoZ742B");
   const [customVoiceId, setCustomVoiceId] = useState("");
@@ -252,8 +259,28 @@ export default function AIRecapTimelineStudio() {
     if (voice.startsWith("elevenlabs:") && !/^[A-Za-z0-9_-]{8,64}$/.test(selectedElevenLabsId)) { setJobMessage("ရွေးထားသော ElevenLabs Voice အတွက် မှန်ကန်သည့် Voice ID ထည့်ပါ။"); return; }
     if (!narration.trim()) { setJobMessage("မြန်မာဇာတ်ကြောင်းစာသား ထည့်ပါ။"); return; }
     if (!generatedCues.length) { setJobMessage("စာကြောင်း ၂၀၀ အထိသာ Export လုပ်နိုင်ပါတယ်။"); return; }
-    const normalized = (s: string) => s.normalize("NFC").replace(/[\s\p{P}\p{S}]/gu, "");
-    if (normalized(narration) !== normalized(generatedCues.map(c => c.text).join(""))) {
+    const speakerVoiceMap: Record<string, string> = {};
+    for (const line of speakerVoiceText.split(/\\r?\\n/u)) {
+      const separator = line.indexOf("=");
+      if (separator < 1) continue;
+      const speaker = line.slice(0, separator).trim();
+      const selected = line.slice(separator + 1).trim().toLowerCase();
+      if (speaker && (selected === "thiha" || selected === "nilar")) speakerVoiceMap[speaker] = selected === "thiha" ? "my-MM-ThihaNeural" : "my-MM-NilarNeural";
+    }
+    if (speakerVoiceText.trim() && Object.keys(speakerVoiceMap).length !== speakerVoiceText.split(/\\r?\\n/u).filter(line => line.trim()).length) {
+      setJobMessage("Speaker Mapping ကို ဇာတ်ကောင်နာမည် = Thiha သို့မဟုတ် Nilar ပုံစံဖြင့်ရေးပါ။"); return;
+    }
+    if (Object.keys(speakerVoiceMap).length && (!["my-MM-ThihaNeural", "my-MM-NilarNeural"].includes(voice) || voiceTone !== "neutral")) {
+      setJobMessage("Speaker အလိုက် Thiha/Nilar ပြောင်းရန် Thiha သို့မဟုတ် Nilar ကိုရွေးပြီး Voice Tone ကို Neutral ထားပါ။"); return;
+    }
+    if (Object.keys(speakerVoiceMap).length && generatedCues.some(cue => !/^([^:：]{1,40})\\s*[:：]\\s*.+$/u.test(cue.text))) {
+      setJobMessage("Speaker Mapping ဖွင့်ထားပါက Narration စာကြောင်းတိုင်းကို ဇာတ်ကောင်နာမည်: စာသား ပုံစံဖြင့်ရေးပါ။"); return;
+    }
+    const stripSpeakerPrefix = (value: string) => value.replace(/^([^:：]{1,40})\\s*[:：]\\s*/gmu, "");
+    const normalized = (s: string) => s.normalize("NFC").replace(/[\\s\\p{P}\\p{S}]/gu, "");
+    const narrationWords = stripSpeakerPrefix(narration);
+    const cueWords = generatedCues.map(cue => stripSpeakerPrefix(cue.text)).join("");
+    if (normalized(narrationWords) !== normalized(cueWords)) {
       setJobMessage("Narration နဲ့ Subtitle စာသား မတူပါ။ စာသားတူညီအောင် ပြင်ပါ။"); return;
     }
     setExported(null); setSubtitleFile(null); setJobStatus("starting"); setJobMessage("");
@@ -279,7 +306,7 @@ export default function AIRecapTimelineStudio() {
           // derives source intervals from narration sentence weights and measured TTS durations.
           autoSceneSync: sceneBySceneSync,
           subtitles: generatedCues.map(cue => ({ ...cue, startMs: sceneBySceneSync ? cue.startMs : 0, endMs: sceneBySceneSync ? cue.endMs : 0 })),
-          voice, voiceId: voice === "elevenlabs:myvoice1" ? myVoice1Id : voice === "elevenlabs:myvoice2" ? myVoice2Id : voice === "elevenlabs:custom" ? customVoiceId : "", voiceTone, speed, volume, sourceAudioVolume, audioAssetIds, audioAssetTracks: audioTrackSettings.map(item => ({ startSeconds: item.startSeconds.trim() === "" ? null : Number(item.startSeconds), volume: item.volume, kind: item.kind })), logoAssetId,
+          voice, voiceId: voice === "elevenlabs:myvoice1" ? myVoice1Id : voice === "elevenlabs:myvoice2" ? myVoice2Id : voice === "elevenlabs:custom" ? customVoiceId : "", speakerVoiceMap, voiceTone, speed, volume, sourceAudioVolume, audioAssetIds, audioAssetTracks: audioTrackSettings.map(item => ({ startSeconds: item.startSeconds.trim() === "" ? null : Number(item.startSeconds), volume: item.volume, kind: item.kind })), logoAssetId,
           logoWidth, logoX, logoY, aspectRatio: aspect, outputSize: Number(resolution),
           subtitleFontSize: subtitleSize, subtitleSizeLevel, subtitleEnabled, subtitlePosition: subtitleY, subtitlePreviewWidth: previewRef.current?.getBoundingClientRect().width || 560,
           watermark, watermarkSize, watermarkX, watermarkY, blurMasks: blurMasks.map(({ x, y, width, height }) => ({ x, y, width, height }))
@@ -394,7 +421,11 @@ export default function AIRecapTimelineStudio() {
       }}/></label>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(150px,1fr))", gap: 12, marginTop: 14 }}>
         <label className="cv-field-label">Narration Voice<select style={field} value={voice} onChange={e => setVoice(e.target.value)}><option value="my-MM-ThihaNeural">Thiha · Myanmar</option><option value="my-MM-NilarNeural">Nilar · Myanmar</option><option value="it-IT-GiuseppeMultilingualNeural">Giuseppe · Multilingual</option><option value="gemini:charon">Gemini Charon</option><option value="elevenlabs:myvoice1">ElevenLabs · My Voice 1</option><option value="elevenlabs:myvoice2">ElevenLabs · My Voice 2</option><option value="elevenlabs:custom">ElevenLabs · Custom Voice ID</option></select></label>
-        <label className="cv-field-label">Voice Tone<select style={field} value={voiceTone} onChange={e => setVoiceTone(e.target.value)}><option value="neutral">Normal</option><option value="happy">Happy · ပျော်ရွှင်သံ</option><option value="sad">Sad · ဝမ်းနည်းသံ</option><option value="angry">Angry · ဒေါသသံ</option><option value="fearful">Fearful · ကြောက်ရွံ့သံ</option><option value="excited">Excited · စိတ်လှုပ်ရှားသံ</option><option value="surprised">Surprised · အံ့ဩသံ</option><option value="serious">Serious · လေးနက်သံ</option><option value="deep">Deep · အသံနက်</option><option value="calm">Calm · အေးဆေးသံ</option><option value="whispering">Whispering · တိုးတိုးသံ</option><option value="crying">Crying · ငိုသံ</option><option value="suspenseful">Suspenseful · သည်းထိတ်ရင်ဖိုသံ</option><option value="mysterious">Mysterious · လျှို့ဝှက်ဆန်းကြယ်သံ</option><option value="confident">Confident · ယုံကြည်မှုရှိသံ</option><option value="sarcastic">Sarcastic · သရော်သံ</option><option value="romantic">Romantic · နူးညံ့ကြင်နာသံ</option><option value="disgusted">Disgusted · ရွံရှာသံ</option><option value="urgent">Urgent · အရေးတကြီးသံ</option><option value="dramatic">Dramatic · ဇာတ်လမ်းဆန်သံ</option></select></label>
+        <label className="cv-field-label">Speaker Voice Mapping · ဇာတ်ကောင်အလိုက် Thiha/Nilar အသံ
+        <textarea style={{ ...field, minHeight: 84, marginTop: 7 }} rows={3} value={speakerVoiceText} onChange={e => setSpeakerVoiceText(e.target.value)} placeholder={"ကျော် = Thiha\\nမေ = Nilar"} />
+        <small style={{ color: "#999cab" }}>Narration ကို ကျော်: စာသား၊ မေ: စာသား ပုံစံဖြင့်ရေးပါ။ Export လုပ်ရာတွင် Speaker တစ်ယောက်ချင်းစီ၏ အသံကို သီးခြားထုတ်ပြီး အစဉ်လိုက် ပေါင်းစပ်မည်။ Mapping မထည့်လျှင် ရွေးထားသော အသံတစ်မျိုးတည်းကို သုံးမည်။</small>
+      </label>
+      <label className="cv-field-label">Voice Tone<select style={field} value={voiceTone} onChange={e => setVoiceTone(e.target.value)}><option value="neutral">Normal</option><option value="happy">Happy · ပျော်ရွှင်သံ</option><option value="sad">Sad · ဝမ်းနည်းသံ</option><option value="angry">Angry · ဒေါသသံ</option><option value="fearful">Fearful · ကြောက်ရွံ့သံ</option><option value="excited">Excited · စိတ်လှုပ်ရှားသံ</option><option value="surprised">Surprised · အံ့ဩသံ</option><option value="serious">Serious · လေးနက်သံ</option><option value="deep">Deep · အသံနက်</option><option value="calm">Calm · အေးဆေးသံ</option><option value="whispering">Whispering · တိုးတိုးသံ</option><option value="crying">Crying · ငိုသံ</option><option value="suspenseful">Suspenseful · သည်းထိတ်ရင်ဖိုသံ</option><option value="mysterious">Mysterious · လျှို့ဝှက်ဆန်းကြယ်သံ</option><option value="confident">Confident · ယုံကြည်မှုရှိသံ</option><option value="sarcastic">Sarcastic · သရော်သံ</option><option value="romantic">Romantic · နူးညံ့ကြင်နာသံ</option><option value="disgusted">Disgusted · ရွံရှာသံ</option><option value="urgent">Urgent · အရေးတကြီးသံ</option><option value="dramatic">Dramatic · ဇာတ်လမ်းဆန်သံ</option></select></label>
         <label className="cv-field-label">Voice Speed · {speed.toFixed(2)}×<input style={field} type="range" min="0.75" max="1.25" step="0.05" value={speed} onChange={e => setSpeed(Number(e.target.value))}/></label>
         <label className="cv-field-label">Voice Volume · {Math.round(volume * 100)}%<input style={field} type="range" min="0.5" max="1.5" step="0.05" value={volume} onChange={e => setVolume(Number(e.target.value))}/></label>
         <label className="cv-field-label">Original Movie Audio · {Math.round(sourceAudioVolume * 100)}%<input style={field} type="range" min="0" max="1" step="0.05" value={sourceAudioVolume} onChange={e => setSourceAudioVolume(Number(e.target.value))}/><small style={{ color: "#999cab" }}>Narration စကားပြောချိန်တွင် မူရင်းအသံကို အလိုအလျောက် လျှော့ပေးမည်</small></label>

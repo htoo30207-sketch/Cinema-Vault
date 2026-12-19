@@ -188,6 +188,7 @@ export default function StudioPage() {
   const [ttsSpeed, setTtsSpeed] = useState(1);
   const [ttsVolume, setTtsVolume] = useState(1);
   const [ttsVoice, setTtsVoice] = useState("my-MM-ThihaNeural");
+  const [speakerVoiceText, setSpeakerVoiceText] = useState("");
   const [ttsTone, setTtsTone] = useState("neutral");
   const [elevenLabsVoiceId, setElevenLabsVoiceId] = useState("IKne3meq5aSn9XLyUdCD");
   const [ttsUrl, setTtsUrl] = useState("");
@@ -558,7 +559,7 @@ export default function StudioPage() {
         if (job.status === "completed" && job.audio?.url) {
           setTtsUrl(job.audio.url);
           const completedVoice = job.audio.voice || ttsVoice;
-          setTtsMessage((completedVoice === "gemini:charon" ? "Google Gemini Charon" : completedVoice === "my-MM-ThihaNeural" ? "Thiha" : completedVoice === "it-IT-GiuseppeMultilingualNeural" ? "Giusepp" : "ElevenLabs Free") + " အသံဖိုင် ထုတ်လုပ်ပြီးပါပြီ။");
+          setTtsMessage((completedVoice === "speaker-mixed" ? "Thiha + Nilar Speaker အလိုက် အလှည့်ကျ" : completedVoice === "gemini:charon" ? "Google Gemini Charon" : completedVoice === "my-MM-ThihaNeural" ? "Thiha" : completedVoice === "my-MM-NilarNeural" ? "Nilar" : completedVoice === "it-IT-GiuseppeMultilingualNeural" ? "Giusepp" : "ElevenLabs Free") + " အသံဖိုင် ထုတ်လုပ်ပြီးပါပြီ။");
           setTtsProgress(100);
           setTtsGenerating(false);
           setTtsJobId("");
@@ -582,6 +583,17 @@ export default function StudioPage() {
     if (!script.trim()) { setTtsMessage("အသံမထုတ်ခင် ဇာတ်ကြောင်းစာသား ထည့်ပါ။"); return; }
     if (Array.from(script.trim()).length > 70000) { setTtsMessage("ဇာတ်ညွှန်းသည် ကာရိုက်တာ ၇၀,၀၀၀ ထက်ကျော်နေပါတယ်။"); return; }
     if (ttsVoice === "elevenlabs:custom" && !/^[A-Za-z0-9_-]{8,64}$/.test(elevenLabsVoiceId.trim())) { setTtsMessage("Enter a valid ElevenLabs Voice ID."); return; }
+    const speakerEntries = speakerVoiceText.split(/\\r?\\n/u).map(line => line.trim()).filter(Boolean);
+    if (speakerEntries.length && (!["my-MM-ThihaNeural", "my-MM-NilarNeural"].includes(ttsVoice) || ttsTone !== "neutral")) { setTtsMessage("Speaker အလိုက် Thiha/Nilar ပြောင်းရန် Thiha သို့မဟုတ် Nilar ကိုရွေးပြီး Voice Tone ကို Neutral ထားပါ။"); return; }
+    if (speakerEntries.some(line => !/^[^=]{1,40}\\s*=\\s*(thiha|nilar)$/iu.test(line))) { setTtsMessage("Speaker Mapping ကို ဇာတ်ကောင်နာမည် = Thiha သို့မဟုတ် Nilar ပုံစံဖြင့် တစ်ကြောင်းစီရေးပါ။"); return; }
+    if (speakerEntries.length && script.split(/\\r?\\n/u).map(line => line.trim()).filter(Boolean).some(line => !/^[^:：]{1,40}\\s*[:：]\\s*.+$/u.test(line))) { setTtsMessage("Speaker Mapping ဖွင့်ထားပါက Script စာကြောင်းတိုင်းကို ဇာတ်ကောင်နာမည်: စာသား ပုံစံဖြင့်ရေးပါ။"); return; }
+    const speakerVoiceMap: Record<string, string> = {};
+    for (const line of speakerEntries) {
+      const separator = line.indexOf("=");
+      const speaker = line.slice(0, separator).trim();
+      const selected = line.slice(separator + 1).trim().toLowerCase();
+      speakerVoiceMap[speaker] = selected === "thiha" ? "my-MM-ThihaNeural" : "my-MM-NilarNeural";
+    }
     setTtsGenerating(true); setTtsProgress(0); setTtsStage("starting"); setTtsMessage(""); setTtsUrl(""); setTtsImportedFileName("");
     try {
       const response = await fetch("/api/tts", {
@@ -589,6 +601,7 @@ export default function StudioPage() {
         body: JSON.stringify({
           text: script.trim(),
           voice: ttsVoice === "elevenlabs:custom" ? "elevenlabs:" + elevenLabsVoiceId.trim() : ttsVoice,
+          speakerVoiceMap,
           tone: ttsTone,
           speed: ttsSpeed,
           volume: ttsVolume
@@ -819,6 +832,9 @@ export default function StudioPage() {
         <optgroup label="Google Gemini TTS"><option value="gemini:charon">Charon · Gemini Burmese Narration</option></optgroup>
         <optgroup label="ElevenLabs · Eleven v4"><option value="elevenlabs:IKne3meq5aSn9XLyUdCD">My Voice 1</option><option value="elevenlabs:iP95p4xoKVk53GoZ742B">My Voice 2</option><option value="elevenlabs:custom">Custom Voice ID</option></optgroup>
       </select>
+      <label className="cv-field-label" htmlFor="cv-speaker-voice-map">Speaker Voice Mapping · ဇာတ်ကောင်အလိုက် အသံသတ်မှတ်ရန်</label>
+      <textarea id="cv-speaker-voice-map" className="cv-field" rows={3} value={speakerVoiceText} onChange={event => setSpeakerVoiceText(event.target.value)} placeholder={"ကျော် = Thiha\\nမေ = Nilar"} disabled={ttsGenerating} />
+      <p className="cv-tool-note">Mapping ထည့်ထားပါက Script ထဲတွင် ဇာတ်ကောင်နာမည်: စာသား ပုံစံဖြင့် စာကြောင်းတိုင်းရေးပါ။ အသံတစ်ကြောင်းချင်း Thiha/Nilar အလိုအလျောက် ပြောင်းပြီး MP3 တစ်ဖိုင်တည်း ပေါင်းပေးမည်။ Mapping မထည့်ပါက ရွေးထားသော အသံတစ်မျိုးတည်းကိုသာ သုံးမည်။</p>
       <label className="cv-field-label" htmlFor="cv-tts-tone-select">Voice Tone · အသံအမူအရာ</label>
       <select id="cv-tts-tone-select" className="cv-field" value={ttsTone} onChange={event => setTtsTone(event.target.value)}>
         <option value="neutral">Neutral · သာမန်တည်ငြိမ်သောအသံ</option>
