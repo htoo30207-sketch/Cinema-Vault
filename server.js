@@ -1810,11 +1810,11 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       // use each measured audio track's real timeline rather than estimating
       // caption timing from character counts.
       let cueTimings = buildSubtitleTimingsFromAudioTracks(subtitles, preparedTracks);
-      if (!cueTimings && precisionAudioSync && !process.env.GEMINI_API_KEY &&
-          (process.env.GROQ_API_KEY || process.env.OPENAI_API_KEY)) {
+      if (!cueTimings && precisionAudioSync && (process.env.GROQ_API_KEY ||
+          (process.env.OPENAI_API_KEY && /whisper-1/i.test(process.env.OPENAI_ASR_MODEL || "")))) {
         try {
           console.info("[recap-export] Running opt-in word-level speech alignment", jobId);
-          const alignmentTranscript = await transcribeClearSpeech(narrationPath);
+          const alignmentTranscript = await transcribeClearSpeech(narrationPath, undefined, { preferWordTimestamps: true });
           cueTimings = alignCuesToWordTimestamps(subtitles, alignmentTranscript.wordTimestamps);
           if (cueTimings) console.info("[recap-export] Word-level alignment accepted", jobId, "words", alignmentTranscript.wordTimestamps.length, "cues", cueTimings.length);
           else console.warn("[recap-export] Word-level transcript did not match every subtitle cue; using safe timing fallback", jobId);
