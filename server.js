@@ -10,6 +10,7 @@ import { extractClearSubtitleText } from "./server/videoOcr.js";
 import { transcribeClearSpeech } from "./server/audioAsr.js";
 import { joinFilterChain, joinFilterGraph } from "./server/ffmpegFilters.js";
 import { buildAudioTrackTimeline } from "./server/audioTimeline.js";
+import { parseSpeakerCue, stripSpeakerLabels, validateSpeakerVoiceMap } from "./server/speakerVoice.js";
 import { buildSubtitleTimingsFromAudioTracks } from "./server/subtitleTiming.js";
 import { getVideoStretchPolicy, isAcceptablePerSceneVideoTiming, assertAudioFitsVideo } from "./server/videoSyncPolicy.js";
 
@@ -1112,10 +1113,11 @@ app.post("/api/tts", async (req, res) => {
   const speed = Number(req.body?.speed ?? 1);
   const volume = Number(req.body?.volume ?? 1);
   if (typeof toneTag !== "string") return res.status(400).json({ error: "Unsupported Voice Tone." });
+  if (Object.keys(speakerVoiceMap).length && (isGeminiVoice || isElevenLabsVoice || !["my-MM-ThihaNeural", "my-MM-NilarNeural"].includes(voice))) return res.status(400).json({ error: "Speaker-based Thiha/Nilar switching requires Edge TTS as the selected voice." });
   if (!Number.isFinite(speed) || speed < 0.75 || speed > 1.25) return res.status(400).json({ error: "Voice Speed သည် 0.75× မှ 1.25× အတွင်း ဖြစ်ရပါမယ်။" });
   if (!Number.isFinite(volume) || volume < 0.5 || volume > 1.5) return res.status(400).json({ error: "Voice Volume သည် 50% မှ 150% အတွင်း ဖြစ်ရပါမယ်။" });
   const voiceId = isElevenLabsVoice ? (elevenLabsVoiceId || voice.slice("elevenlabs:".length)) : "";
-  const allowedVoices = new Set(["my-MM-ThihaNeural", "it-IT-GiuseppeMultilingualNeural", "gemini:charon"]);
+  const allowedVoices = new Set(["my-MM-ThihaNeural", "my-MM-NilarNeural", "it-IT-GiuseppeMultilingualNeural", "gemini:charon"]);
   if (!allowedVoices.has(voice) && !(isElevenLabsVoice && /^[A-Za-z0-9_-]{8,64}$/.test(voiceId))) return res.status(400).json({ error: "Unsupported narration voice." });
   if (!text) return res.status(400).json({ error: "Enter Burmese narration text first." });
   if (Array.from(text).length > 70000) return res.status(413).json({ error: "ဇာတ်ညွှန်းသည် ကာရိုက်တာ ၇၀,၀၀၀ ထက်ကျော်နေပါတယ်။" });
@@ -1543,6 +1545,9 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   const suppliedCues = req.body?.subtitles;
   const autoSceneSync = req.body?.autoSceneSync === true;
   const voiceTone = typeof req.body?.voiceTone === "string" ? req.body.voiceTone : "neutral";
+  let speakerVoiceMap = {};
+  try { speakerVoiceMap = validateSpeakerVoiceMap(req.body?.speakerVoiceMap); }
+  catch (error) { return res.status(400).json({ error: error.message || "Invalid speaker voice mapping." }); }
   const audioAssetIds = Array.isArray(req.body?.audioAssetIds) ? req.body.audioAssetIds.slice(0, 10) : [];
   const audioAssets = audioAssetIds.map(id => recapAssets.get(id));
   const requestedAudioTracks = Array.isArray(req.body?.audioAssetTracks) ? req.body.audioAssetTracks.slice(0, 10) : [];
@@ -1581,7 +1586,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   const watermarkY = Math.max(3, Math.min(97, Number(req.body?.watermarkY ?? 12)));
   const requestedMasks = Array.isArray(req.body?.blurMasks) ? req.body.blurMasks.slice(0, 8) : [];
   const blurMasks = requestedMasks.map(mask => ({ x: Math.max(0, Math.min(97, Number(mask?.x) || 0)), y: Math.max(0, Math.min(97, Number(mask?.y) || 0)), width: Math.max(3, Math.min(100, Number(mask?.width) || 3)), height: Math.max(3, Math.min(100, Number(mask?.height) || 3)) }));
-  const allowedRecapVoices = new Set(["my-MM-ThihaNeural", "it-IT-GiuseppeMultilingualNeural", "gemini:charon"]);
+  const allowedRecapVoices = new Set(["my-MM-ThihaNeural", "my-MM-NilarNeural", "it-IT-GiuseppeMultilingualNeural", "gemini:charon"]);
   const allowedTones = new Set(["neutral", "happy", "sad", "angry", "fearful", "excited", "surprised", "serious", "deep", "calm", "whispering", "crying", "suspenseful", "mysterious", "confident", "sarcastic", "romantic", "disgusted", "urgent", "dramatic"]);
   if (!allowedTones.has(voiceTone)) return res.status(400).json({ error: "Unsupported Voice Tone." });
   if (audioAssetIds.length > 10 || audioAssets.some(asset => !asset || asset.kind !== "audio")) return res.status(400).json({ error: "Narration audio upload expired or invalid. Upload the audio files again." });
@@ -1607,12 +1612,18 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     return res.status(400).json({ error: "Each clip must have a valid start and end time within the source video." });
   }
   if (!Array.isArray(cues) || cues.length < 1 || cues.length > 200) return res.status(400).json({ error: "The full narration could not be split into 1–200 speech lines. Shorten the script or split it into complete sentences." });
-  const subtitles = cues.map((cue, index) => ({
-    id: index + 1,
-    text: typeof cue?.text === "string" ? cue.text.replace(/\r?\n/g, " ").trim() : "",
-    startMs: Number(cue?.startMs),
-    endMs: Number(cue?.endMs)
-  }));
+  const subtitles = cues.map((cue, index) => {
+    const rawText = typeof cue?.text === "string" ? cue.text.replace(/\r?\n/g, " ").trim() : "";
+    const parsedSpeaker = parseSpeakerCue(rawText);
+    return {
+      id: index + 1,
+      text: parsedSpeaker ? parsedSpeaker.text : rawText,
+      speechText: parsedSpeaker ? parsedSpeaker.text : rawText,
+      speaker: parsedSpeaker?.speaker || "",
+      startMs: Number(cue?.startMs),
+      endMs: Number(cue?.endMs)
+    };
+  });
   // SRT/VTT imports carry source-video timestamps. Preserve those timestamps
   // instead of rebuilding every caption/audio cue from narration character count.
   const hasTimedSubtitleCues = subtitles.every(cue =>
@@ -1623,7 +1634,8 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     return res.status(400).json({ error: "Every Burmese subtitle line must contain readable text (maximum 500 characters)." });
   }
   const normalizeSpeechText = value => String(value || "").normalize("NFC").replace(/[\s\p{P}\p{S}]/gu, "");
-  const scriptText = normalizeSpeechText(narrationText);
+  const scriptText = normalizeSpeechText(stripSpeakerLabels(narrationText));
+  if (subtitles.some(cue => cue.speaker && !speakerVoiceMap[cue.speaker])) return res.status(400).json({ error: "ဇာတ်ကောင် " + subtitles.find(cue => cue.speaker && !speakerVoiceMap[cue.speaker]).speaker + " အတွက် Thiha သို့မဟုတ် Nilar အသံကို သတ်မှတ်ပေးပါ။" });
   const captionText = normalizeSpeechText(subtitles.map(cue => cue.text).join(""));
   if (!scriptText || scriptText !== captionText) {
     return res.status(400).json({
@@ -1753,6 +1765,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       for (let index = 0; index < subtitles.length; index += 1) {
         const cue = subtitles[index];
         const cueStem = path.join(OUTPUT_DIR, jobId + "-voice-" + String(index + 1).padStart(3, "0"));
+        const cueVoice = cue.speaker ? speakerVoiceMap[cue.speaker] : voice;
         const cueRaw = cueStem + (isGeminiVoice ? ".raw.wav" : ".raw.mp3");
         const cueWav = cueStem + ".wav";
         tempFiles.push(cueRaw, cueWav);
@@ -1767,7 +1780,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
             if (!bytes.length || (bytes.subarray(0, 3).toString("ascii") !== "ID3" && !(bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0))) throw new Error("ElevenLabs returned invalid audio data.");
             await writeFile(cueRaw, bytes); return;
           }
-          await generateEdgeTtsChunk(cue.text, voice, cueRaw);
+          await generateEdgeTtsChunk(cue.speechText, cueVoice, cueRaw);
         });
         const rawInfo = await stat(cueRaw);
         if (!rawInfo.size) throw new Error("Selected narration voice returned empty audio for subtitle " + (index + 1) + ".");
@@ -1781,7 +1794,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
         await enqueueProcessing(() => run("ffmpeg", cueConvertArgs));
         const cueDuration = Number(await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", cueWav]));
         if (!Number.isFinite(cueDuration) || cueDuration <= 0) throw new Error("Could not measure Thiha audio for subtitle " + (index + 1) + ".");
-        console.info("[recap-export] Narration cue completed", jobId, index + 1, "voice", voice, "tone", voiceTone, "chars", Array.from(cue.text).length, "audio seconds", cueDuration.toFixed(3), "raw bytes", rawInfo.size);
+        console.info("[recap-export] Narration cue completed", jobId, index + 1, "voice", cueVoice, cue.speaker ? "speaker " + cue.speaker : "default voice", "tone", voiceTone, "chars", Array.from(cue.speechText).length, "audio seconds", cueDuration.toFixed(3), "raw bytes", rawInfo.size);
         if (hasTimedSubtitleCues) {
           const requestedStartMs = cue.startMs;
           if (requestedStartMs < narrationOffsetMs - 50) {
