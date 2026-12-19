@@ -1227,6 +1227,7 @@ app.post("/api/tts", async (req, res) => {
       const filters = [];
       if (Math.abs(speed - 1) > 0.001) filters.push("atempo=" + speed.toFixed(2));
       if (Math.abs(volume - 1) > 0.001) filters.push("volume=" + volume.toFixed(2));
+      filters.push("loudnorm=I=-16:TP=-1.5:LRA=11");
       const ffmpegArgs = ["-y", "-i", rawOutputPath];
       if (filters.length) ffmpegArgs.push("-filter:a", joinFilterChain(filters));
       ffmpegArgs.push("-codec:a", "libmp3lame", "-q:a", "2", outputPath);
@@ -1615,6 +1616,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   const aspectRatio = ["9:16", "16:9", "1:1"].includes(req.body?.aspectRatio) ? req.body.aspectRatio : "9:16";
   const outputSize = Number(req.body?.outputSize ?? 720);
   const subtitleSizeLevel = req.body?.subtitleSizeLevel === "2L" ? "2L" : "1L";
+  const reqSubtitleFontFamily = ["Noto Sans Myanmar", "Padauk"].includes(req.body?.subtitleFontFamily) ? req.body.subtitleFontFamily : "Noto Sans Myanmar";
   const subtitleEnabled = req.body?.subtitleEnabled !== false;
   const subtitleFontSize = getSubtitleFontSize(req.body?.subtitleFontSize ?? 22, subtitleSizeLevel);
   const subtitlePosition = Math.max(2, Math.min(40, Number(req.body?.subtitlePosition ?? 8)));
@@ -2124,7 +2126,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       "[Script Info]", "ScriptType: v4.00+", "PlayResX: " + outputWidth, "PlayResY: " + outputHeight,
       "WrapStyle: 0", "ScaledBorderAndShadow: yes", "", "[V4+ Styles]",
       "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-      "Style: Default,Noto Sans Myanmar," + assFontSize + ",&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,5," + horizontalMargin + "," + horizontalMargin + ",0,1",
+      "Style: Default," + (reqSubtitleFontFamily) + "," + assFontSize + ",&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,5," + horizontalMargin + "," + horizontalMargin + ",0,1",
       "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
     ].join("\n");
     const assEvents = alignedSubtitles.map(cue => {
