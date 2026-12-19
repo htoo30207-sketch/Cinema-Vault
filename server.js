@@ -1993,7 +1993,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       const fraction = (centiseconds % 100).toString().padStart(2, "0");
       return hours + ":" + minutes + ":" + seconds + "." + fraction;
     };
-    const escapeAssText = value => String(value || "").replace(/\\/g, "\\\\").replace(/{/g, "\\{").replace(/}/g, "\\}").replace(/\r?\n/g, "\\N");
+    const escapeAssText = value => String(value || "").normalize("NFC").replace(/\\/g, "\\\\").replace(/{/g, "\\{").replace(/}/g, "\\}").replace(/\r?\n/g, "\\N");
     const assFontSize = Math.max(12, Math.round(subtitleFontSize * outputWidth / subtitlePreviewWidth));
     const subtitleCenterY = Math.round(outputHeight * (1 - subtitlePosition / 100));
     const horizontalMargin = Math.round(outputWidth * 0.05);
@@ -2001,7 +2001,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     const graphemeSegmenter = new Intl.Segmenter("my", { granularity: "grapheme" });
     const maxCaptionGraphemes = Math.max(10, Math.floor((outputWidth * 0.90) / (assFontSize * 0.96)));
     const wrapMyanmarSubtitleText = value => {
-      const paragraphs = String(value || "").replace(/\r/g, "").split("\n");
+      const paragraphs = String(value || "").normalize("NFC").replace(/\r/g, "").split("\n");
       return paragraphs.map(paragraph => {
         const graphemes = Array.from(graphemeSegmenter.segment(paragraph), part => part.segment);
         const lines = [];
