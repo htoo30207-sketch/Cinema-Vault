@@ -233,6 +233,10 @@ export default function AIRecapTimelineStudio() {
 
   async function exportProject() {
     if (!video) return;
+    if (sceneBySceneSync && (!subtitleCues.length || subtitleCues.some(cue => cue.endMs <= cue.startMs))) {
+      setJobMessage("Scene တစ်ခုချင်းစီ Auto Sync အတွက် အချိန်တံဆိပ်ပါသော SRT/VTT ကို အရင် Import လုပ်ပါ။");
+      return;
+    }
     const selectedElevenLabsId = voice === "elevenlabs:myvoice1" ? myVoice1Id : voice === "elevenlabs:myvoice2" ? myVoice2Id : voice === "elevenlabs:custom" ? customVoiceId : "";
     if (voice.startsWith("elevenlabs:") && !/^[A-Za-z0-9_-]{8,64}$/.test(selectedElevenLabsId)) { setJobMessage("ရွေးထားသော ElevenLabs Voice အတွက် မှန်ကန်သည့် Voice ID ထည့်ပါ။"); return; }
     if (!narration.trim()) { setJobMessage("မြန်မာဇာတ်ကြောင်းစာသား ထည့်ပါ။"); return; }
