@@ -6,7 +6,27 @@ import { parseSubtitleFile, type SubtitleCue } from "../../utils/subtitleParser"
 type VideoRecord = { id: string; filename: string; duration: number; size: number; format: string };
 type OutputClip = { filename: string; url: string; duration: number; size: number };
 type SubtitleFile = { filename: string; url: string; size: number };
-const MAX_UPLOAD = 50 * 1024 * 1024;
+const MAX_UPLOAD = 500 * 1024 * 1024;
+const MAX_VIDEO_DURATION_SECONDS = 10 * 60;
+async function readVideoDuration(file: File): Promise<number> {
+  const url = URL.createObjectURL(file);
+  try {
+    return await new Promise<number>((resolve, reject) => {
+      const probe = document.createElement("video");
+      probe.preload = "metadata";
+      probe.onloadedmetadata = () => {
+        const duration = probe.duration;
+        probe.src = "";
+        if (!Number.isFinite(duration) || duration <= 0) reject(new Error("ဗီဒီယိုအချိန်ကို မဖတ်နိုင်ပါ။"));
+        else resolve(duration);
+      };
+      probe.onerror = () => reject(new Error("ဗီဒီယိုဖိုင်ကို ဖတ်မရပါ။ Format ကို စစ်ဆေးပါ။"));
+      probe.src = url;
+    });
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
 const timeLabel = (value: number) => {
   const n = Math.max(0, Number.isFinite(value) ? value : 0);
   return `${Math.floor(n / 60).toString().padStart(2, "0")}:${(n % 60).toFixed(1).padStart(4, "0")}`;
@@ -206,9 +226,13 @@ export default function AIRecapTimelineStudio() {
 
   async function uploadSource() {
     if (!file) return;
-    if (file.size > MAX_UPLOAD) { setMessage("ဗီဒီယိုဖိုင် 50 MB ထက် မကျော်ရပါ။"); return; }
+    if (file.size > MAX_UPLOAD) { setMessage("ဗီဒီယိုဖိုင် 500 MB ထက် မကျော်ရပါ။"); return; }
     setUploading(true); setUploadProgress(0); setMessage(""); setVideo(null);
     try {
+      const duration = await readVideoDuration(file);
+      if (duration > MAX_VIDEO_DURATION_SECONDS) {
+        throw new Error("ဗီဒီယိုအရှည်သည် ၁၀ မိနစ်ထက် မကျော်ရပါ။");
+      }
       const form = new FormData(); form.append("video", file);
       const result = await new Promise<any>((resolve, reject) => {
         const request = new XMLHttpRequest();
@@ -431,7 +455,7 @@ export default function AIRecapTimelineStudio() {
     <div className="cv-page-heading"><span className="cv-kicker"><Film size={14}/> AI VIDEO PRODUCTION</span><h1 style={{ fontSize: "clamp(30px,6vw,46px)" }}>AI Recap Production Studio</h1><p className="cv-muted">Add your video, narration, background music, sound effects, logo and subtitles, then export one complete MP4.</p></div>
 
     <section style={panel}>
-      {sectionTitle("01", "Import & Live Preview", "MP4 / MOV / M4V / WebM / MKV · အများဆုံး 50 MB")}
+      {sectionTitle("01", "Import & Live Preview", "MP4 / MOV / M4V / WebM / MKV · ၁၀ မိနစ်အထိ · အများဆုံး 500 MB")}
       <label className="cv-upload-zone"><Upload size={22}/><strong>{file?.name || "Choose source video"}</strong><span>ဗီဒီယိုဖိုင်ရွေးပြီး Upload လုပ်ပါ</span><input type="file" accept="video/mp4,video/quicktime,video/webm,video/x-matroska,video/*" onChange={e => { setFile(e.target.files?.[0] || null); setVideo(null); setExported(null); }}/></label>
       <div className="cv-tool-actions"><button style={button} onClick={uploadSource} disabled={!file || uploading}><Upload size={14}/>{uploading ? "Uploading…" : "Upload video"}</button>{video && <span className="cv-timeline-source">{video.filename} · {timeLabel(video.duration)}</span>}</div>
       {uploading && <div className="cv-transfer-progress"><div><span>Upload progress</span><strong>{uploadProgress}%</strong></div><progress max="100" value={uploadProgress}/></div>}
