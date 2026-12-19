@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   getVideoStretchPolicy,
   getVideoSyncStatus,
+  assertAudioFitsVideo,
   isAcceptablePerSceneVideoTiming
 } from "./videoSyncPolicy.js";
 
@@ -35,8 +36,9 @@ test("allows per-scene timing only when it never speeds up or exceeds the slowdo
   ]), false);
 });
 
-test("reports when narration continues beyond the capped video duration", () => {
+test("blocks export when narration would continue after the video endpoint", () => {
   assert.equal(getVideoSyncStatus(100, 120), "video-shorter-than-narration");
-  assert.equal(getVideoSyncStatus(100, 100.05), "aligned");
-  assert.throws(() => getVideoSyncStatus(-1, 5), /non-negative/i);
+  assert.equal(assertAudioFitsVideo(100, 100.05), true);
+  assert.throws(() => assertAudioFitsVideo(100, 120), /Video ကို အများဆုံး ၁၅%/);
+  assert.throws(() => assertAudioFitsVideo(-1, 5), /non-negative/i);
 });

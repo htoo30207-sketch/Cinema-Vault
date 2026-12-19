@@ -11,7 +11,7 @@ import { transcribeClearSpeech } from "./server/audioAsr.js";
 import { joinFilterChain, joinFilterGraph } from "./server/ffmpegFilters.js";
 import { buildAudioTrackTimeline } from "./server/audioTimeline.js";
 import { buildSubtitleTimingsFromAudioTracks } from "./server/subtitleTiming.js";
-import { getVideoStretchPolicy, isAcceptablePerSceneVideoTiming, getVideoSyncStatus } from "./server/videoSyncPolicy.js";
+import { getVideoStretchPolicy, isAcceptablePerSceneVideoTiming, assertAudioFitsVideo } from "./server/videoSyncPolicy.js";
 
 const app = express();
 const PORT = Number(process.env.PORT || 10000);
@@ -1830,7 +1830,9 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
         throw new Error("Background music must start before the end of the video or narration timeline.");
       }
     }
-    const outputDuration = Math.max(autoSceneSync && !hasTimedSubtitleCues ? narrationDuration : totalDuration, narrationDuration, soundEffectEndSeconds);
+    // Keep the output bounded by the video timeline. SFX/BGM are trimmed at
+    // the video endpoint and must not extend the MP4 after the picture ends.
+    let outputDuration = Math.max(totalDuration, narrationDuration);
     if (outputDuration > 3600) throw new Error("Final video and audio timeline cannot exceed 60 minutes.");
     if (hasTimedSubtitleCues && narrationDuration > totalDuration + 0.05) {
       throw new Error("SRT အချိန်နဲ့ အသံဖိုင်အရှည်က ဗီဒီယိုအချိန်ထက် ကျော်နေပါတယ်။ SRT အချိန်ကို ပြန်ချိန်ပြီး Export လုပ်ပါ။");
@@ -1838,7 +1840,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     // With imported SRT/VTT, cue start times are already tied to source scenes.
     // Never stretch the whole movie to fit narration: that would move every scene
     // away from its imported subtitle timestamp.
-    const requestedVideoStretchFactor = hasTimedSubtitleCues ? 1 : outputDuration / totalDuration;
+    const requestedVideoStretchFactor = hasTimedSubtitleCues ? 1 : Math.max(1, narrationDuration / totalDuration);
     const videoStretchPolicy = getVideoStretchPolicy(requestedVideoStretchFactor);
     const videoStretchFactor = videoStretchPolicy.factor;
     const videoStretchLimited = videoStretchPolicy.limited;
@@ -1854,6 +1856,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     // exactly one measured audio track per subtitle cue. Retain the legacy path
     // for multi-cue audio tracks and when source audio is intentionally retained.
     let perSceneVideoTimingFilter = null;
+    let perSceneVideoOutputDuration = null;
     let perSceneSlowdownLimited = false;
     if ((hasTimedSubtitleCues || autoSceneSync) && (!narrationAudioAssets.length || perCueAudioTracks) && sourceAudioVolume <= 0 &&
         alignedSubtitles.length === subtitles.length) {
@@ -1913,11 +1916,21 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
           expression = "if(lt(T," + to.source.toFixed(6) + ")," + mapped + "," + expression + ")";
         }
         perSceneVideoTimingFilter = "setpts=PTS-STARTPTS,setpts='" + expression + "/TB'";
+        perSceneVideoOutputDuration = points[points.length - 1].target;
         console.info("[recap-export] Enabled per-scene video retiming from measured narration cue durations", jobId,
           "timing points", points.length, "scene cues", subtitles.length);
       } else {
         console.warn("[recap-export] Per-scene retiming skipped because imported cue intervals overlap or cannot form a monotonic timeline", jobId);
       }
+    }
+    // Match the mux duration to the actual mapped video endpoint. If narration
+    // cannot fit inside the original video plus the allowed 15% slowdown, fail
+    // before encoding instead of leaving an audio-only tail in the MP4.
+    outputDuration = perSceneVideoOutputDuration ?? (totalDuration * videoStretchFactor);
+    assertAudioFitsVideo(outputDuration, narrationDuration);
+    if (soundEffectEndSeconds > outputDuration + 0.12) {
+      console.info("[recap-export] Sound effects will be trimmed at the video endpoint", jobId,
+        "effect end", soundEffectEndSeconds.toFixed(3), "video end", outputDuration.toFixed(3));
     }
     // Keep source audio at its natural speed too. Only the video timeline may be
     // slowed, and only within the 1.15x output-time cap.
@@ -2090,16 +2103,15 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     }
     const startDrift = Math.abs(videoStart - audioStart);
     const endDrift = Math.abs(videoStreamDuration - audioStreamDuration);
-    const audioVideoSyncStatus = getVideoSyncStatus(videoStreamDuration, audioStreamDuration);
     const syncWasLimited = videoStretchLimited || perSceneSlowdownLimited;
-    const expectedShortVideo = syncWasLimited || autoSceneSync;
-    if (startDrift > 0.05 || (endDrift > 0.12 && !(expectedShortVideo && audioVideoSyncStatus === "video-shorter-than-narration"))) {
-      throw new Error("Final MP4 audio/video timing validation failed (start drift " + startDrift.toFixed(3) + "s, duration drift " + endDrift.toFixed(3) + "s).");
+    if (startDrift > 0.05 || endDrift > 0.12) {
+      throw new Error("Final MP4 audio/video timing validation failed: audio and video endpoints differ by " + endDrift.toFixed(3) + "s. The MP4 was not saved.");
     }
-    if (syncWasLimited || (audioVideoSyncStatus === "video-shorter-than-narration" && expectedShortVideo)) {
+    assertAudioFitsVideo(videoStreamDuration, audioStreamDuration);
+    if (syncWasLimited) {
       job.audioVideoSync = "sync-limited";
-      job.audioVideoSyncWarning = "Video slowdown was capped at 15%. Narration audio was not slowed; some scene timing may remain unmatched.";
-      console.warn("[recap-export] Export completed with an allowed audio/video duration difference", jobId,
+      job.audioVideoSyncWarning = "Auto Sync reached a timing limit. Audio and video durations were kept equal, but some scene timing may remain unmatched.";
+      console.warn("[recap-export] Export completed with capped sync timing; audio/video endpoints match", jobId,
         "video", videoStreamDuration.toFixed(3), "audio", audioStreamDuration.toFixed(3), "difference", endDrift.toFixed(3), "seconds");
     } else {
       job.audioVideoSync = "aligned";
