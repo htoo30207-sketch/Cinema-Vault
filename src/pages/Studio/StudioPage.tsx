@@ -917,7 +917,7 @@ export default function StudioPage() {
       {ttsMessage && <p className="cv-import-message" role="status">{ttsMessage}</p>}
     </section>
 
-    <section className="cv-studio-next"><Film size={22}/><div><strong>Continue editing</strong><p>Use free AI translation in the script editor, then review the Burmese narration before generating Thiha voice audio, speech-aligned Burmese subtitles, and a final MP4.</p><Link className="cv-button cv-button--secondary" to="/studio/timeline">Open AI Recap Timeline Studio</Link></div></section>
+    <section className="cv-studio-next"><Film size={22}/><div><strong>Continue editing</strong><p>Use free AI translation in the script editor, then review the Burmese narration before generating Thiha voice audio, speech-aligned Burmese subtitles, and a final MP4.</p><Link className="cv-button cv-button--secondary" to="/studio/timeline" onClick={() => { try { localStorage.setItem("cinema-vault-storytelling-handoff-v1", JSON.stringify({ narration: script.trim(), savedAt: Date.now() })); } catch { setProjectMessage("Timeline Studio သို့ Storytelling စာသား မပို့နိုင်ပါ။ Browser Storage ကို စစ်ပါ။"); } }}>Open AI Recap Timeline Studio</Link></div></section>
     <Link className="cv-back" to="/">← Back to Cinema Vault</Link>
   </div>;
 }
