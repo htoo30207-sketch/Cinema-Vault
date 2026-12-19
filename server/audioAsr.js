@@ -84,6 +84,7 @@ async function transcribeChunk(bytes, filename, apiKey) {
         form.set("response_format", timestampCapable ? "verbose_json" : "json");
         form.set("prompt", prompt);
         if (timestampCapable) form.append("timestamp_granularities[]", "segment");
+        form.append("timestamp_granularities[]", "word");
         if (PROVIDER === "Groq" && process.env.GROQ_ASR_LANGUAGE) form.set("language", process.env.GROQ_ASR_LANGUAGE);
         if (PROVIDER === "OpenAI" && process.env.OPENAI_ASR_LANGUAGES) {
           const languages = process.env.OPENAI_ASR_LANGUAGES.split(",").map(value => value.trim()).filter(Boolean);
@@ -111,7 +112,7 @@ async function transcribeChunk(bytes, filename, apiKey) {
         ? (payload?.candidates?.[0]?.content?.parts || []).map(part => part.text || "").join("\n").trim()
         : payload.text;
       if (typeof transcript !== "string" || !transcript.trim()) throw new Error(PROVIDER + " speech transcription response did not contain text.");
-      return { text: normalizeSpeech(transcript), segments: Array.isArray(payload?.segments) ? payload.segments : null };
+      return { text: normalizeSpeech(transcript), segments: Array.isArray(payload?.segments) ? payload.segments : null, words: Array.isArray(payload?.words) ? payload.words : null };
     } catch (error) {
       lastError = error;
       if (attempt < 5 && (!error.status || error.status >= 500 || error.status === 429)) {
@@ -186,6 +187,7 @@ export async function transcribeClearSpeech(videoPath, onProgress = () => {}) {
     const files = (await readdir(tempDir)).filter(name => /^chunk-\d{4}\.wav$/u.test(name)).sort();
     if (!files.length) throw new Error("FFmpeg did not produce any audio chunks.");
     const segments = [];
+    const wordTimestamps = [];
     let totalAudioBytes = 0;
     let rejectedNonSpeech = 0;
     for (let index = 0; index < files.length; index += 1) {
@@ -200,6 +202,15 @@ export async function transcribeClearSpeech(videoPath, onProgress = () => {}) {
       const endMs = startMs + CHUNK_SECONDS * 1000;
       onProgress({ stage: "transcribing", progress: Math.min(95, Math.round(index / files.length * 95)), completedClips: index, totalClips: files.length });
       const transcript = await transcribeChunk(bytes, filename, apiKey);
+      if (Array.isArray(transcript.words)) {
+        for (const word of transcript.words) {
+          const wordText = normalizeSpeech(word?.word || word?.text);
+          const wordStart = Number(word?.start);
+          const wordEnd = Number(word?.end);
+          if (!wordText || !Number.isFinite(wordStart) || !Number.isFinite(wordEnd) || wordEnd <= wordStart) continue;
+          wordTimestamps.push({ text: wordText, startMs: startMs + Math.round(wordStart * 1000), endMs: startMs + Math.round(wordEnd * 1000) });
+        }
+      }
       const evaluated = evaluateTranscriptPayload(transcript, startMs, endMs);
       if (!evaluated.candidates.length) {
         if (evaluated.reason === "non-speech") rejectedNonSpeech += 1;
@@ -216,6 +227,8 @@ export async function transcribeClearSpeech(videoPath, onProgress = () => {}) {
       chunkSeconds: CHUNK_SECONDS,
       reviewRequired: segments.length > 0,
       segments,
+      wordTimestamps,
+      timingPrecision: wordTimestamps.length ? "provider-word" : segments.some(item => item.timingPrecision === "provider-segment") ? "provider-segment" : "chunk-estimate",
       candidateSegments: segments.length,
       acceptedSegments: 0,
       reviewSegments: segments.length,
