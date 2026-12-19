@@ -264,8 +264,8 @@ export default function AIRecapTimelineStudio() {
         body: JSON.stringify({
           segments: [{ start: 0, end: video.duration }],
           narrationText: narration.trim(),
-          // This studio rebuilds subtitle timing from the actual generated voice duration.
-          // Imported source SRT timestamps are references only and must not constrain Burmese storytelling narration.
+          // Default mode rebuilds subtitle timing from generated voice duration.
+          // Scene-by-scene sync is opt-in and preserves imported SRT/VTT timestamps as source-scene boundaries.
           subtitles: generatedCues.map(cue => ({ ...cue, startMs: sceneBySceneSync ? cue.startMs : 0, endMs: sceneBySceneSync ? cue.endMs : 0 })),
           voice, voiceId: voice === "elevenlabs:myvoice1" ? myVoice1Id : voice === "elevenlabs:myvoice2" ? myVoice2Id : voice === "elevenlabs:custom" ? customVoiceId : "", voiceTone, speed, volume, sourceAudioVolume, audioAssetIds, audioAssetTracks: audioTrackSettings.map(item => ({ startSeconds: item.startSeconds.trim() === "" ? null : Number(item.startSeconds), volume: item.volume, kind: item.kind })), logoAssetId,
           logoWidth, logoX, logoY, aspectRatio: aspect, outputSize: Number(resolution),
