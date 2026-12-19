@@ -82,7 +82,7 @@ export default function TimelineEditorPage() {
         if (job.status === "completed") {
           const output = job.clips?.[0];
           if (output) setExported(output);
-          setJobMessage("Final Movie Recap MP4 completed. Video, Thiha narration, and Burmese subtitles are combined.");
+          setJobMessage("Final Movie Recap MP4 completed. Video, speaker-matched Thiha/Nilar narration, and Burmese subtitles are combined.");
         }
       } catch (error) {
         if (active) setJobMessage(error instanceof Error ? error.message : "Could not check export status.");
@@ -243,7 +243,7 @@ export default function TimelineEditorPage() {
       <textarea id="cv-speaker-voices" className="cv-field" rows={3} value={speakerVoiceText} onChange={event => setSpeakerVoiceText(event.target.value)} placeholder={"ကျော်=Thiha\nမေ=Nilar"} />
       <p className="cv-tool-note">ဇာတ်ညွှန်းထဲက နာမည်နဲ့ ဒီနေရာက နာမည်ကို တစ်ထပ်တည်းရေးပါ။ ဥပမာ ကျော်: စကားပြောစာသား၊ မေ: စကားပြောစာသား။ အသံသတ်မှတ်ချက်မှာ နာမည်=Thiha သို့မဟုတ် နာမည်=Nilar ဟုရေးပါ။ နာမည်မပါသော စာကြောင်းများကို မူလရွေးထားသောအသံဖြင့် ဖတ်ပါမယ်။</p>
       <label className="cv-upload-zone cv-subtitle-upload">
-        <Subtitles size={22}/><strong>Import narration script (TXT) or subtitles (SRT/VTT)</strong><span>TXT ဇာတ်ညွှန်းကို တိုက်ရိုက်ထည့်နိုင်ပါတယ်။ စာကြောင်းတွေကို အလိုအလျောက်ခွဲပြီး Thiha အသံနဲ့ စာတန်း Timing ကို ပြန်ချိန်ပါမယ်။ SRT/VTT ရှိရင်လည်း ဆက်သုံးနိုင်ပါတယ်။</span>
+        <Subtitles size={22}/><strong>Import narration script (TXT) or subtitles (SRT/VTT)</strong><span>TXT ဇာတ်ညွှန်းကို တိုက်ရိုက်ထည့်နိုင်ပါတယ်။ စကားပြောသူအမည်ပါရင် Thiha/Nilar အသံကို အလိုအလျောက်ရွေးပြီး စာတန်း Timing ကို ပြန်ချိန်ပါမယ်။ SRT/VTT ရှိရင်လည်း ဆက်သုံးနိုင်ပါတယ်။</span>
         <input type="file" accept=".txt,.srt,.vtt,text/plain,text/vtt,application/x-subrip" onChange={event => {
           const file = event.target.files?.[0];
           if (!file) return;
@@ -261,7 +261,7 @@ export default function TimelineEditorPage() {
             }
             const cues = parseSubtitleFile(source);
             setSubtitleCues(cues);
-            if (cues.length && !narrationText.trim()) setNarrationText(cues.map(cue => cue.text).join(" "));
+            if (cues.length && !narrationText.trim()) setNarrationText(cues.map(cue => cue.text).join("\n"));
             setSubtitleMessage(cues.length ? cues.length + " စာကြောင်း ထည့်ပြီးပါပြီ။ Thiha/Nilar အသံတစ်ကြောင်းချင်းစီရဲ့ တကယ့်ကြာချိန်အတိုင်း စာတန်း Timing ကို ပြန်တွက်ပါမယ်။" : "No valid timed SRT/VTT cues found.");
           };
           reader.onerror = () => setSubtitleMessage("Could not read subtitle file.");
@@ -269,7 +269,7 @@ export default function TimelineEditorPage() {
         }}/>
       </label>
       {subtitleMessage && <p className="cv-import-message" role="status">{subtitleMessage}</p>}
-      {subtitleCues.length > 0 && <p className="cv-tool-note">{subtitleCues.length} subtitle cues ready · original SRT အချိန်တွေကို ဖယ်ပြီး Thiha အသံနဲ့ တစ်ထပ်တည်းကျအောင် ပြန်ချိန်ပါမယ်။</p>}
+      {subtitleCues.length > 0 && <p className="cv-tool-note">{subtitleCues.length} subtitle cues ready · original SRT အချိန်တွေကို ဖယ်ပြီး အသံတစ်ကြောင်းချင်းစီနဲ့ တစ်ထပ်တည်းကျအောင် ပြန်ချိန်ပါမယ်။</p>}
       {!subtitleCues.length && narrationText.trim() && <p className="cv-tool-note">TXT / pasted script mode · {buildNarrationCues(narrationText).length || "200 ကျော်"} narration cues will be generated automatically.</p>}
     </section>
     <section className="cv-studio-panel">
