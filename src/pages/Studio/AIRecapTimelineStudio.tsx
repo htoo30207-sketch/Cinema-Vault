@@ -145,16 +145,20 @@ export default function AIRecapTimelineStudio() {
   }, [jobId, jobStatus]);
 
   const generatedCues = useMemo(() => {
+    // Narration is the single source of truth for every visible/exported subtitle.
+    // Imported SRT/VTT timing is reused only when every cue matches the exact
+    // narration sentence at the same index; imported wording is never displayed.
     const narrationCues = splitScript(narration);
-    if (!subtitleCues.length) return narrationCues;
-    const stripPrefix = (value: string) => value.replace(/^([^:：]{1,40})\\s*[:：]\\s*/gmu, "");
-    const normalizeText = (value: string) => value.normalize("NFC").replace(/[\\s\\p{P}\\p{S}]/gu, "");
-    const narrationText = normalizeText(stripPrefix(narration));
-    const subtitleText = normalizeText(subtitleCues.map(cue => stripPrefix(cue.text)).join(""));
-    // Keep imported SRT timing only when its text matches the narration.
-    // Otherwise rebuild subtitle cues from the narration so Export cannot be
-    // blocked by stale or unrelated subtitle text.
-    return narrationText === subtitleText ? subtitleCues : narrationCues;
+    if (!subtitleCues.length || subtitleCues.length !== narrationCues.length) return narrationCues;
+    const sameText = narrationCues.every((cue, index) =>
+      cue.text.normalize("NFC").trim() === String(subtitleCues[index]?.text || "").normalize("NFC").trim()
+    );
+    if (!sameText) return narrationCues;
+    return narrationCues.map((cue, index) => ({
+      ...cue,
+      startMs: subtitleCues[index].startMs,
+      endMs: subtitleCues[index].endMs
+    }));
   }, [subtitleCues, narration]);
   useEffect(() => {
     setAutoSpeakerSegments([]);
