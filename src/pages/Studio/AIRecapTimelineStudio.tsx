@@ -108,6 +108,12 @@ export default function AIRecapTimelineStudio() {
   const [myVoice1Id, setMyVoice1Id] = useState("IKne3meq5aSn9XLyUdCD");
   const [myVoice2Id, setMyVoice2Id] = useState("iP95p4xoKVk53GoZ742B");
   const [customVoiceId, setCustomVoiceId] = useState("");
+  const [individualVoice, setIndividualVoice] = useState("my-MM-ThihaNeural");
+  const [individualVoiceId, setIndividualVoiceId] = useState("IKne3meq5aSn9XLyUdCD");
+  const [individualVoiceBusy, setIndividualVoiceBusy] = useState(false);
+  const [individualVoiceMessage, setIndividualVoiceMessage] = useState("");
+  const [individualVoiceAudio, setIndividualVoiceAudio] = useState<File | null>(null);
+  const [individualVoiceAudioUrl, setIndividualVoiceAudioUrl] = useState("");
   const [speed, setSpeed] = useState(1);
   const [volume, setVolume] = useState(1);
   const [sourceAudioVolume, setSourceAudioVolume] = useState(0.18);
@@ -174,6 +180,24 @@ export default function AIRecapTimelineStudio() {
     setLogoPreviewUrl(url);
     return () => URL.revokeObjectURL(url);
   }, [logoFile]);
+
+  useEffect(() => {
+    if (!individualVoiceAudio) { setIndividualVoiceAudioUrl(""); return; }
+    const url = URL.createObjectURL(individualVoiceAudio);
+    setIndividualVoiceAudioUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [individualVoiceAudio]);
+
+  useEffect(() => {
+    setIndividualVoiceAudio(null);
+    setIndividualVoiceMessage("");
+  }, [narration, individualVoice, individualVoiceId, voiceTone, speed, volume]);
+
+  useEffect(() => {
+    if (individualVoice === "elevenlabs:myvoice1") setIndividualVoiceId(myVoice1Id);
+    else if (individualVoice === "elevenlabs:myvoice2") setIndividualVoiceId(myVoice2Id);
+    else if (individualVoice === "elevenlabs:custom") setIndividualVoiceId("");
+  }, [individualVoice]);
 
   useEffect(() => {
     if (!jobId || jobStatus === "completed" || jobStatus === "failed") return;
@@ -381,18 +405,84 @@ export default function AIRecapTimelineStudio() {
     }
   }
 
+  async function generateIndividualVoice() {
+    if (!narration.trim()) { setIndividualVoiceMessage("အသံထုတ်ရန် ဇာတ်ကြောင်းစာသား အရင်ထည့်ပါ။"); return; }
+    const selectedVoiceId = individualVoice.startsWith("elevenlabs:") ? individualVoiceId.trim() : "";
+    if (individualVoice.startsWith("elevenlabs:") && !/^[A-Za-z0-9_-]{8,64}$/.test(selectedVoiceId)) {
+      setIndividualVoiceMessage("မှန်ကန်တဲ့ ElevenLabs Voice ID ထည့်ပါ။");
+      return;
+    }
+    if (!["gemini:charon"].includes(individualVoice) && !individualVoice.startsWith("elevenlabs:") && voiceTone !== "neutral") {
+      setIndividualVoiceMessage("Thiha၊ Nilar နဲ့ Giuseppe မှာ Voice Tone ကို Normal ထားပေးပါ။");
+      return;
+    }
+    setIndividualVoiceBusy(true);
+    setIndividualVoiceAudio(null);
+    setIndividualVoiceMessage("ရွေးထားတဲ့ အသံတစ်မျိုးတည်းနဲ့ ဇာတ်ကြောင်းကို ထုတ်လုပ်နေပါတယ်…");
+    try {
+      const response = await fetch("/api/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: narration.trim(), voice: individualVoice, voiceId: selectedVoiceId, tone: voiceTone, speed, volume })
+      });
+      const started = await response.json();
+      if (!response.ok || !started.jobId) throw new Error(started.error || "အသံထုတ်လုပ်မှု စတင်မရပါ။");
+      let audioUrl = "";
+      for (let attempt = 0; attempt < 240; attempt += 1) {
+        await new Promise(resolve => window.setTimeout(resolve, 1500));
+        const statusResponse = await fetch("/api/jobs/" + encodeURIComponent(started.jobId), { cache: "no-store" });
+        const statusData = await statusResponse.json();
+        if (!statusResponse.ok) throw new Error(statusData.error || "အသံထုတ်လုပ်မှု အခြေအနေ မရပါ။");
+        if (statusData.job?.status === "failed") throw new Error(statusData.job.error || "အသံထုတ်လုပ်မှု မအောင်မြင်ပါ။");
+        if (statusData.job?.status === "completed" && statusData.job.audio?.url) {
+          audioUrl = statusData.job.audio.url;
+          break;
+        }
+      }
+      if (!audioUrl) throw new Error("အသံထုတ်လုပ်ချိန် ကျော်လွန်သွားပါတယ်။ ထပ်စမ်းကြည့်ပါ။");
+      const audioResponse = await fetch(audioUrl, { cache: "no-store" });
+      if (!audioResponse.ok) throw new Error("ထုတ်ပြီးသား အသံဖိုင်ကို ရယူမရပါ။");
+      const audioBlob = await audioResponse.blob();
+      if (!audioBlob.size) throw new Error("ထုတ်ပြီးသား အသံဖိုင် ဗလာဖြစ်နေပါတယ်။");
+      const audioFile = new File([audioBlob], "individual-voice-" + Date.now() + ".mp3", { type: "audio/mpeg" });
+      setIndividualVoiceAudio(audioFile);
+      setIndividualVoiceMessage("အသံထုတ်လုပ်မှု အောင်မြင်ပါပြီ။ အောက်က Audio ကို နားထောင်ပြီး MP4 Export လုပ်နိုင်ပါပြီ။");
+    } catch (error) {
+      setIndividualVoiceMessage(error instanceof Error ? error.message : "အသံထုတ်လုပ်မှု မအောင်မြင်ပါ။");
+    } finally {
+      setIndividualVoiceBusy(false);
+    }
+  }
+
   async function exportProject() {
     if (!video) return;
-    const selectedElevenLabsId = voice === "elevenlabs:myvoice1" ? myVoice1Id : voice === "elevenlabs:myvoice2" ? myVoice2Id : voice === "elevenlabs:custom" ? customVoiceId : "";
-    if (voice.startsWith("elevenlabs:") && !/^[A-Za-z0-9_-]{8,64}$/.test(selectedElevenLabsId)) { setJobMessage("ရွေးထားသော ElevenLabs Voice အတွက် မှန်ကန်သည့် Voice ID ထည့်ပါ။"); return; }
+    const activeVoice = individualVoiceAudio ? individualVoice : voice;
+    const selectedElevenLabsId = individualVoiceAudio
+      ? (individualVoice.startsWith("elevenlabs:") ? individualVoiceId : "")
+      : voice === "elevenlabs:myvoice1" ? myVoice1Id : voice === "elevenlabs:myvoice2" ? myVoice2Id : voice === "elevenlabs:custom" ? customVoiceId : "";
+    if (activeVoice.startsWith("elevenlabs:") && !/^[A-Za-z0-9_-]{8,64}$/.test(selectedElevenLabsId)) { setJobMessage("ရွေးထားသော ElevenLabs Voice အတွက် မှန်ကန်သည့် Voice ID ထည့်ပါ။"); return; }
     if (!narration.trim()) { setJobMessage("မြန်မာဇာတ်ကြောင်းစာသား ထည့်ပါ။"); return; }
     if (!generatedCues.length) { setJobMessage("စာကြောင်း ၂၀၀ အထိသာ Export လုပ်နိုင်ပါတယ်။"); return; }
     const speakerVoiceMap: Record<string, string> = {};
-    const exportVoice = voice === "auto:thiha-nilar" ? "my-MM-ThihaNeural" : voice;
-    if (voice === "auto:thiha-nilar" && !autoSpeakerSegments.length) {
+    const exportVoice = activeVoice === "auto:thiha-nilar" ? "my-MM-ThihaNeural" : activeVoice;
+    const exportAutoSpeakerSegments = individualVoiceAudio ? [] : autoSpeakerSegments;
+    const exportAutoSpeakerCueVoices = individualVoiceAudio ? [] : autoSpeakerCueVoices;
+    // A freshly generated individual narration replaces older narration tracks;
+    // keep only the user's BGM and SFX tracks alongside it.
+    const additionalAudioFiles = individualVoiceAudio
+      ? narrationAudioFiles.filter((_, index) => audioTrackSettings[index]?.kind !== "narration")
+      : narrationAudioFiles;
+    const additionalAudioTrackSettings = individualVoiceAudio
+      ? audioTrackSettings.filter(item => item.kind !== "narration")
+      : audioTrackSettings;
+    if (individualVoiceAudio && additionalAudioFiles.length > 9) {
+      setJobMessage("Individual Voice အပါအဝင် Audio Track ၁၀ ခုထက် မပိုရပါ။");
+      return;
+    }
+    if (activeVoice === "auto:thiha-nilar" && !autoSpeakerSegments.length) {
       setJobMessage("Thiha + Nilar ကို အလိုအလျောက်သုံးရန် မူရင်း Video ကို Upload လုပ်ပြီး Auto Speaker Detection ကို အရင်နှိပ်ပါ။"); return;
     }
-    if (autoSpeakerSegments.length && (!["my-MM-ThihaNeural", "my-MM-NilarNeural"].includes(exportVoice) || voiceTone !== "neutral")) {
+    if (exportAutoSpeakerSegments.length && (!["my-MM-ThihaNeural", "my-MM-NilarNeural"].includes(exportVoice) || voiceTone !== "neutral")) {
       setJobMessage("Auto Speaker အတွက် Thiha သို့မဟုတ် Nilar ကိုရွေးပြီး Voice Tone ကို Neutral ထားပါ။"); return;
     }
     // Subtitle wording is generated from narration above, so a second
@@ -406,9 +496,10 @@ export default function AIRecapTimelineStudio() {
     try {
       let audioAssetIds: string[] = [];
       let logoAssetId: string | null = null;
-      if (narrationAudioFiles.length || logoFile) {
+      if (additionalAudioFiles.length || logoFile || individualVoiceAudio) {
         const assets = new FormData();
-        narrationAudioFiles.forEach(item => assets.append("narrationAudio", item));
+        if (individualVoiceAudio) assets.append("narrationAudio", individualVoiceAudio);
+        additionalAudioFiles.forEach(item => assets.append("narrationAudio", item));
         if (logoFile) assets.append("logo", logoFile);
         const uploadResponse = await fetch("/api/recap-assets", { method: "POST", body: assets });
         const uploaded = await uploadResponse.json();
@@ -425,8 +516,16 @@ export default function AIRecapTimelineStudio() {
           // derives source intervals from narration sentence weights and measured TTS durations.
           autoSceneSync: sceneBySceneSync,
           precisionAudioSync,
-          subtitles: generatedCues.map(cue => ({ ...cue, startMs: (sceneBySceneSync || autoSpeakerSegments.length > 0) ? cue.startMs : 0, endMs: (sceneBySceneSync || autoSpeakerSegments.length > 0) ? cue.endMs : 0 })),
-          voice: exportVoice, voiceId: voice === "elevenlabs:myvoice1" ? myVoice1Id : voice === "elevenlabs:myvoice2" ? myVoice2Id : voice === "elevenlabs:custom" ? customVoiceId : "", speakerVoiceMap, autoSpeakerSegments, autoSpeakerCueVoices, voiceTone, speed, volume, sourceAudioVolume, audioAssetIds, audioAssetTracks: audioTrackSettings.map(item => ({ startSeconds: item.startSeconds.trim() === "" ? null : Number(item.startSeconds), volume: item.volume, kind: item.kind })), logoAssetId,
+          subtitles: generatedCues.map(cue => ({ ...cue, startMs: (sceneBySceneSync || exportAutoSpeakerSegments.length > 0) ? cue.startMs : 0, endMs: (sceneBySceneSync || exportAutoSpeakerSegments.length > 0) ? cue.endMs : 0 })),
+          voice: exportVoice, voiceId: selectedElevenLabsId, speakerVoiceMap,
+          autoSpeakerSegments: exportAutoSpeakerSegments, autoSpeakerCueVoices: exportAutoSpeakerCueVoices.length ? exportAutoSpeakerCueVoices : null,
+          voiceTone: individualVoiceAudio ? "neutral" : voiceTone,
+          speed: individualVoiceAudio ? 1 : speed, volume: individualVoiceAudio ? 1 : volume,
+          sourceAudioVolume, audioAssetIds,
+          audioAssetTracks: [
+            ...(individualVoiceAudio ? [{ startSeconds: null, volume: 1, kind: "narration" as const }] : []),
+            ...additionalAudioTrackSettings.map(item => ({ startSeconds: item.startSeconds.trim() === "" ? null : Number(item.startSeconds), volume: item.volume, kind: item.kind }))
+          ], logoAssetId,
           logoWidth, logoX, logoY, aspectRatio: aspect, outputSize: Number(resolution),
           subtitleFontSize: subtitleSize, subtitleFont, subtitleSizeLevel, subtitleEnabled, subtitlePosition: subtitleY, subtitlePreviewWidth: previewRef.current?.getBoundingClientRect().width || 560,
           watermark, watermarkSize, watermarkX, watermarkY, blurMasks: blurMasks.map(({ x, y, width, height }) => ({ x, y, width, height }))
@@ -547,7 +646,16 @@ export default function AIRecapTimelineStudio() {
         reader.readAsText(chosen);
       }}/></label>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(150px,1fr))", gap: 12, marginTop: 14 }}>
-        <label className="cv-field-label">Narration Voice<select style={field} value={voice} onChange={e => setVoice(e.target.value)}><option value="my-MM-ThihaNeural">Thiha · Myanmar</option><option value="my-MM-NilarNeural">Nilar · Myanmar</option><option value="auto:thiha-nilar">Thiha + Nilar · Myanmar (Auto)</option><option value="it-IT-GiuseppeMultilingualNeural">Giuseppe · Multilingual</option><option value="gemini:charon">Gemini Charon</option><option value="elevenlabs:myvoice1">ElevenLabs · My Voice 1</option><option value="elevenlabs:myvoice2">ElevenLabs · My Voice 2</option><option value="elevenlabs:custom">ElevenLabs · Custom Voice ID</option></select></label>
+        <label className="cv-field-label">Individual Voice Generator<select style={field} value={individualVoice} onChange={e => setIndividualVoice(e.target.value)}><option value="my-MM-ThihaNeural">Thiha · Myanmar</option><option value="my-MM-NilarNeural">Nilar · Myanmar</option><option value="it-IT-GiuseppeMultilingualNeural">Giuseppe · Multilingual</option><option value="gemini:charon">Gemini · Charon</option><option value="elevenlabs:myvoice1">ElevenLabs · My Voice 1</option><option value="elevenlabs:myvoice2">ElevenLabs · My Voice 2</option><option value="elevenlabs:custom">ElevenLabs · Custom Voice ID</option></select></label>
+        {individualVoice.startsWith("elevenlabs:") && <label className="cv-field-label">Individual Voice ID<input style={field} value={individualVoiceId} onChange={e => { const value = e.target.value.trim(); setIndividualVoiceId(value); if (individualVoice === "elevenlabs:myvoice1") setMyVoice1Id(value); if (individualVoice === "elevenlabs:myvoice2") setMyVoice2Id(value); }} placeholder="ElevenLabs Voice ID"/></label>}
+        <button type="button" style={{ ...button, marginTop: 8 }} onClick={generateIndividualVoice} disabled={individualVoiceBusy || !narration.trim()}>{individualVoiceBusy ? "Generating individual voice…" : "Generate Individual Voice Audio"}</button>
+        {individualVoiceMessage && <p className="cv-tool-note" role="status">{individualVoiceMessage}</p>}
+        {individualVoiceAudioUrl && <div style={{ marginTop: 10 }}>
+          <audio controls preload="metadata" src={individualVoiceAudioUrl} style={{ width: "100%" }}/>
+          <small className="cv-tool-note">ဒီအသံကို MP4 Export မှာ အဓိက Narration အဖြစ်သုံးပါမယ်။ ရှိပြီးသား Narration Track တွေကို အစားထိုးပြီး BGM / SFX ကို ဆက်ထည့်ပါမယ်။</small>
+          <button type="button" style={{ ...button, marginTop: 8, background: "#555b6b" }} onClick={() => setIndividualVoiceAudio(null)}>Remove generated audio</button>
+        </div>}
+        <label className="cv-field-label">MP4 Export Voice / Dual Auto Speaker<select style={field} value={voice} onChange={e => setVoice(e.target.value)}><option value="my-MM-ThihaNeural">Thiha · Myanmar</option><option value="my-MM-NilarNeural">Nilar · Myanmar</option><option value="auto:thiha-nilar">Thiha + Nilar · Myanmar (Auto Speaker Dual Voice)</option><option value="it-IT-GiuseppeMultilingualNeural">Giuseppe · Multilingual</option><option value="gemini:charon">Gemini Charon</option><option value="elevenlabs:myvoice1">ElevenLabs · My Voice 1</option><option value="elevenlabs:myvoice2">ElevenLabs · My Voice 2</option><option value="elevenlabs:custom">ElevenLabs · Custom Voice ID</option></select></label>
         <div className="cv-field-label">Auto Speaker Detection · အသံအလိုအလျောက်ခွဲခြားခြင်း
         <button style={{ ...button, marginTop: 7, width: "100%" }} type="button" onClick={detectSpeakersAutomatically} disabled={!video || speakerDetectionBusy}>
           {speakerDetectionBusy ? "အသံခွဲခြားနေသည်…" : "မူရင်းဗီဒီယိုအသံကို Auto Detect လုပ်မည်"}
