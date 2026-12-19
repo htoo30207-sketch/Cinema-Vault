@@ -536,7 +536,7 @@ export default function AIRecapTimelineStudio() {
       {jobMessage && <p className="cv-import-message" role="status">{jobMessage}</p>}
       {exported && <a className="cv-button cv-button--secondary cv-timeline-download" href={exported.url} download={exported.filename}><Download size={16}/> Download MP4 · {(exported.size / 1048576).toFixed(1)} MB</a>}
       {subtitleFile && <a className="cv-button cv-button--secondary cv-timeline-download" href={subtitleFile.url} download={subtitleFile.filename}><Subtitles size={16}/> Download speech-synced SRT · {(subtitleFile.size / 1024).toFixed(1)} KB</a>}
-      <p className="cv-tool-note"><WandSparkles size={12} style={{ display: "inline", verticalAlign: "middle" }}/> Export မလုပ်ခင် Preview နဲ့ Setting တွေကို ပြန်စစ်ပါ။ Audio ducking, BGM, transitions နဲ့ keyframe pan/zoom များကို backend မချိတ်ဆက်မချင်း အလုပ်လုပ်နေပြီဟု မယူဆပါနှင့်။</p>
+      <p className="cv-tool-note"><WandSparkles size={12} style={{ display: "inline", verticalAlign: "middle" }}/> Export မလုပ်မီ Preview၊ စာတန်းနဲ့ Setting များကို စစ်ဆေးပါ။ လက်ရှိ Export တွင် မူရင်းဗီဒီယိုအသံကို ပိတ်ထားပြီး သီးခြား BGM/SFX ဖိုင်များကို ထည့်သွင်းနိုင်ပါသည်။ Automatic audio ducking၊ video transitions နဲ့ keyframe pan/zoom တို့ကို မထောက်ပံ့သေးပါ။</p>
     </section>
     <Link className="cv-back" to="/studio">← Back to Recap Studio</Link>
   </div>;
