@@ -259,6 +259,23 @@ export default function AIRecapTimelineStudio() {
     if (voice.startsWith("elevenlabs:") && !/^[A-Za-z0-9_-]{8,64}$/.test(selectedElevenLabsId)) { setJobMessage("ရွေးထားသော ElevenLabs Voice အတွက် မှန်ကန်သည့် Voice ID ထည့်ပါ။"); return; }
     if (!narration.trim()) { setJobMessage("မြန်မာဇာတ်ကြောင်းစာသား ထည့်ပါ။"); return; }
     if (!generatedCues.length) { setJobMessage("စာကြောင်း ၂၀၀ အထိသာ Export လုပ်နိုင်ပါတယ်။"); return; }
+    const speakerVoiceMap: Record<string, string> = {};
+    for (const line of speakerVoiceText.split(/\\r?\\n/u)) {
+      const separator = line.indexOf("=");
+      if (separator < 1) continue;
+      const speaker = line.slice(0, separator).trim();
+      const selected = line.slice(separator + 1).trim().toLowerCase();
+      if (speaker && (selected === "thiha" || selected === "nilar")) speakerVoiceMap[speaker] = selected === "thiha" ? "my-MM-ThihaNeural" : "my-MM-NilarNeural";
+    }
+    if (speakerVoiceText.trim() && Object.keys(speakerVoiceMap).length !== speakerVoiceText.split(/\\r?\\n/u).filter(line => line.trim()).length) {
+      setJobMessage("Speaker Mapping ကို ဇာတ်ကောင်နာမည် = Thiha သို့မဟုတ် Nilar ပုံစံဖြင့်ရေးပါ။"); return;
+    }
+    if (Object.keys(speakerVoiceMap).length && (!["my-MM-ThihaNeural", "my-MM-NilarNeural"].includes(voice) || voiceTone !== "neutral")) {
+      setJobMessage("Speaker အလိုက် Thiha/Nilar ပြောင်းရန် Thiha သို့မဟုတ် Nilar ကိုရွေးပြီး Voice Tone ကို Neutral ထားပါ။"); return;
+    }
+    if (Object.keys(speakerVoiceMap).length && generatedCues.some(cue => !/^([^:：]{1,40})\\s*[:：]\\s*.+$/u.test(cue.text))) {
+      setJobMessage("Speaker Mapping ဖွင့်ထားပါက Narration စာကြောင်းတိုင်းကို ဇာတ်ကောင်နာမည်: စာသား ပုံစံဖြင့်ရေးပါ။"); return;
+    }
     const normalized = (s: string) => s.normalize("NFC").replace(/[\s\p{P}\p{S}]/gu, "");
     if (normalized(narration) !== normalized(generatedCues.map(c => c.text).join(""))) {
       setJobMessage("Narration နဲ့ Subtitle စာသား မတူပါ။ စာသားတူညီအောင် ပြင်ပါ။"); return;
