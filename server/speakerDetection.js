@@ -28,6 +28,7 @@ function splitNarrationLines(value) {
     const prefix = match ? match[1].trim() + ": " : "";
     const body = match ? match[2].trim() : line;
     return body.split(/(?<=[။!?])\s*/u).map(sentence => sentence.trim()).filter(Boolean).map(sentence => prefix + sentence);
+  });
 }
 
 export async function detectSpeakerGenders(videoPath, narrationText = "") {
