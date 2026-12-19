@@ -13,7 +13,7 @@ async def main():
     if not text:
         raise ValueError("No narration text provided")
 
-    allowed_voices = {"my-MM-ThihaNeural", "it-IT-GiuseppeMultilingualNeural"}
+    allowed_voices = {"my-MM-ThihaNeural", "my-MM-NilarNeural", "it-IT-GiuseppeMultilingualNeural"}
     if voice not in allowed_voices:
         raise ValueError("Unsupported TTS voice")
 

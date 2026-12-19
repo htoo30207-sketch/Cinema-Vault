@@ -19,23 +19,19 @@ const makeSegment = (start: number, end: number): Segment => ({ id: `${Date.now(
 function buildNarrationCues(source: string): SubtitleCue[] {
   const normalized = source.replace(/\r/g, "").trim();
   if (!normalized) return [];
-  const sentences = normalized.split(/(?<=[။!?])\s*|\n+/u).map(value => value.trim()).filter(Boolean);
   const lines: string[] = [];
-  for (const sentence of sentences) {
-    if (sentence.length <= 450) { lines.push(sentence); continue; }
-    const clauses = sentence.split(/(?<=၊)\s*/u).filter(Boolean);
-    let current = "";
-    for (const clause of clauses) {
-      if ((current + clause).length <= 450) current += clause;
-      else {
-        if (current) lines.push(current.trim());
-        current = "";
-        const chars = Array.from(clause);
-        while (chars.length > 450) lines.push(chars.splice(0, 450).join(""));
-        current = chars.join("");
-      }
+  const sourceLines = normalized.split(/\n+/u).map(value => value.trim()).filter(Boolean);
+  for (const sourceLine of sourceLines) {
+    const match = sourceLine.match(/^([^:：]{1,40})\s*[:：]\s*(.+)$/u);
+    const prefix = match ? `${match[1].trim()}: ` : "";
+    const body = match ? match[2].trim() : sourceLine;
+    const sentences = body.split(/(?<=[။!?])\s*/u).map(value => value.trim()).filter(Boolean);
+    for (const sentence of sentences) {
+      if ((prefix + sentence).length <= 450) { lines.push(prefix + sentence); continue; }
+      const chars = Array.from(sentence);
+      while (chars.length > 450) lines.push(prefix + chars.splice(0, 450).join(""));
+      if (chars.length) lines.push(prefix + chars.join(""));
     }
-    if (current.trim()) lines.push(current.trim());
   }
   if (lines.length > 200) return [];
   return lines.map((text, index) => ({ id: index + 1, startMs: 0, endMs: 0, text }));
@@ -58,6 +54,7 @@ export default function TimelineEditorPage() {
   const [jobMessage, setJobMessage] = useState("");
   const [exported, setExported] = useState<JobClip | null>(null);
   const [narrationText, setNarrationText] = useState("");
+  const [speakerVoiceText, setSpeakerVoiceText] = useState("");
   const [subtitleCues, setSubtitleCues] = useState<SubtitleCue[]>([]);
   const [subtitleMessage, setSubtitleMessage] = useState("");
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -85,7 +82,7 @@ export default function TimelineEditorPage() {
         if (job.status === "completed") {
           const output = job.clips?.[0];
           if (output) setExported(output);
-          setJobMessage("Final Movie Recap MP4 completed. Video, Thiha narration, and Burmese subtitles are combined.");
+          setJobMessage("Final Movie Recap MP4 completed. Video, speaker-matched Thiha/Nilar narration, and Burmese subtitles are combined.");
         }
       } catch (error) {
         if (active) setJobMessage(error instanceof Error ? error.message : "Could not check export status.");
@@ -158,6 +155,16 @@ export default function TimelineEditorPage() {
     if (!video || !segments.length) return;
     if (!narrationText.trim()) { setJobMessage("Thiha အသံထုတ်ရန် မြန်မာဇာတ်ကြောင်းစာသား ထည့်ပါ။"); return; }
     const exportCues = subtitleCues.length ? subtitleCues : buildNarrationCues(narrationText);
+    const speakerVoiceMap: Record<string, string> = {};
+    for (const line of speakerVoiceText.split(/\r?\n/u)) {
+      const separator = line.indexOf("=");
+      if (separator < 1) continue;
+      const speaker = line.slice(0, separator).trim();
+      const voiceName = line.slice(separator + 1).trim().toLowerCase();
+      if (speaker && (voiceName === "thiha" || voiceName === "nilar")) {
+        speakerVoiceMap[speaker] = voiceName === "thiha" ? "my-MM-ThihaNeural" : "my-MM-NilarNeural";
+      }
+    }
     if (!exportCues.length) { setJobMessage("ဇာတ်ကြောင်းကို စာကြောင်းခွဲမရပါ။ စာသားကို ပြန်စစ်ပါ (စာကြောင်း ၂၀၀ အထိ)။"); return; }
     const invalid = segments.some(segment => !Number.isFinite(segment.start) || !Number.isFinite(segment.end) || segment.start < 0 || segment.end > duration || segment.end <= segment.start);
     if (invalid) { setJobMessage("Timeline ထဲက Start / End အချိန်တွေကို ပြန်စစ်ပါ။"); return; }
@@ -165,12 +172,12 @@ export default function TimelineEditorPage() {
     try {
       const response = await fetch(`/api/videos/${video.id}/recap-export`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ segments: segments.map(({ start, end }) => ({ start, end })), narrationText: narrationText.trim(), subtitles: exportCues })
+        body: JSON.stringify({ segments: segments.map(({ start, end }) => ({ start, end })), narrationText: narrationText.trim(), subtitles: exportCues, speakerVoiceMap })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not start timeline export.");
       setJobId(data.job.id); setJobStatus("processing"); setJobProgress(0);
-      setJobMessage("FFmpeg က Video၊ Thiha အသံနဲ့ မြန်မာစာတန်းကို ပေါင်းစပ်နေပါတယ်။");
+      setJobMessage("FFmpeg က Speaker အလိုက် Thiha/Nilar အသံတွေ၊ Video နဲ့ မြန်မာစာတန်းကို Timing ကိုက်ညီအောင် ပေါင်းစပ်နေပါတယ်။");
     } catch (error) {
       setJobStatus("failed");
       setJobMessage(error instanceof Error ? error.message : "Timeline export failed.");
@@ -230,10 +237,13 @@ export default function TimelineEditorPage() {
 
     <section className="cv-studio-panel">
       <div className="cv-studio-step"><span>03</span><div><h2>Prepare narration and subtitles</h2><p>Thiha အသံနဲ့ စာတန်းကို စာကြောင်းတစ်ကြောင်းချင်း ကိုက်ညီအောင် အလိုအလျောက် ချိန်ညှိပေးပါတယ်။</p></div></div>
-      <label className="cv-field-label" htmlFor="cv-final-narration">မြန်မာဇာတ်ကြောင်းစာသား (Thiha အသံ)</label>
-      <textarea id="cv-final-narration" className="cv-field" rows={6} value={narrationText} onChange={event => setNarrationText(event.target.value)} placeholder="မြန်မာဇာတ်ကြောင်းအပြည့်အစုံကို ဒီမှာ တိုက်ရိုက်ကူးထည့်နိုင်ပါတယ်။ အများဆုံး စာလုံး ၅,၀၀၀။" />
+      <label className="cv-field-label" htmlFor="cv-final-narration">မြန်မာဇာတ်ညွှန်း / စကားပြောစာသား</label>
+      <textarea id="cv-final-narration" className="cv-field" rows={6} value={narrationText} onChange={event => setNarrationText(event.target.value)} placeholder={"ကျော်: မင်းဘယ်ကိုသွားမလို့လဲ။\nမေ: ကျွန်မ အိမ်ပြန်မလို့ပါ။\nကျော်: ဒါဆို ငါလည်းလိုက်ခဲ့မယ်။"} />
+      <label className="cv-field-label" htmlFor="cv-speaker-voices">ဇာတ်ကောင်အလိုက် အသံသတ်မှတ်ရန်</label>
+      <textarea id="cv-speaker-voices" className="cv-field" rows={3} value={speakerVoiceText} onChange={event => setSpeakerVoiceText(event.target.value)} placeholder={"ကျော်=Thiha\nမေ=Nilar"} />
+      <p className="cv-tool-note">ဇာတ်ညွှန်းထဲက နာမည်နဲ့ ဒီနေရာက နာမည်ကို တစ်ထပ်တည်းရေးပါ။ ဥပမာ ကျော်: စကားပြောစာသား၊ မေ: စကားပြောစာသား။ အသံသတ်မှတ်ချက်မှာ နာမည်=Thiha သို့မဟုတ် နာမည်=Nilar ဟုရေးပါ။ နာမည်မပါသော စာကြောင်းများကို မူလရွေးထားသောအသံဖြင့် ဖတ်ပါမယ်။</p>
       <label className="cv-upload-zone cv-subtitle-upload">
-        <Subtitles size={22}/><strong>Import narration script (TXT) or subtitles (SRT/VTT)</strong><span>TXT ဇာတ်ညွှန်းကို တိုက်ရိုက်ထည့်နိုင်ပါတယ်။ စာကြောင်းတွေကို အလိုအလျောက်ခွဲပြီး Thiha အသံနဲ့ စာတန်း Timing ကို ပြန်ချိန်ပါမယ်။ SRT/VTT ရှိရင်လည်း ဆက်သုံးနိုင်ပါတယ်။</span>
+        <Subtitles size={22}/><strong>Import narration script (TXT) or subtitles (SRT/VTT)</strong><span>TXT ဇာတ်ညွှန်းကို တိုက်ရိုက်ထည့်နိုင်ပါတယ်။ စကားပြောသူအမည်ပါရင် Thiha/Nilar အသံကို အလိုအလျောက်ရွေးပြီး စာတန်း Timing ကို ပြန်ချိန်ပါမယ်။ SRT/VTT ရှိရင်လည်း ဆက်သုံးနိုင်ပါတယ်။</span>
         <input type="file" accept=".txt,.srt,.vtt,text/plain,text/vtt,application/x-subrip" onChange={event => {
           const file = event.target.files?.[0];
           if (!file) return;
@@ -251,19 +261,19 @@ export default function TimelineEditorPage() {
             }
             const cues = parseSubtitleFile(source);
             setSubtitleCues(cues);
-            if (cues.length && !narrationText.trim()) setNarrationText(cues.map(cue => cue.text).join(" "));
-            setSubtitleMessage(cues.length ? cues.length + " စာကြောင်း ထည့်ပြီးပါပြီ။ Thiha အသံတစ်ကြောင်းချင်းစီရဲ့ တကယ့်ကြာချိန်အတိုင်း စာတန်း Timing ကို ပြန်တွက်ပါမယ်။" : "No valid timed SRT/VTT cues found.");
+            if (cues.length && !narrationText.trim()) setNarrationText(cues.map(cue => cue.text).join("\n"));
+            setSubtitleMessage(cues.length ? cues.length + " စာကြောင်း ထည့်ပြီးပါပြီ။ Thiha/Nilar အသံတစ်ကြောင်းချင်းစီရဲ့ တကယ့်ကြာချိန်အတိုင်း စာတန်း Timing ကို ပြန်တွက်ပါမယ်။" : "No valid timed SRT/VTT cues found.");
           };
           reader.onerror = () => setSubtitleMessage("Could not read subtitle file.");
           reader.readAsText(file);
         }}/>
       </label>
       {subtitleMessage && <p className="cv-import-message" role="status">{subtitleMessage}</p>}
-      {subtitleCues.length > 0 && <p className="cv-tool-note">{subtitleCues.length} subtitle cues ready · original SRT အချိန်တွေကို ဖယ်ပြီး Thiha အသံနဲ့ တစ်ထပ်တည်းကျအောင် ပြန်ချိန်ပါမယ်။</p>}
+      {subtitleCues.length > 0 && <p className="cv-tool-note">{subtitleCues.length} subtitle cues ready · original SRT အချိန်တွေကို ဖယ်ပြီး အသံတစ်ကြောင်းချင်းစီနဲ့ တစ်ထပ်တည်းကျအောင် ပြန်ချိန်ပါမယ်။</p>}
       {!subtitleCues.length && narrationText.trim() && <p className="cv-tool-note">TXT / pasted script mode · {buildNarrationCues(narrationText).length || "200 ကျော်"} narration cues will be generated automatically.</p>}
     </section>
     <section className="cv-studio-panel">
-      <div className="cv-studio-step"><span>04</span><div><h2>Export final Movie Recap MP4</h2><p>Render selected video clips, Thiha narration, and burned-in Burmese subtitles into one MP4.</p></div></div>
+      <div className="cv-studio-step"><span>04</span><div><h2>Export final Movie Recap MP4</h2><p>Render selected video clips, speaker-matched Thiha/Nilar narration, and burned-in Burmese subtitles into one MP4.</p></div></div>
       <button className="cv-button cv-button--primary" onClick={exportTimeline} disabled={!video || !segments.length || !narrationText.trim() || jobStatus === "processing" || jobStatus === "starting"}><Scissors size={15}/>{jobStatus === "processing" || jobStatus === "starting" ? "Rendering..." : "Export final recap MP4"}</button>
       {jobStatus === "processing" && <div className="cv-transfer-progress"><div><span><span className="cv-spinner"/> FFmpeg timeline render</span><strong>{jobProgress}%</strong></div><progress max="100" value={jobProgress}/></div>}
       {jobMessage && <p className="cv-import-message" role="status">{jobMessage}</p>}
