@@ -16,8 +16,24 @@ function spokenCueText(value: string): string {
   return match ? match[2].trim() : String(value || "");
 }
 
+function cleanNarrationForSubtitles(value: string): string {
+  return String(value || "")
+    .replace(/\r/g, "")
+    .split("\n")
+    .filter(line => !/^\s*\[(?:CHECK|CAST|WHO|END)\b/i.test(line))
+    .map(line => line
+      .replace(/^\s*\[\d+\]\s*/u, "")
+      .replace(/^\s*L\d+\s+/u, "")
+      .trim())
+    .filter(Boolean)
+    .join("\n")
+    .replace(/\n{3,}/gu, "\n\n")
+    .trim();
+}
+
 function splitScript(value: string): SubtitleCue[] {
-  const sourceLines = value.replace(/\r/g, "").split(/\n+/u).map(line => line.trim()).filter(Boolean);
+  const cleaned = cleanNarrationForSubtitles(value);
+  const sourceLines = cleaned.split(/\n+/u).map(line => line.trim()).filter(Boolean);
   const texts: string[] = [];
   for (const sourceLine of sourceLines) {
     const match = sourceLine.match(/^([^:：]{1,40})\s*[:：]\s*(.+)$/u);
