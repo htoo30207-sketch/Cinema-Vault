@@ -28,7 +28,6 @@ function splitNarrationLines(value) {
     const prefix = match ? match[1].trim() + ": " : "";
     const body = match ? match[2].trim() : line;
     return body.split(/(?<=[။!?])\s*/u).map(sentence => sentence.trim()).filter(Boolean).map(sentence => prefix + sentence);
-  }).slice(0, 200);
 }
 
 export async function detectSpeakerGenders(videoPath, narrationText = "") {
@@ -38,6 +37,7 @@ export async function detectSpeakerGenders(videoPath, narrationText = "") {
   const chunkSeconds = 60;
   const narrationLines = splitNarrationLines(narrationText);
   if (!narrationLines.length) throw new Error("Auto Speaker Detection မလုပ်မီ Storytelling မြန်မာစာသားကို ထည့်ပါ။");
+  if (narrationLines.length > 200) throw new Error("Storytelling စာကြောင်း ၂၀၀ ထက် မကျော်ရပါ။");
   const numberedScript = narrationLines.map((line, index) => (index + 1) + ". " + line).join("\n");
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "cinema-vault-speaker-"));
   try {
@@ -58,7 +58,7 @@ export async function detectSpeakerGenders(videoPath, narrationText = "") {
         "The numbered Burmese text below is rewritten movie-recap narration, not necessarily a verbatim transcript:",
         numberedScript,
         "Assign a narration line to a source speaker ONLY when its meaning clearly corresponds to a specific spoken moment in this audio clip and the speaker can be matched to that audible turn. Rewritten summaries, narrator exposition, uncertain matches, and lines with no corresponding dialogue MUST be omitted; they use default voice.",
-        "Never assign a voice just because a character is mentioned. cueIndex is zero-based. Return ONLY JSON with segments [{start,end,gender,confidence}] and cueAssignments [{cueIndex,start,end,gender,confidence,matchType:'clear'}].",
+        "Never assign a voice just because a character is mentioned. cueIndex is zero-based. Return valid JSON only with a segments array and a cueAssignments array. Each cue assignment must include cueIndex, start, end, gender, confidence, and matchType set to clear.",
         "All times are seconds relative to this audio clip. Include speech only, not music or sound effects. Do not invent speakers or matches."
       ].join(" ");
       const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent", {
