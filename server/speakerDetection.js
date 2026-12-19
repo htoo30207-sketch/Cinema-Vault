@@ -25,7 +25,7 @@ export async function detectSpeakerGenders(videoPath) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error("Auto Speaker Detection အတွက် Railway Variables ထဲတွင် GEMINI_API_KEY လိုအပ်ပါတယ်။");
   const model = process.env.GEMINI_SPEAKER_MODEL || "gemini-2.5-flash";
-  const chunkSeconds = 20;
+  const chunkSeconds = 60;
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "cinema-vault-speaker-"));
   try {
     const pattern = path.join(tempDir, "audio-%04d.wav");
@@ -34,7 +34,7 @@ export async function detectSpeakerGenders(videoPath) {
       "-f", "segment", "-segment_time", String(chunkSeconds), "-reset_timestamps", "1", pattern]);
     const files = (await readdir(tempDir)).filter(name => /^audio-\d{4}\.wav$/u.test(name)).sort();
     if (!files.length) throw new Error("ဗီဒီယိုထဲတွင် စကားပြောအသံ မတွေ့ပါ။");
-    if (files.length > 90) throw new Error("Auto Speaker Detection သည် ဗီဒီယို မိနစ် ၃၀ အထိသာ စစ်ဆေးနိုင်ပါတယ်။");
+    if (files.length > 60) throw new Error("Auto Speaker Detection သည် ဗီဒီယို မိနစ် ၆၀ အထိသာ စစ်ဆေးနိုင်ပါတယ်။");
     const detected = [];
     for (let index = 0; index < files.length; index += 1) {
       const bytes = await readFile(path.join(tempDir, files[index]));
