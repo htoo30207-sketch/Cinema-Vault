@@ -33,3 +33,16 @@ export function getVideoSyncStatus(videoDuration, audioDuration, toleranceSecond
   }
   return audio - video > toleranceSeconds ? "video-shorter-than-narration" : "aligned";
 }
+
+export function assertAudioFitsVideo(videoDuration, audioDuration, toleranceSeconds = 0.12) {
+  const status = getVideoSyncStatus(videoDuration, audioDuration, toleranceSeconds);
+  if (status === "video-shorter-than-narration") {
+    const video = Number(videoDuration);
+    const audio = Number(audioDuration);
+    throw new Error(
+      "အသံကြာချိန် (" + audio.toFixed(2) + " စက္ကန့်) က Video ကြာချိန် (" +
+      video.toFixed(2) + " စက္ကန့်) ထက် ပိုရှည်နေပါတယ်။ Video ကို အများဆုံး ၁၅% ပဲ နှေးခွင့်ပေးထားတဲ့အတွက် အသံကို မဖြတ်ဘဲ Auto Sync Export ကို ရပ်ထားပါတယ်။ ဇာတ်ညွှန်းကို တိုအောင်ပြင်ပါ သို့မဟုတ် Video ထပ်ထည့်ပြီး ပြန် Export လုပ်ပါ။"
+    );
+  }
+  return true;
+}
