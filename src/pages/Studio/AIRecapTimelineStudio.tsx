@@ -144,7 +144,18 @@ export default function AIRecapTimelineStudio() {
     return () => { active = false; window.clearInterval(timer); };
   }, [jobId, jobStatus]);
 
-  const generatedCues = useMemo(() => subtitleCues.length ? subtitleCues : splitScript(narration), [subtitleCues, narration]);
+  const generatedCues = useMemo(() => {
+    const narrationCues = splitScript(narration);
+    if (!subtitleCues.length) return narrationCues;
+    const stripPrefix = (value: string) => value.replace(/^([^:：]{1,40})\\s*[:：]\\s*/gmu, "");
+    const normalizeText = (value: string) => value.normalize("NFC").replace(/[\\s\\p{P}\\p{S}]/gu, "");
+    const narrationText = normalizeText(stripPrefix(narration));
+    const subtitleText = normalizeText(subtitleCues.map(cue => stripPrefix(cue.text)).join(""));
+    // Keep imported SRT timing only when its text matches the narration.
+    // Otherwise rebuild subtitle cues from the narration so Export cannot be
+    // blocked by stale or unrelated subtitle text.
+    return narrationText === subtitleText ? subtitleCues : narrationCues;
+  }, [subtitleCues, narration]);
   useEffect(() => {
     setAutoSpeakerSegments([]);
     setAutoSpeakerCueVoices([]);
