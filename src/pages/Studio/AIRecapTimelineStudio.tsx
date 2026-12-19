@@ -93,6 +93,22 @@ export default function AIRecapTimelineStudio() {
   }, [exported]);
 
   useEffect(() => {
+    try {
+      const handoff = localStorage.getItem("cinema-vault-storytelling-handoff-v1");
+      if (!handoff) return;
+      const parsed = JSON.parse(handoff) as { narration?: string };
+      const incoming = typeof parsed.narration === "string" ? parsed.narration.trim() : "";
+      if (incoming) {
+        setNarration(current => current.trim() ? current : incoming);
+        setJobMessage("Studio မှ Storytelling စာသားကို အလိုအလျောက် လက်ခံရရှိပါပြီ။ ဒီစာသားကိုပဲ Thiha / Nilar အသံထုတ်ရန် အသုံးပြုပါမည်။");
+      }
+      localStorage.removeItem("cinema-vault-storytelling-handoff-v1");
+    } catch {
+      setJobMessage("Storytelling စာသားကို လက်ခံဖတ်မရပါ။ Studio မှ Timeline Studio သို့ ပြန်ဖွင့်ပါ။");
+    }
+  }, []);
+
+  useEffect(() => {
     if (!logoFile) { setLogoPreviewUrl(""); return; }
     const url = URL.createObjectURL(logoFile);
     setLogoPreviewUrl(url);
