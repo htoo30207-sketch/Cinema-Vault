@@ -194,6 +194,11 @@ export default function AIRecapTimelineStudio() {
   }, [narration, individualVoice, individualVoiceId, voiceTone, speed, volume]);
 
   useEffect(() => {
+    if (individualVoice === "elevenlabs:myvoice1") setIndividualVoiceId(myVoice1Id);
+    if (individualVoice === "elevenlabs:myvoice2") setIndividualVoiceId(myVoice2Id);
+  }, [individualVoice]);
+
+  useEffect(() => {
     if (!jobId || jobStatus === "completed" || jobStatus === "failed") return;
     let active = true;
     const poll = async () => {
@@ -500,7 +505,7 @@ export default function AIRecapTimelineStudio() {
           precisionAudioSync,
           subtitles: generatedCues.map(cue => ({ ...cue, startMs: (sceneBySceneSync || autoSpeakerSegments.length > 0) ? cue.startMs : 0, endMs: (sceneBySceneSync || autoSpeakerSegments.length > 0) ? cue.endMs : 0 })),
           voice: exportVoice, voiceId: selectedElevenLabsId, speakerVoiceMap,
-          autoSpeakerSegments: exportAutoSpeakerSegments, autoSpeakerCueVoices: exportAutoSpeakerCueVoices,
+          autoSpeakerSegments: exportAutoSpeakerSegments, autoSpeakerCueVoices: exportAutoSpeakerCueVoices.length ? exportAutoSpeakerCueVoices : null,
           voiceTone: individualVoiceAudio ? "neutral" : voiceTone,
           speed: individualVoiceAudio ? 1 : speed, volume: individualVoiceAudio ? 1 : volume,
           sourceAudioVolume, audioAssetIds,
@@ -629,7 +634,7 @@ export default function AIRecapTimelineStudio() {
       }}/></label>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(150px,1fr))", gap: 12, marginTop: 14 }}>
         <label className="cv-field-label">Individual Voice Generator<select style={field} value={individualVoice} onChange={e => setIndividualVoice(e.target.value)}><option value="my-MM-ThihaNeural">Thiha · Myanmar</option><option value="my-MM-NilarNeural">Nilar · Myanmar</option><option value="it-IT-GiuseppeMultilingualNeural">Giuseppe · Multilingual</option><option value="gemini:charon">Gemini · Charon</option><option value="elevenlabs:myvoice1">ElevenLabs · My Voice 1</option><option value="elevenlabs:myvoice2">ElevenLabs · My Voice 2</option><option value="elevenlabs:custom">ElevenLabs · Custom Voice ID</option></select></label>
-        {individualVoice.startsWith("elevenlabs:") && <label className="cv-field-label">Individual Voice ID<input style={field} value={individualVoiceId} onChange={e => setIndividualVoiceId(e.target.value.trim())} placeholder="ElevenLabs Voice ID"/></label>}
+        {individualVoice.startsWith("elevenlabs:") && <label className="cv-field-label">Individual Voice ID<input style={field} value={individualVoiceId} onChange={e => { const value = e.target.value.trim(); setIndividualVoiceId(value); if (individualVoice === "elevenlabs:myvoice1") setMyVoice1Id(value); if (individualVoice === "elevenlabs:myvoice2") setMyVoice2Id(value); }} placeholder="ElevenLabs Voice ID"/></label>}
         <button type="button" style={{ ...button, marginTop: 8 }} onClick={generateIndividualVoice} disabled={individualVoiceBusy || !narration.trim()}>{individualVoiceBusy ? "Generating individual voice…" : "Generate Individual Voice Audio"}</button>
         {individualVoiceMessage && <p className="cv-tool-note" role="status">{individualVoiceMessage}</p>}
         {individualVoiceAudioUrl && <div style={{ marginTop: 10 }}>
