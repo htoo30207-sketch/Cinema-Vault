@@ -62,59 +62,80 @@ export async function detectSpeakerGenders(videoPath, narrationText = "") {
         "Never assign a voice just because a character is mentioned. cueIndex is zero-based. Return valid JSON only with a segments array and a cueAssignments array. Each cue assignment must include cueIndex, start, end, gender, confidence, and matchType set to clear.",
         "All times are seconds relative to this audio clip. Include speech only, not music or sound effects. Do not invent speakers or matches."
       ].join(" ");
-      const response = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
-        method: "POST",
-        headers: { "x-goog-api-key": apiKey, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model,
-          store: false,
-          input: [
-            { type: "text", text: prompt },
-            { type: "audio", mime_type: "audio/wav", data: bytes.toString("base64") }
-          ],
-          response_format: [{
-            type: "text",
-            mime_type: "application/json",
-            schema: {
-              type: "object",
-              properties: {
-                segments: {
-                  type: "array",
-                  items: {
-                    type: "object",
-                    properties: {
-                      start: { type: "number" },
-                      end: { type: "number" },
-                      gender: { type: "string", enum: ["male", "female", "unknown"] },
-                      confidence: { type: "number" }
-                    },
-                    required: ["start", "end", "gender", "confidence"]
-                  }
-                },
-                cueAssignments: {
-                  type: "array",
-                  items: {
-                    type: "object",
-                    properties: {
-                      cueIndex: { type: "integer" },
-                      start: { type: "number" },
-                      end: { type: "number" },
-                      gender: { type: "string", enum: ["male", "female", "unknown"] },
-                      confidence: { type: "number" },
-                      matchType: { type: "string", enum: ["clear"] }
-                    },
-                    required: ["cueIndex", "start", "end", "gender", "confidence", "matchType"]
-                  }
+      const requestBody = JSON.stringify({
+        model,
+        store: false,
+        input: [
+          { type: "text", text: prompt },
+          { type: "audio", mime_type: "audio/wav", data: bytes.toString("base64") }
+        ],
+        response_format: [{
+          type: "text",
+          mime_type: "application/json",
+          schema: {
+            type: "object",
+            properties: {
+              segments: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    start: { type: "number" },
+                    end: { type: "number" },
+                    gender: { type: "string", enum: ["male", "female", "unknown"] },
+                    confidence: { type: "number" }
+                  },
+                  required: ["start", "end", "gender", "confidence"]
                 }
               },
-              required: ["segments", "cueAssignments"]
-            }
-          }]
-        }),
-        signal: AbortSignal.timeout(120000)
+              cueAssignments: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    cueIndex: { type: "integer" },
+                    start: { type: "number" },
+                    end: { type: "number" },
+                    gender: { type: "string", enum: ["male", "female", "unknown"] },
+                    confidence: { type: "number" },
+                    matchType: { type: "string", enum: ["clear"] }
+                  },
+                  required: ["cueIndex", "start", "end", "gender", "confidence", "matchType"]
+                }
+              }
+            },
+            required: ["segments", "cueAssignments"]
+          }
+        }]
       });
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error("Gemini Speaker Detection (" + response.status + "): " + (payload?.error?.message || payload?.message || "Interactions API request failed."));
+      let response;
+      let payload = {};
+      const retryableStatuses = new Set([408, 429, 500, 502, 503, 504]);
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        try {
+          response = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
+            method: "POST",
+            headers: { "x-goog-api-key": apiKey, "Content-Type": "application/json" },
+            body: requestBody,
+            signal: AbortSignal.timeout(120000)
+          });
+          payload = await response.json().catch(() => ({}));
+          if (response.ok) break;
+          if (!retryableStatuses.has(response.status) || attempt === 3) {
+            throw new Error("Gemini Speaker Detection (" + response.status + "): " + (payload?.error?.message || payload?.message || "Interactions API request failed."));
+          }
+        } catch (error) {
+          if (error?.name === "AbortError" || error?.name === "TimeoutError") {
+            if (attempt === 3) throw new Error("Gemini Speaker Detection timed out after 4 attempts. ခဏစောင့်ပြီး ထပ်စမ်းကြည့်ပါ။");
+          } else if (error?.message?.startsWith("Gemini Speaker Detection (")) {
+            throw error;
+          } else if (attempt === 3) {
+            throw error;
+          }
+        }
+        const delayMs = Math.min(8000, 2000 * (2 ** attempt)) + Math.floor(Math.random() * 500);
+        await new Promise(resolve => setTimeout(resolve, delayMs));
+      }
       if (payload?.status && !["completed", "succeeded"].includes(payload.status)) {
         throw new Error("Gemini Speaker Detection: interaction status " + payload.status + ".");
       }
