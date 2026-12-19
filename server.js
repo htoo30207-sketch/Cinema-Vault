@@ -8,6 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { extractClearSubtitleText } from "./server/videoOcr.js";
 import { transcribeClearSpeech } from "./server/audioAsr.js";
+import { detectSpeakerGenders } from "./server/speakerDetection.js";
 import { joinFilterChain, joinFilterGraph } from "./server/ffmpegFilters.js";
 import { buildAudioTrackTimeline } from "./server/audioTimeline.js";
 import { parseSpeakerCue, resolveSpeakerVoice, stripSpeakerLabels, validateSpeakerVoiceMap } from "./server/speakerVoice.js";
@@ -1405,6 +1406,19 @@ app.post("/api/videos/:videoId/asr", async (req, res) => {
   }
 });
 
+
+app.post("/api/videos/:videoId/speaker-detection", async (req, res) => {
+  const video = videos.get(req.params.videoId);
+  if (!video) return res.status(404).json({ error: "Uploaded video not found." });
+  try {
+    await ensureVideoAvailable(video);
+    const result = await detectSpeakerGenders(video.path);
+    return res.json(result);
+  } catch (error) {
+    return res.status(503).json({ error: error.message || "Auto Speaker Detection မအောင်မြင်ပါ။" });
+  }
+});
+
 app.post("/api/videos/:videoId/split", async (req, res) => {
   const video = videos.get(req.params.videoId);
   if (!video) return res.status(404).json({ error: "Uploaded video not found." });
@@ -1575,6 +1589,16 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   let speakerVoiceMap = {};
   try { speakerVoiceMap = validateSpeakerVoiceMap(req.body?.speakerVoiceMap); }
   catch (error) { return res.status(400).json({ error: error.message || "Invalid speaker voice mapping." }); }
+  const autoSpeakerSegments = Array.isArray(req.body?.autoSpeakerSegments)
+    ? req.body.autoSpeakerSegments.slice(0, 5000).map(item => ({
+        startMs: Number(item?.startMs), endMs: Number(item?.endMs),
+        voice: ["my-MM-ThihaNeural", "my-MM-NilarNeural"].includes(item?.voice) ? item.voice : null,
+        confidence: Math.max(0, Math.min(1, Number(item?.confidence) || 0))
+      })).filter(item => Number.isFinite(item.startMs) && Number.isFinite(item.endMs) && item.endMs > item.startMs)
+    : [];
+  if (autoSpeakerSegments.length && (!["my-MM-ThihaNeural", "my-MM-NilarNeural"].includes(voice))) {
+    return res.status(400).json({ error: "Auto Speaker Detection အတွက် Thiha သို့မဟုတ် Nilar ကို Default Voice အဖြစ်ရွေးပါ။" });
+  }
   const audioAssetIds = Array.isArray(req.body?.audioAssetIds) ? req.body.audioAssetIds.slice(0, 10) : [];
   const audioAssets = audioAssetIds.map(id => recapAssets.get(id));
   const requestedAudioTracks = Array.isArray(req.body?.audioAssetTracks) ? req.body.audioAssetTracks.slice(0, 10) : [];
@@ -1660,6 +1684,9 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     Number.isFinite(cue.startMs) && Number.isFinite(cue.endMs) &&
     cue.startMs >= 0 && cue.endMs > cue.startMs
   );
+  if (autoSpeakerSegments.length && !hasTimedSubtitleCues) {
+    return res.status(400).json({ error: "Auto Speaker အသံကို စာကြောင်းတစ်ကြောင်းချင်း ချိတ်ရန် အချိန်တံဆိပ်ပါသော SRT/VTT လိုအပ်ပါတယ်။" });
+  }
   if (subtitles.some(cue => !cue.text || cue.text.length > 500)) {
     return res.status(400).json({ error: "Every Burmese subtitle line must contain readable text (maximum 500 characters)." });
   }
@@ -1795,7 +1822,11 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       for (let index = 0; index < subtitles.length; index += 1) {
         const cue = subtitles[index];
         const cueStem = path.join(OUTPUT_DIR, jobId + "-voice-" + String(index + 1).padStart(3, "0"));
-        const cueVoice = resolveSpeakerVoice(cue.speaker, speakerVoiceMap, voice);
+        const cueMidpoint = (Number(cue.startMs) + Number(cue.endMs)) / 2;
+        const autoVoice = autoSpeakerSegments.length && Number.isFinite(cueMidpoint)
+          ? autoSpeakerSegments.find(segment => segment.voice && segment.confidence >= 0.65 && cueMidpoint >= segment.startMs && cueMidpoint <= segment.endMs)?.voice
+          : null;
+        const cueVoice = autoVoice || resolveSpeakerVoice(cue.speaker, speakerVoiceMap, voice);
         const cueRaw = cueStem + (isGeminiVoice ? ".raw.wav" : ".raw.mp3");
         const cueWav = cueStem + ".wav";
         tempFiles.push(cueRaw, cueWav);
