@@ -57,6 +57,8 @@ export default function TimelineEditorPage() {
   const [speakerVoiceText, setSpeakerVoiceText] = useState("");
   const [subtitleCues, setSubtitleCues] = useState<SubtitleCue[]>([]);
   const [subtitleMessage, setSubtitleMessage] = useState("");
+  const [subtitleEnabled, setSubtitleEnabled] = useState(true);
+  const [subtitleSizeLevel, setSubtitleSizeLevel] = useState<"1L" | "2L">("1L");
   const videoRef = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
@@ -172,7 +174,7 @@ export default function TimelineEditorPage() {
     try {
       const response = await fetch(`/api/videos/${video.id}/recap-export`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ segments: segments.map(({ start, end }) => ({ start, end })), narrationText: narrationText.trim(), subtitles: exportCues, speakerVoiceMap })
+        body: JSON.stringify({ segments: segments.map(({ start, end }) => ({ start, end })), narrationText: narrationText.trim(), subtitles: exportCues, speakerVoiceMap, subtitleEnabled, subtitleSizeLevel })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not start timeline export.");
@@ -269,7 +271,21 @@ export default function TimelineEditorPage() {
         }}/>
       </label>
       {subtitleMessage && <p className="cv-import-message" role="status">{subtitleMessage}</p>}
-      {subtitleCues.length > 0 && <p className="cv-tool-note">{subtitleCues.length} subtitle cues ready · original SRT အချိန်တွေကို ဖယ်ပြီး အသံတစ်ကြောင်းချင်းစီနဲ့ တစ်ထပ်တည်းကျအောင် ပြန်ချိန်ပါမယ်။</p>}
+      <div className="cv-subtitle-controls" aria-label="Subtitle display settings">
+        <div className="cv-subtitle-control-group">
+          <span className="cv-field-label">စာတန်းထိုး ဖွင့် / ပိတ်</span>
+          <button type="button" className={"cv-button " + (subtitleEnabled ? "cv-button--primary" : "cv-button--secondary")} aria-pressed={subtitleEnabled} onClick={() => setSubtitleEnabled(value => !value)}>{subtitleEnabled ? "စာတန်းထိုး ON" : "စာတန်းထိုး OFF"}</button>
+        </div>
+        <div className="cv-subtitle-control-group">
+          <span className="cv-field-label">စာတန်းအရွယ်အစား</span>
+          <div className="cv-tool-actions">
+            <button type="button" className={"cv-button " + (subtitleSizeLevel === "1L" ? "cv-button--primary" : "cv-button--secondary")} aria-pressed={subtitleSizeLevel === "1L"} onClick={() => setSubtitleSizeLevel("1L")}>1L</button>
+            <button type="button" className={"cv-button " + (subtitleSizeLevel === "2L" ? "cv-button--primary" : "cv-button--secondary")} aria-pressed={subtitleSizeLevel === "2L"} onClick={() => setSubtitleSizeLevel("2L")}>2L</button>
+          </div>
+        </div>
+      </div>
+      <p className="cv-tool-note">{subtitleEnabled ? "စာတန်းထိုးကို ဗီဒီယိုပေါ်တွင် ထည့်သွင်းပါမယ်။" : "စာတန်းထိုးကို ဗီဒီယိုပေါ်တွင် မပြပါ။ SRT ဖိုင်ကိုတော့ သီးခြားထုတ်ပေးပါမယ်။"} 2L သည် 1L ထက် ပိုကြီးသော စာလုံးအရွယ်အစားဖြစ်ပါတယ်။</p>
+      {subtitleCues.length > 0 && <p className="cv-tool-note">{subtitleCues.length} subtitle cues ready · စာသား Unicode ကို normalize လုပ်ပြီး အသံနဲ့ Timing ကိုက်ညီအောင် ထုတ်ပါမယ်။</p>}
       {!subtitleCues.length && narrationText.trim() && <p className="cv-tool-note">TXT / pasted script mode · {buildNarrationCues(narrationText).length || "200 ကျော်"} narration cues will be generated automatically.</p>}
     </section>
     <section className="cv-studio-panel">
