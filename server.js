@@ -10,7 +10,7 @@ import { extractClearSubtitleText } from "./server/videoOcr.js";
 import { transcribeClearSpeech } from "./server/audioAsr.js";
 import { joinFilterChain, joinFilterGraph } from "./server/ffmpegFilters.js";
 import { buildAudioTrackTimeline } from "./server/audioTimeline.js";
-import { parseSpeakerCue, stripSpeakerLabels, validateSpeakerVoiceMap } from "./server/speakerVoice.js";
+import { parseSpeakerCue, resolveSpeakerVoice, stripSpeakerLabels, validateSpeakerVoiceMap } from "./server/speakerVoice.js";
 import { buildSubtitleTimingsFromAudioTracks } from "./server/subtitleTiming.js";
 import { getVideoStretchPolicy, isAcceptablePerSceneVideoTiming, assertAudioFitsVideo } from "./server/videoSyncPolicy.js";
 
@@ -1765,7 +1765,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       for (let index = 0; index < subtitles.length; index += 1) {
         const cue = subtitles[index];
         const cueStem = path.join(OUTPUT_DIR, jobId + "-voice-" + String(index + 1).padStart(3, "0"));
-        const cueVoice = cue.speaker ? speakerVoiceMap[cue.speaker] : voice;
+        const cueVoice = resolveSpeakerVoice(cue.speaker, speakerVoiceMap, voice);
         const cueRaw = cueStem + (isGeminiVoice ? ".raw.wav" : ".raw.mp3");
         const cueWav = cueStem + ".wav";
         tempFiles.push(cueRaw, cueWav);
