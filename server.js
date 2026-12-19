@@ -14,7 +14,7 @@ import { buildAudioTrackTimeline } from "./server/audioTimeline.js";
 import { parseSpeakerCue, resolveSpeakerVoice, stripSpeakerLabels, validateSpeakerVoiceMap } from "./server/speakerVoice.js";
 import { buildSubtitleTimingsFromAudioTracks } from "./server/subtitleTiming.js";
 import { getVideoStretchPolicy, isAcceptablePerSceneVideoTiming, assertAudioFitsVideo } from "./server/videoSyncPolicy.js";
-import { normalizeBurmeseSubtitleText, getSubtitleFontSize } from "./server/burmeseSubtitle.js";
+import { normalizeBurmeseSubtitleText, getSubtitleFontSize, getSubtitleFontFamily } from "./server/burmeseSubtitle.js";
 import { splitNarrationIntoCues } from "./server/narrationCues.js";
 
 const app = express();
@@ -1615,6 +1615,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   const aspectRatio = ["9:16", "16:9", "1:1"].includes(req.body?.aspectRatio) ? req.body.aspectRatio : "9:16";
   const outputSize = Number(req.body?.outputSize ?? 720);
   const subtitleSizeLevel = req.body?.subtitleSizeLevel === "2L" ? "2L" : "1L";
+  const subtitleFont = getSubtitleFontFamily(req.body?.subtitleFont);
   const subtitleEnabled = req.body?.subtitleEnabled !== false;
   const subtitleFontSize = getSubtitleFontSize(req.body?.subtitleFontSize ?? 22, subtitleSizeLevel);
   const subtitlePosition = Math.max(2, Math.min(40, Number(req.body?.subtitlePosition ?? 8)));
@@ -1868,7 +1869,12 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
         const cueAudioFilters = [];
         if (Math.abs(speed - 1) > 0.001) cueAudioFilters.push("atempo=" + speed.toFixed(2));
         if (Math.abs(volume - 1) > 0.001) cueAudioFilters.push("volume=" + volume.toFixed(2));
-        if (!isGeminiVoice && !isElevenLabsVoice) cueAudioFilters.push(...selectedToneFilters);
+        if (!isGeminiVoice && !isElevenLabsVoice) {
+          // Improve Myanmar Edge TTS intelligibility and perceived loudness without pitch-shifting the voice.
+          cueAudioFilters.push("highpass=f=75", "lowpass=f=12000", "equalizer=f=2800:t=q:w=1:g=1.5", "acompressor=threshold=0.10:ratio=2:attack=15:release=180");
+          cueAudioFilters.push(...selectedToneFilters);
+          cueAudioFilters.push("loudnorm=I=-16:TP=-1.5:LRA=11", "alimiter=limit=0.95");
+        }
         const cueConvertArgs = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", cueRaw];
         if (cueAudioFilters.length) cueConvertArgs.push("-filter:a", joinFilterChain(cueAudioFilters));
         cueConvertArgs.push("-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", cueWav);
@@ -2124,7 +2130,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       "[Script Info]", "ScriptType: v4.00+", "PlayResX: " + outputWidth, "PlayResY: " + outputHeight,
       "WrapStyle: 0", "ScaledBorderAndShadow: yes", "", "[V4+ Styles]",
       "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-      "Style: Default,Noto Sans Myanmar," + assFontSize + ",&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,5," + horizontalMargin + "," + horizontalMargin + ",0,1",
+      "Style: Default," + subtitleFont + "," + assFontSize + ",&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,5," + horizontalMargin + "," + horizontalMargin + ",0,1",
       "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
     ].join("\n");
     const assEvents = alignedSubtitles.map(cue => {
