@@ -1135,13 +1135,22 @@ app.post("/api/tts", async (req, res) => {
   if (hasSpeakerVoices && tone !== "neutral") {
     return res.status(400).json({ error: "Speaker အလိုက် Thiha/Nilar အသုံးပြုရာတွင် Voice Tone ကို Neutral ထားပါ။" });
   }
-  const speakerUnits = hasSpeakerVoices ? text.split(/\\r?\\n/u).map(line => line.trim()).filter(Boolean).map(line => {
-    const cue = parseSpeakerCue(line);
-    if (!cue) throw new Error("Speaker mapping ဖွင့်ထားပါက စာကြောင်းတိုင်းကို ဇာတ်ကောင်နာမည်: စာသား ပုံစံဖြင့် ရေးပါ။");
-    const selectedVoice = speakerVoiceMap[cue.speaker];
-    if (!selectedVoice) throw new Error("ဇာတ်ကောင် " + cue.speaker + " အတွက် Thiha သို့မဟုတ် Nilar အသံ သတ်မှတ်ပေးပါ။");
-    return splitTtsText(cue.text, 4500).map(part => ({ text: part, voice: selectedVoice, speaker: cue.speaker }));
-  }).flat() : [];
+  let speakerUnits = [];
+  if (hasSpeakerVoices) {
+    try {
+      const lines = text.split(/\\r?\\n/u).map(line => line.trim()).filter(Boolean);
+      speakerUnits = lines.flatMap(line => {
+        const cue = parseSpeakerCue(line);
+        if (!cue) throw new Error("Speaker mapping ဖွင့်ထားပါက စာကြောင်းတိုင်းကို ဇာတ်ကောင်နာမည်: စာသား ပုံစံဖြင့် ရေးပါ။");
+        const selectedVoice = speakerVoiceMap[cue.speaker];
+        if (!selectedVoice) throw new Error("ဇာတ်ကောင် " + cue.speaker + " အတွက် Thiha သို့မဟုတ် Nilar အသံ သတ်မှတ်ပေးပါ။");
+        return splitTtsText(cue.text, 4500).map(part => ({ text: part, voice: selectedVoice, speaker: cue.speaker }));
+      });
+      if (!speakerUnits.length) throw new Error("Speaker အလိုက် အသံထုတ်ရန် စာကြောင်းများ ထည့်ပါ။");
+    } catch (error) {
+      return res.status(400).json({ error: error.message || "Invalid speaker-labelled narration." });
+    }
+  }
   const chunks = hasSpeakerVoices ? speakerUnits : splitTtsText(text, isElevenLabsVoice || isGeminiVoice ? 1800 : 4500).map(part => ({ text: part, voice }));
   const filename = randomUUID() + ".mp3";
   const outputPath = path.join(OUTPUT_DIR, filename);
