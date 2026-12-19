@@ -1113,7 +1113,6 @@ app.post("/api/tts", async (req, res) => {
   const speed = Number(req.body?.speed ?? 1);
   const volume = Number(req.body?.volume ?? 1);
   if (typeof toneTag !== "string") return res.status(400).json({ error: "Unsupported Voice Tone." });
-  if (Object.keys(speakerVoiceMap).length && (isGeminiVoice || isElevenLabsVoice || !["my-MM-ThihaNeural", "my-MM-NilarNeural"].includes(voice))) return res.status(400).json({ error: "Speaker-based Thiha/Nilar switching requires Edge TTS as the selected voice." });
   if (!Number.isFinite(speed) || speed < 0.75 || speed > 1.25) return res.status(400).json({ error: "Voice Speed သည် 0.75× မှ 1.25× အတွင်း ဖြစ်ရပါမယ်။" });
   if (!Number.isFinite(volume) || volume < 0.5 || volume > 1.5) return res.status(400).json({ error: "Voice Volume သည် 50% မှ 150% အတွင်း ဖြစ်ရပါမယ်။" });
   const voiceId = isElevenLabsVoice ? (elevenLabsVoiceId || voice.slice("elevenlabs:".length)) : "";
@@ -1593,6 +1592,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   if (audioTrackSettings.some(item => (item.startSeconds !== null && (!Number.isFinite(item.startSeconds) || item.startSeconds < 0 || item.startSeconds > 3600)) || !Number.isFinite(item.volume) || item.volume < 0 || item.volume > 2 || !["narration", "bgm", "sfx"].includes(item.kind))) return res.status(400).json({ error: "Audio track start time must be 0–3600 seconds and track volume 0–200%." });
   if (logoAssetId && (!logoAsset || logoAsset.kind !== "logo")) return res.status(400).json({ error: "Logo upload expired or invalid. Upload the logo again." });
   if (!allowedRecapVoices.has(voice) && !(isElevenLabsVoice && /^[A-Za-z0-9_-]{8,64}$/.test(elevenLabsVoiceId))) return res.status(400).json({ error: "Unsupported narration voice for recap export." });
+  if (Object.keys(speakerVoiceMap).length && (isGeminiVoice || isElevenLabsVoice || !["my-MM-ThihaNeural", "my-MM-NilarNeural"].includes(voice))) return res.status(400).json({ error: "Speaker-based Thiha/Nilar switching requires Edge TTS as the selected voice." });
   if (isElevenLabsVoice && !getElevenLabsApiKey()) return res.status(503).json({ error: "ElevenLabs API key မထည့်ရသေးပါ။" });
   if (isGeminiVoice && !process.env.GEMINI_API_KEY) return res.status(503).json({ error: "Gemini API key မထည့်ရသေးပါ။" });
   if (isElevenLabsVoice && !getElevenLabsApiKey()) return res.status(503).json({ error: "ElevenLabs API key မထည့်ရသေးပါ။" });
