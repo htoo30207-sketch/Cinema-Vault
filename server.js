@@ -1308,7 +1308,8 @@ app.post("/api/upload", (req, res) => {
     if (!req.file) return res.status(400).json({ error: "Choose a video file first." });
     try {
       const metadata = await probe(req.file.path);
-      if (metadata.duration > 10 * 60) {
+      // Allow a small FFprobe/container rounding margin so a nominal 10:00 video is not rejected.
+      if (metadata.duration > 10 * 60 + 5) {
         await unlink(req.file.path).catch(() => {});
         return res.status(413).json({ error: "ဗီဒီယိုအရှည်သည် ၁၀ မိနစ်ထက် မကျော်ရပါ။" });
       }
