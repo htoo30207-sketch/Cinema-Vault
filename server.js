@@ -2064,20 +2064,6 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       throw new Error("Thiha အသံက ဗီဒီယိုအချိန်ရဲ့ " + (voiceCoverage * 100).toFixed(1) + "% ပဲရှိပါတယ်။ ဇာတ်ညွှန်းအပြည့်မပါသေးနိုင်လို့ Export ကို ရပ်ထားပါတယ်။ ၅၉ စက္ကန့်ဗီဒီယိုအတွက် စာကြောင်း ၂ ကြောင်းလို စာသားတိုနဲ့ မထုတ်ပါနဲ့။ ဇာတ်ကြောင်းအပြည့်အစုံကို ထည့်ပြီး ပြန် Export လုပ်ပါ။");
     }
 
-    const stamp = value => {
-      const safe = Math.max(0, Math.floor(value));
-      const hours = Math.floor(safe / 3600000).toString().padStart(2, "0");
-      const minutes = Math.floor((safe % 3600000) / 60000).toString().padStart(2, "0");
-      const seconds = Math.floor((safe % 60000) / 1000).toString().padStart(2, "0");
-      const millis = (safe % 1000).toString().padStart(3, "0");
-      return hours + ":" + minutes + ":" + seconds + "," + millis;
-    };
-    const srt = alignedSubtitles.map((cue, index) =>
-      (index + 1) + "\n" + stamp(cue.startMs) + " --> " + stamp(cue.endMs) + "\n" + normalizeBurmeseSubtitleText(cue.text)
-    ).join("\n\n") + "\n";
-    await writeFile(subtitlePath, "\uFEFF" + srt, "utf8");
-    tempFiles.push(subtitlePath);
-
     if (!narrationAudioAssets.length) {
       await writeFile(narrationConcatPath, audioCuePaths.map(file => "file '" + file.replace(/'/g, "'\\''") + "'").join("\n") + "\n", "utf8");
       tempFiles.push(narrationConcatPath);
@@ -2104,71 +2090,6 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     const escapedSubtitleAssPath = subtitleAssPath.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
     const outputWidth = aspectRatio === "9:16" ? outputSize : aspectRatio === "16:9" ? Math.round(outputSize * 16 / 9) : outputSize;
     const outputHeight = aspectRatio === "9:16" ? Math.round(outputSize * 16 / 9) : aspectRatio === "16:9" ? outputSize : outputSize;
-    const assTime = value => {
-      const centiseconds = Math.max(0, Math.floor(Number(value || 0) / 10));
-      const hours = Math.floor(centiseconds / 360000).toString();
-      const minutes = Math.floor((centiseconds % 360000) / 6000).toString().padStart(2, "0");
-      const seconds = Math.floor((centiseconds % 6000) / 100).toString().padStart(2, "0");
-      const fraction = (centiseconds % 100).toString().padStart(2, "0");
-      return hours + ":" + minutes + ":" + seconds + "." + fraction;
-    };
-    const escapeAssText = value => normalizeBurmeseSubtitleText(value).replace(/\\/g, "\\\\").replace(/{/g, "\\{").replace(/}/g, "\\}").replace(/\r?\n/g, "\\N");
-    const assFontSize = Math.max(12, Math.round(subtitleFontSize * outputWidth / subtitlePreviewWidth));
-    const subtitleCenterY = Math.round(outputHeight * (1 - subtitlePosition / 100));
-    const horizontalMargin = Math.round(outputWidth * 0.05);
-    const verticalMargin = Math.round(outputHeight * 0.04);
-    const graphemeSegmenter = new Intl.Segmenter("my", { granularity: "grapheme" });
-    const maxCaptionGraphemes = Math.max(10, Math.floor((outputWidth * 0.90) / (assFontSize * 0.96)));
-    const wrapMyanmarSubtitleText = value => {
-      const paragraphs = String(value || "").normalize("NFC").replace(/\r/g, "").split("\n");
-      return paragraphs.map(paragraph => {
-        const graphemes = Array.from(graphemeSegmenter.segment(paragraph), part => part.segment);
-        const lines = [];
-        let line = [];
-        for (const grapheme of graphemes) {
-          if (line.length >= maxCaptionGraphemes && !/^\s+$/u.test(grapheme)) {
-            let breakAt = -1;
-            for (let index = line.length - 1; index >= 0; index -= 1) {
-              if (/^\s+$/u.test(line[index])) { breakAt = index; break; }
-            }
-            if (breakAt > 0) {
-              lines.push(line.slice(0, breakAt).join("").trimEnd());
-              line = line.slice(breakAt + 1);
-            } else {
-              lines.push(line.join(""));
-              line = [];
-            }
-          }
-          line.push(grapheme);
-        }
-        if (line.length) lines.push(line.join(""));
-        return lines.join("\n");
-      }).join("\n");
-    };
-    const assHeader = [
-      "[Script Info]", "ScriptType: v4.00+", "PlayResX: " + outputWidth, "PlayResY: " + outputHeight,
-      "WrapStyle: 0", "ScaledBorderAndShadow: yes", "", "[V4+ Styles]",
-      "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-      "Style: Default," + subtitleFont + "," + assFontSize + ",&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,5," + horizontalMargin + "," + horizontalMargin + ",0,1",
-      "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
-    ].join("\n");
-    const assEvents = alignedSubtitles.map(cue => {
-      const wrappedText = wrapMyanmarSubtitleText(cue.text);
-      const lineCount = Math.max(1, wrappedText.split("\n").length);
-      const cueFontSize = Math.max(12, Math.min(assFontSize, Math.floor((outputHeight * 0.28) / (lineCount * 1.45))));
-      const cueHeight = cueFontSize * 1.45 * lineCount;
-      const minCenterY = verticalMargin + cueHeight / 2;
-      const maxCenterY = outputHeight - verticalMargin - cueHeight / 2;
-      const cueCenterY = minCenterY <= maxCenterY
-        ? Math.max(minCenterY, Math.min(maxCenterY, subtitleCenterY))
-        : outputHeight / 2;
-      return "Dialogue: 0," + assTime(cue.startMs) + "," + assTime(cue.endMs) +
-        ",Default,," + horizontalMargin + "," + horizontalMargin + ",0,,{\\an5\\fs" + cueFontSize +
-        "\\pos(" + Math.round(outputWidth / 2) + "," + Math.round(cueCenterY) + ")}" + escapeAssText(wrappedText);
-    }).join("\n");
-    await writeFile(subtitleAssPath, assHeader + "\n" + assEvents + "\n", "utf8");
-    tempFiles.push(subtitleAssPath);
-    const subtitleFilter = "subtitles=filename='" + escapedSubtitleAssPath + "':charenc=UTF-8";
     const baseVideoFilters = [
       "scale=" + outputWidth + ":" + outputHeight + ":force_original_aspect_ratio=increase",
       "crop=" + outputWidth + ":" + outputHeight,
@@ -2181,7 +2102,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     if (watermark) designVideoFilters.push("drawtext=text='" + safeWatermark + "':fontsize=" + watermarkSize + ":fontcolor=white:borderw=2:bordercolor=black@0.65:x=(w-text_w)*" + (watermarkX / 100).toFixed(3) + ":y=" + watermarkYExpression);
     const baseVideoFilter = joinFilterChain(baseVideoFilters);
     const overlayDesign = joinFilterChain(designVideoFilters);
-    console.info("[recap-export] Muxing full narration with blur masks and subtitles", jobId, "duration", narrationDuration, "masks", blurMasks.length, "subtitle mode", subtitleEnabled ? subtitleSizeLevel : "OFF");
+    console.info("[recap-export] Muxing full narration with blur masks (subtitle rendering disabled)", jobId, "duration", narrationDuration, "masks", blurMasks.length);
     const finalArgs = ["-hide_banner", "-loglevel", "warning", "-nostdin", "-y", "-progress", "pipe:1", "-stats_period", "5", "-nostats", "-filter_complex_threads", "0", "-threads", "0", "-i", joinedPath, "-i", narrationPath];
     if (logoAsset) finalArgs.push("-i", logoAsset.path);
     let nextAudioInputIndex = logoAsset ? 3 : 2;
@@ -2209,16 +2130,13 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
         filterParts.push("[maskmain" + index + "][maskblur" + index + "]overlay=" + x + ":" + y + "[" + nextLabel + "]");
         currentLabel = nextLabel;
       });
-      filterParts.push("[" + currentLabel + "]" + (overlayDesign || "null") + "[subbed]");
-    } else filterParts.push("[0:v]" + joinFilterChain([baseVideoFilter, overlayDesign || "null"]) + "[subbed]");
-    // Keep subtitles as the final visual layer so blur masks and logos can never
-    // obscure Burmese captions, even when their preview rectangles overlap.
+      filterParts.push("[" + currentLabel + "]" + (overlayDesign || "null") + "[designed]");
+    } else filterParts.push("[0:v]" + joinFilterChain([baseVideoFilter, overlayDesign || "null"]) + "[designed]");
+    // Subtitle rendering is intentionally disabled to reduce per-frame filter cost.
     if (logoAsset) {
       filterParts.push("[2:v]scale=" + Math.round(outputWidth * logoWidth / 100) + ":-1[logo]");
-      filterParts.push("[subbed][logo]overlay=x=W*" + (logoX / 100).toFixed(3) + ":y=H*" + (logoY / 100).toFixed(3) + ":format=auto[designed]");
-    } else filterParts.push("[subbed]null[designed]");
-    if (subtitleEnabled) filterParts.push("[designed]" + subtitleFilter + "[vout]");
-    else filterParts.push("[designed]null[vout]");
+      filterParts.push("[designed][logo]overlay=x=W*" + (logoX / 100).toFixed(3) + ":y=H*" + (logoY / 100).toFixed(3) + ":format=auto[vout]");
+    } else filterParts.push("[designed]null[vout]");
     const sourceAudioProbe = await run("ffprobe", [
       "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=index", "-of", "json", joinedPath
     ]);
@@ -2335,18 +2253,8 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     const info = await stat(outputPath);
     if (!info.size) throw new Error("FFmpeg produced an empty final MP4.");
     await persistGeneratedAsset(outputFilename, "generated-clips", "video/mp4");
-    const subtitleFilename = path.basename(subtitlePath);
-    const subtitleInfo = await stat(subtitlePath);
-    await persistGeneratedAsset(subtitleFilename, "generated-clips", "application/x-subrip");
-    if (!hasRemoteCatalog) {
-      const subtitleTempIndex = tempFiles.indexOf(subtitlePath);
-      if (subtitleTempIndex >= 0) tempFiles.splice(subtitleTempIndex, 1);
-    }
-    job.subtitleFile = { filename: subtitleFilename, url: "/media/" + subtitleFilename, size: subtitleInfo.size };
     job.clips = [{ index: 1, filename: outputFilename, duration: outputDuration, size: info.size, url: "/media/" + outputFilename }];
     job.audioDuration = narrationDuration;
-    job.subtitleCueCount = alignedSubtitles.length;
-    job.audioSubtitleTiming = "speech-aligned";
     job.completedClips = job.totalClips; job.progress = 100; job.status = "completed"; job.completedAt = Date.now();
     await updateJob(job);
   } catch (error) {
@@ -2354,7 +2262,6 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     job.status = "failed"; job.error = error.message || "Final recap export failed."; job.failedAt = Date.now();
     await unlink(outputPath).catch(() => {});
     await deleteGeneratedAsset(outputFilename, "generated-clips").catch(cleanupError => console.error("Recap export cleanup failed:", cleanupError.message || cleanupError));
-    await deleteGeneratedAsset(path.basename(subtitlePath), "generated-clips").catch(cleanupError => console.error("Recap SRT cleanup failed:", cleanupError.message || cleanupError));
     job.clips = []; job.subtitleFile = null; job.progress = 0;
     await updateJob(job).catch(saveError => console.error("Could not persist failed recap job:", saveError.message || saveError));
   } finally {
