@@ -2090,10 +2090,31 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     const escapedSubtitleAssPath = subtitleAssPath.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
     const outputWidth = aspectRatio === "9:16" ? outputSize : aspectRatio === "16:9" ? Math.round(outputSize * 16 / 9) : outputSize;
     const outputHeight = aspectRatio === "9:16" ? Math.round(outputSize * 16 / 9) : aspectRatio === "16:9" ? outputSize : outputSize;
+    // Preserve source frame rate when it is already 30 FPS or lower.
+    // Only cap high-frame-rate footage to 30 FPS to avoid unnecessary frame conversion.
+    const sourceFrameRateProbe = await run("ffprobe", [
+      "-v", "error", "-select_streams", "v:0",
+      "-show_entries", "stream=avg_frame_rate,r_frame_rate",
+      "-of", "json", joinedPath
+    ]);
+    const sourceVideoStream = (JSON.parse(sourceFrameRateProbe).streams || [])[0] || {};
+    const parseFrameRate = value => {
+      const parts = String(value || "").split("/");
+      if (parts.length !== 2) return Number(value);
+      const numerator = Number(parts[0]);
+      const denominator = Number(parts[1]);
+      return denominator > 0 ? numerator / denominator : 0;
+    };
+    const sourceFrameRate = parseFrameRate(sourceVideoStream.avg_frame_rate) ||
+      parseFrameRate(sourceVideoStream.r_frame_rate);
+    const frameRateFilters = sourceFrameRate > 30.05 ? ["fps=30"] : [];
+    console.info("[recap-export] Source frame rate", jobId,
+      Number.isFinite(sourceFrameRate) && sourceFrameRate > 0 ? sourceFrameRate.toFixed(3) : "unknown",
+      "fps; conversion", frameRateFilters.length ? "capped at 30" : "preserved");
     const baseVideoFilters = [
       "scale=" + outputWidth + ":" + outputHeight + ":force_original_aspect_ratio=increase",
       "crop=" + outputWidth + ":" + outputHeight,
-      "fps=30",
+      ...frameRateFilters,
       ...(perSceneVideoTimingFilter ? [perSceneVideoTimingFilter] : ["setpts=PTS*" + videoStretchFactor.toFixed(8)])
     ];
     const safeWatermark = watermark.replace(/\\/g, "\\\\").replace(/:/g, "\\:").replace(/'/g, "\\'").replace(/%/g, "\\%").replace(/,/g, "\\,");
