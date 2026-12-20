@@ -88,6 +88,76 @@ async function askGemini(parts, apiKey, primaryModel) {
   throw lastError || new Error("Gemini Scene Analysis failed on all configured models.");
 }
 
+
+function selectMonotonicAssignments(candidateRows, cueCount, sceneCount) {
+  if (!Array.isArray(candidateRows) || candidateRows.length !== cueCount) {
+    throw new Error("AI က Narration စာကြောင်းအားလုံးအတွက် Scene candidate မပေးနိုင်ပါ။");
+  }
+
+  const optionsByCue = Array.from({ length: cueCount }, (_, cueIndex) => {
+    const row = candidateRows.find(item => Number(item.cueIndex) === cueIndex);
+    if (!row || !Array.isArray(row.matches)) return [];
+    const bestByScene = new Map();
+    for (const match of row.matches) {
+      const sceneIndex = Number(match.sceneIndex);
+      const confidence = Number(match.confidence);
+      if (!Number.isInteger(sceneIndex) || sceneIndex < 0 || sceneIndex >= sceneCount) continue;
+      if (!Number.isFinite(confidence) || confidence < 0.7 || confidence > 1) continue;
+      const previous = bestByScene.get(sceneIndex);
+      if (!previous || confidence > previous.confidence) {
+        bestByScene.set(sceneIndex, {
+          sceneIndex,
+          confidence,
+          reason: String(match.reason || "").slice(0, 240)
+        });
+      }
+    }
+    return [...bestByScene.values()].sort((a, b) => b.confidence - a.confidence).slice(0, 12);
+  });
+
+  // Global dynamic programming: every cue gets a different scene, in source-video order.
+  // This prevents locally attractive matches from causing duplicates or crossing timelines.
+  const dp = Array.from({ length: cueCount }, () => new Map());
+  const back = Array.from({ length: cueCount }, () => new Map());
+  for (const option of optionsByCue[0] || []) {
+    dp[0].set(option.sceneIndex, option.confidence);
+    back[0].set(option.sceneIndex, null);
+  }
+  for (let cueIndex = 1; cueIndex < cueCount; cueIndex += 1) {
+    for (const option of optionsByCue[cueIndex]) {
+      let bestScore = -Infinity;
+      let bestPrevious = null;
+      for (const [previousScene, previousScore] of dp[cueIndex - 1]) {
+        if (previousScene >= option.sceneIndex) continue;
+        // Leave enough later scene indices for the remaining narration cues.
+        if (sceneCount - option.sceneIndex - 1 < cueCount - cueIndex - 1) continue;
+        const score = previousScore + option.confidence;
+        if (score > bestScore) {
+          bestScore = score;
+          bestPrevious = previousScene;
+        }
+      }
+      if (bestPrevious !== null) {
+        dp[cueIndex].set(option.sceneIndex, bestScore);
+        back[cueIndex].set(option.sceneIndex, bestPrevious);
+      }
+    }
+  }
+
+  if (!dp[cueCount - 1].size) {
+    throw new Error("Narration အားလုံးကို မတူညီသော Video Scene များနှင့် အစဉ်လိုက် ကိုက်ညီအောင် မရွေးနိုင်ပါ။ Scene ထပ်သုံးခြင်းမပြုဘဲ Export ကို ရပ်ထားပါတယ်။");
+  }
+  let sceneIndex = [...dp[cueCount - 1]].sort((a, b) => b[1] - a[1])[0][0];
+  const selected = Array(cueCount);
+  for (let cueIndex = cueCount - 1; cueIndex >= 0; cueIndex -= 1) {
+    const option = optionsByCue[cueIndex].find(item => item.sceneIndex === sceneIndex);
+    if (!option) throw new Error("Scene alignment backtracking မအောင်မြင်ပါ။");
+    selected[cueIndex] = { cueIndex, ...option };
+    sceneIndex = back[cueIndex].get(sceneIndex);
+  }
+  return selected;
+}
+
 /**
  * Samples the movie at regular intervals, describes visible action, then asks
  * Gemini to align narration cues to distinct source scenes in chronological order.
@@ -99,7 +169,7 @@ export async function analyzeNarrationSceneMatches(videoPath, narrationText, dur
   const model = process.env.GEMINI_SCENE_MODEL || process.env.GEMINI_OCR_MODEL || "gemini-3.5-flash-lite";
   const cues = splitNarrationIntoCues(narrationText);
   if (!cues.length || cues.length > 200) throw new Error("Narration ကို စာကြောင်း ၁ မှ ၂၀၀ အတွင်း ခွဲနိုင်ရပါမယ်။");
-  const sampleInterval = Math.max(2, Math.ceil(Number(durationSeconds) / 180));
+  const sampleInterval = Math.max(1, Math.ceil(Number(durationSeconds) / 180));
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "cinema-vault-scenes-"));
   try {
     const pattern = path.join(tempDir, "scene-%04d.jpg");
@@ -154,33 +224,28 @@ export async function analyzeNarrationSceneMatches(videoPath, narrationText, dur
       throw new Error("Gemini က Scene " + usableScenes.length + " ခုကိုသာ အတည်ပြုနိုင်ပါတယ်။ မပြည့်စုံတဲ့မြင်ကွင်းနဲ့ Export မလုပ်ပါ။");
     }
     const matchPrompt = [
-      "You are matching Burmese movie-recap narration to sampled visual scenes from the SAME source movie.",
-      "For every narration cue choose exactly one scene whose visible action directly illustrates that cue.",
-      "Respect story order: chosen scene indices must be strictly increasing.",
-      "Never reuse a scene. Never choose a scene merely because it shares a character name.",
-      "Do not infer unseen action. If no direct visual match exists, return sceneIndex -1.",
-      "Return JSON only: { assignments: [{ cueIndex: integer, sceneIndex: integer, confidence: number, reason: string }] }.",
+      "You are a strict visual-grounding judge for Burmese movie-recap narration and the SAME source movie.",
+      "For EACH narration cue, rank up to 8 candidate visual moments from the complete chronological scene list.",
+      "Match the actual visible event/action and its objects, not merely a shared character, location, mood, or genre.",
+      "A scene is a valid match only when its visible evidence directly supports the narrated event. Never infer off-screen actions, motives, dialogue, identities, or future events.",
+      "Score each candidate from 0.00 to 1.00. Use >=0.70 only when the visible evidence is strong; otherwise omit it.",
+      "Return alternatives independently for every cue. The application will globally choose a unique, strictly increasing scene sequence, so do not force a weak match.",
+      "Return JSON only: { candidates: [{ cueIndex: integer, matches: [{ sceneIndex: integer, confidence: number, reason: string }] }] }.",
       "Narration cues: " + JSON.stringify(cues.map((cue, cueIndex) => ({ cueIndex, text: cue.text }))),
-      "Chronological visual scenes: " + JSON.stringify(usableScenes.map((scene, sceneIndex) => ({ sceneIndex, startSeconds: scene.startSeconds, endSeconds: scene.endSeconds, description: scene.description })))
+      "Chronological visual moments: " + JSON.stringify(usableScenes.map((scene, sceneIndex) => ({ sceneIndex, startSeconds: scene.startSeconds, endSeconds: scene.endSeconds, visibleEvidence: scene.description })))
     ].join("\n");
     const matchResponse = await askGemini([{ text: matchPrompt }], apiKey, model);
     modelsUsed.add(matchResponse.model);
-    const assignments = Array.isArray(matchResponse.data.assignments) ? matchResponse.data.assignments : [];
-    if (assignments.length !== cues.length) throw new Error("Gemini က Narration စာကြောင်းအားလုံးအတွက် Scene ရွေးချယ်မှု မပြည့်စုံပါ။");
-    const normalized = assignments.map((item, index) => {
-      const cueIndex = Number(item.cueIndex);
-      const sceneIndex = Number(item.sceneIndex);
-      const confidence = Math.max(0, Math.min(1, Number(item.confidence) || 0));
-      if (cueIndex !== index || !Number.isInteger(sceneIndex) || sceneIndex < 0 || sceneIndex >= usableScenes.length || confidence < 0.7) {
-        throw new Error("Narration စာကြောင်း " + (index + 1) + " အတွက် ယုံကြည်စိတ်ချရတဲ့ ကိုက်ညီသော Scene မတွေ့ပါ။ မသက်ဆိုင်တဲ့ Scene ကို အစားမထိုးပါ။");
-      }
-      return { cueIndex, sceneIndex, confidence, reason: String(item.reason || "").slice(0, 240), scene: usableScenes[sceneIndex], cue: cues[index] };
-    });
-    for (let index = 1; index < normalized.length; index += 1) {
-      if (normalized[index].sceneIndex <= normalized[index - 1].sceneIndex) {
-        throw new Error("AI Scene ရွေးချယ်မှုတွင် Scene ထပ်ခြင်း သို့မဟုတ် မူရင်းအစဉ်ပြောင်းခြင်း တွေ့ရှိပါတယ်။ Export ကို ရပ်ထားပါတယ်။");
-      }
-    }
+    const candidateRows = Array.isArray(matchResponse.data.candidates) ? matchResponse.data.candidates : [];
+    const selected = selectMonotonicAssignments(candidateRows, cues.length, usableScenes.length);
+    const normalized = selected.map((item, index) => ({
+      cueIndex: index,
+      sceneIndex: item.sceneIndex,
+      confidence: item.confidence,
+      reason: item.reason,
+      scene: usableScenes[item.sceneIndex],
+      cue: cues[index]
+    }));
     return { model: [...modelsUsed].join(", "), sampleIntervalSeconds: sampleInterval, scenesAnalyzed: usableScenes.length, assignments: normalized };
   } finally {
     await rm(tempDir, { recursive: true, force: true });
