@@ -26,56 +26,66 @@ function parseModelJson(value) {
   return JSON.parse(text.slice(start, end + 1));
 }
 
-async function askGemini(parts, apiKey, model) {
-  const url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent";
+async function askGemini(parts, apiKey, primaryModel) {
+  const fallbackModel = process.env.GEMINI_SCENE_FALLBACK_MODEL || "gemini-2.5-flash";
+  const models = [...new Set([primaryModel, fallbackModel].filter(Boolean))];
   const retryableStatuses = new Set([429, 500, 502, 503, 504]);
-  const maxAttempts = 4;
+  const maxAttemptsPerModel = 2;
   let lastError = null;
 
-  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    let response;
-    try {
-      response = await fetch(url, {
-        method: "POST",
-        headers: { "x-goog-api-key": apiKey, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ role: "user", parts }],
-          generationConfig: { temperature: 0, responseMimeType: "application/json", maxOutputTokens: 4096 }
-        }),
-        signal: AbortSignal.timeout(120000)
-      });
-    } catch (error) {
-      lastError = error;
-      if (attempt === maxAttempts) break;
-      const delayMs = Math.min(10000, 1500 * (2 ** (attempt - 1)));
-      console.warn("[semantic-scene-sync] Gemini network error; retrying", attempt, "of", maxAttempts, "after", delayMs, "ms");
+  for (let modelIndex = 0; modelIndex < models.length; modelIndex += 1) {
+    const model = models[modelIndex];
+    const url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent";
+
+    for (let attempt = 1; attempt <= maxAttemptsPerModel; attempt += 1) {
+      let response;
+      try {
+        response = await fetch(url, {
+          method: "POST",
+          headers: { "x-goog-api-key": apiKey, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ role: "user", parts }],
+            generationConfig: { temperature: 0, responseMimeType: "application/json", maxOutputTokens: 4096 }
+          }),
+          signal: AbortSignal.timeout(120000)
+        });
+      } catch (error) {
+        lastError = error;
+        if (attempt === maxAttemptsPerModel) break;
+        const delayMs = 1200 * attempt;
+        console.warn("[semantic-scene-sync] Gemini network error on", model, "- retrying", attempt, "of", maxAttemptsPerModel);
+        await new Promise(resolve => setTimeout(resolve, delayMs));
+        continue;
+      }
+
+      const payload = await response.json().catch(() => ({}));
+      if (response.ok) {
+        const raw = (payload?.candidates?.[0]?.content?.parts || []).map(part => part.text || "").join("");
+        console.info("[semantic-scene-sync] Scene analysis succeeded with model", model);
+        return { data: parseModelJson(raw), model };
+      }
+
+      const detail = payload?.error?.message || "Request failed.";
+      lastError = new Error("Gemini Scene Analysis (" + response.status + "): " + detail);
+      if (!retryableStatuses.has(response.status) || attempt === maxAttemptsPerModel) break;
+
+      const retryAfter = Number(response.headers.get("retry-after"));
+      const delayMs = Number.isFinite(retryAfter) && retryAfter > 0
+        ? Math.min(10000, retryAfter * 1000)
+        : 1200 * attempt;
+      console.warn("[semantic-scene-sync] Gemini returned", response.status, "for", model, "- retrying", attempt, "of", maxAttemptsPerModel);
       await new Promise(resolve => setTimeout(resolve, delayMs));
-      continue;
     }
 
-    const payload = await response.json().catch(() => ({}));
-    if (response.ok) {
-      const raw = (payload?.candidates?.[0]?.content?.parts || []).map(part => part.text || "").join("");
-      return parseModelJson(raw);
+    if (modelIndex < models.length - 1 && (lastError instanceof Error)) {
+      console.warn("[semantic-scene-sync] Primary model", model, "unavailable; switching automatically to", models[modelIndex + 1]);
     }
-
-    const detail = payload?.error?.message || "Request failed.";
-    lastError = new Error("Gemini Scene Analysis (" + response.status + "): " + detail);
-    if (!retryableStatuses.has(response.status) || attempt === maxAttempts) break;
-
-    const retryAfter = Number(response.headers.get("retry-after"));
-    const backoffMs = Math.min(20000, 1500 * (2 ** (attempt - 1)));
-    const delayMs = Number.isFinite(retryAfter) && retryAfter > 0
-      ? Math.min(20000, retryAfter * 1000)
-      : backoffMs;
-    console.warn("[semantic-scene-sync] Gemini returned", response.status, "; retrying", attempt, "of", maxAttempts, "after", delayMs, "ms");
-    await new Promise(resolve => setTimeout(resolve, delayMs));
   }
 
-  if (lastError?.message?.includes("Gemini Scene Analysis (503)")) {
-    throw new Error("Gemini Scene Analysis (503): Google ရဲ့ AI Server အလုပ်များနေဆဲပါ။ အလိုအလျောက် ၄ ကြိမ် ပြန်ကြိုးစားပြီးပါပြီ။ ခဏနားပြီး ထပ်စမ်းပါ။");
+  if (lastError?.message?.includes("(503)")) {
+    throw new Error("Gemini Scene Analysis (503): Primary နှင့် အစားထိုး Model နှစ်ခုလုံး မရနိုင်သေးပါ။ ခဏနားပြီး ထပ်စမ်းပါ။");
   }
-  throw lastError || new Error("Gemini Scene Analysis failed after retries.");
+  throw lastError || new Error("Gemini Scene Analysis failed on all configured models.");
 }
 
 /**
@@ -102,7 +112,7 @@ export async function analyzeNarrationSceneMatches(videoPath, narrationText, dur
     if (files.length < cues.length) {
       throw new Error("Narration စာကြောင်း " + cues.length + " ကြောင်းအတွက် သီးခြား Video Scene " + files.length + " ခုသာ တွေ့ပါတယ်။ Scene ပြန်မပြစေရန် Export ကို ရပ်ထားပါတယ်။");
     }
-    const scenes = [];
+    const scenes = [];\n    const modelsUsed = new Set();
     for (let offset = 0; offset < files.length; offset += 6) {
       const batch = files.slice(offset, offset + 6);
       const parts = [{
@@ -168,7 +178,7 @@ export async function analyzeNarrationSceneMatches(videoPath, narrationText, dur
         throw new Error("AI Scene ရွေးချယ်မှုတွင် Scene ထပ်ခြင်း သို့မဟုတ် မူရင်းအစဉ်ပြောင်းခြင်း တွေ့ရှိပါတယ်။ Export ကို ရပ်ထားပါတယ်။");
       }
     }
-    return { model, sampleIntervalSeconds: sampleInterval, scenesAnalyzed: usableScenes.length, assignments: normalized };
+    return { model: [...modelsUsed].join(", "), sampleIntervalSeconds: sampleInterval, scenesAnalyzed: usableScenes.length, assignments: normalized };
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
