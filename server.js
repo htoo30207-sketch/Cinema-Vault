@@ -2115,7 +2115,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       "scale=" + outputWidth + ":" + outputHeight + ":force_original_aspect_ratio=increase:flags=fast_bilinear",
       "crop=" + outputWidth + ":" + outputHeight,
       ...frameRateFilters,
-      ...(perSceneVideoTimingFilter ? [perSceneVideoTimingFilter] : ["setpts=PTS*" + videoStretchFactor.toFixed(8)])
+      ...(perSceneVideoTimingFilter ? [perSceneVideoTimingFilter] : ["setpts=(PTS-STARTPTS)*" + videoStretchFactor.toFixed(8)])
     ];
     const safeWatermark = watermark.replace(/\\/g, "\\\\").replace(/:/g, "\\:").replace(/'/g, "\\'").replace(/%/g, "\\%").replace(/,/g, "\\,");
     const watermarkYExpression = "h-text_h-h*" + (watermarkY / 100).toFixed(3);
