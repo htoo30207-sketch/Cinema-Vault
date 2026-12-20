@@ -223,20 +223,26 @@ export async function analyzeNarrationSceneMatches(videoPath, narrationText, dur
     if (usableScenes.length < cues.length) {
       throw new Error("Gemini က Scene " + usableScenes.length + " ခုကိုသာ အတည်ပြုနိုင်ပါတယ်။ မပြည့်စုံတဲ့မြင်ကွင်းနဲ့ Export မလုပ်ပါ။");
     }
-    const matchPrompt = [
-      "You are a strict visual-grounding judge for Burmese movie-recap narration and the SAME source movie.",
-      "For EACH narration cue, rank up to 8 candidate visual moments from the complete chronological scene list.",
-      "Match the actual visible event/action and its objects, not merely a shared character, location, mood, or genre.",
-      "A scene is a valid match only when its visible evidence directly supports the narrated event. Never infer off-screen actions, motives, dialogue, identities, or future events.",
-      "Score each candidate from 0.00 to 1.00. Use >=0.70 only when the visible evidence is strong; otherwise omit it.",
-      "Return alternatives independently for every cue. The application will globally choose a unique, strictly increasing scene sequence, so do not force a weak match.",
-      "Return JSON only: { candidates: [{ cueIndex: integer, matches: [{ sceneIndex: integer, confidence: number, reason: string }] }] }.",
-      "Narration cues: " + JSON.stringify(cues.map((cue, cueIndex) => ({ cueIndex, text: cue.text }))),
-      "Chronological visual moments: " + JSON.stringify(usableScenes.map((scene, sceneIndex) => ({ sceneIndex, startSeconds: scene.startSeconds, endSeconds: scene.endSeconds, visibleEvidence: scene.description })))
-    ].join("\n");
-    const matchResponse = await askGemini([{ text: matchPrompt }], apiKey, model);
-    modelsUsed.add(matchResponse.model);
-    const candidateRows = Array.isArray(matchResponse.data.candidates) ? matchResponse.data.candidates : [];
+    const candidateRows = [];
+    const cueBatchSize = 20;
+    for (let cueOffset = 0; cueOffset < cues.length; cueOffset += cueBatchSize) {
+      const cueBatch = cues.slice(cueOffset, cueOffset + cueBatchSize);
+      const matchPrompt = [
+        "You are a strict visual-grounding judge for Burmese movie-recap narration and the SAME source movie.",
+        "For EACH narration cue, rank up to 6 candidate visual moments from the complete chronological scene list.",
+        "Match the actual visible event/action and its objects, not merely a shared character, location, mood, or genre.",
+        "A scene is valid only when its visible evidence directly supports the narrated event. Never infer off-screen actions, motives, dialogue, identities, or future events.",
+        "Score each candidate from 0.00 to 1.00. Use >=0.70 only when visual evidence is strong; otherwise omit it.",
+        "Return alternatives independently for every cue. The application globally chooses a unique, strictly increasing sequence, so do not force weak matches.",
+        "Return JSON only: { candidates: [{ cueIndex: integer, matches: [{ sceneIndex: integer, confidence: number, reason: string }] }] }.",
+        "Narration cues (global cueIndex values): " + JSON.stringify(cueBatch.map((cue, localIndex) => ({ cueIndex: cueOffset + localIndex, text: cue.text }))),
+        "Chronological visual moments: " + JSON.stringify(usableScenes.map((scene, sceneIndex) => ({ sceneIndex, startSeconds: scene.startSeconds, endSeconds: scene.endSeconds, visibleEvidence: scene.description })))
+      ].join("\n");
+      const matchResponse = await askGemini([{ text: matchPrompt }], apiKey, model);
+      modelsUsed.add(matchResponse.model);
+      const rows = Array.isArray(matchResponse.data.candidates) ? matchResponse.data.candidates : [];
+      candidateRows.push(...rows);
+    }
     const selected = selectMonotonicAssignments(candidateRows, cues.length, usableScenes.length);
     const normalized = selected.map((item, index) => ({
       cueIndex: index,
