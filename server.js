@@ -2112,7 +2112,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       Number.isFinite(sourceFrameRate) && sourceFrameRate > 0 ? sourceFrameRate.toFixed(3) : "unknown",
       "fps; conversion", frameRateFilters.length ? "capped at 30" : "preserved");
     const baseVideoFilters = [
-      "scale=" + outputWidth + ":" + outputHeight + ":force_original_aspect_ratio=increase",
+      "scale=" + outputWidth + ":" + outputHeight + ":force_original_aspect_ratio=increase:flags=fast_bilinear",
       "crop=" + outputWidth + ":" + outputHeight,
       ...frameRateFilters,
       ...(perSceneVideoTimingFilter ? [perSceneVideoTimingFilter] : ["setpts=PTS*" + videoStretchFactor.toFixed(8)])
@@ -2123,8 +2123,9 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     if (watermark) designVideoFilters.push("drawtext=text='" + safeWatermark + "':fontsize=" + watermarkSize + ":fontcolor=white:borderw=2:bordercolor=black@0.65:x=(w-text_w)*" + (watermarkX / 100).toFixed(3) + ":y=" + watermarkYExpression);
     const baseVideoFilter = joinFilterChain(baseVideoFilters);
     const overlayDesign = joinFilterChain(designVideoFilters);
+    console.info("[recap-export] Using CPU-constrained FFmpeg threading and fast bilinear scaling", jobId, "filterThreads", 1, "encoderThreads", 1);
     console.info("[recap-export] Muxing full narration with blur masks (subtitle rendering disabled)", jobId, "duration", narrationDuration, "masks", blurMasks.length);
-    const finalArgs = ["-hide_banner", "-loglevel", "warning", "-nostdin", "-y", "-progress", "pipe:1", "-stats_period", "5", "-nostats", "-filter_complex_threads", "0", "-threads", "0", "-i", joinedPath, "-i", narrationPath];
+    const finalArgs = ["-hide_banner", "-loglevel", "warning", "-nostdin", "-y", "-progress", "pipe:1", "-stats_period", "5", "-nostats", "-filter_threads", "1", "-filter_complex_threads", "1", "-threads", "1", "-i", joinedPath, "-i", narrationPath];
     if (logoAsset) finalArgs.push("-i", logoAsset.path);
     let nextAudioInputIndex = logoAsset ? 3 : 2;
     const extraAudioTracks = audioAssets.map((asset, index) => ({ asset, settings: audioTrackSettings[index], assetIndex: index }))
@@ -2203,7 +2204,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     console.info("[recap-export] Validated FFmpeg filter graph", jobId, "filters", filterParts.length, "hasEmptyComponent", false);
     finalArgs.push("-filter_complex", finalFilterGraph, "-map", "[vout]", "-map", "[aout]");
     finalArgs.push(
-      "-c:v", "libx264", "-preset", "ultrafast", "-threads", "0", "-crf", "23", "-pix_fmt", "yuv420p",
+      "-c:v", "libx264", "-preset", "ultrafast", "-threads:v", "1", "-crf", "23", "-pix_fmt", "yuv420p",
       "-c:a", "aac", "-b:a", "160k", "-t", String(outputDuration),
       "-movflags", "+faststart", outputPath
     );
