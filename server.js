@@ -1981,6 +1981,10 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     let perSceneVideoTimingFilter = null;
     let perSceneVideoOutputDuration = null;
     let perSceneSlowdownLimited = false;
+    // The user reports picture leading the narration. Apply a small configurable
+    // picture delay after retiming; keep narration at its original timestamp.
+    const videoLeadCompensationSeconds = Math.max(0, Math.min(1.5,
+      (Number(process.env.RECAP_VIDEO_LEAD_COMPENSATION_MS) || 250) / 1000));
     if ((hasTimedSubtitleCues || autoSceneSync) && (!narrationAudioAssets.length || perCueAudioTracks) && sourceAudioVolume <= 0 &&
         alignedSubtitles.length === subtitles.length) {
       const timingPoints = [{ source: 0, target: 0 }];
@@ -2037,8 +2041,9 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
           const mapped = "(" + from.target.toFixed(6) + "+(T-" + from.source.toFixed(6) + ")*" + slope.toFixed(8) + ")";
           expression = "if(lt(T," + to.source.toFixed(6) + ")," + mapped + "," + expression + ")";
         }
-        perSceneVideoTimingFilter = "setpts=PTS-STARTPTS,setpts='" + expression + "/TB'";
-        perSceneVideoOutputDuration = points[points.length - 1].target;
+        perSceneVideoTimingFilter = "setpts=PTS-STARTPTS,setpts='" + expression + "/TB'" +
+          (videoLeadCompensationSeconds > 0 ? ",setpts=PTS+" + videoLeadCompensationSeconds.toFixed(3) + "/TB" : "");
+        perSceneVideoOutputDuration = points[points.length - 1].target + videoLeadCompensationSeconds;
         console.info("[recap-export] Enabled per-scene video retiming from measured narration cue durations", jobId,
           "timing points", points.length, "scene cues", subtitles.length);
       } else {
@@ -2047,7 +2052,8 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     }
     // Match the mux duration to the actual mapped video endpoint. Reject invalid
     // timing before encoding instead of leaving an audio-only tail in the MP4.
-    outputDuration = perSceneVideoOutputDuration ?? (totalDuration * videoStretchFactor);
+    outputDuration = perSceneVideoOutputDuration ??
+      (totalDuration * videoStretchFactor + videoLeadCompensationSeconds);
     assertAudioFitsVideo(outputDuration, narrationDuration);
     if (soundEffectEndSeconds > outputDuration + 0.12) {
       console.info("[recap-export] Sound effects will be trimmed at the video endpoint", jobId,
@@ -2118,7 +2124,10 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       "scale=" + outputWidth + ":" + outputHeight + ":force_original_aspect_ratio=increase:flags=fast_bilinear",
       "crop=" + outputWidth + ":" + outputHeight,
       ...frameRateFilters,
-      ...(perSceneVideoTimingFilter ? [perSceneVideoTimingFilter] : ["setpts=(PTS-STARTPTS)*" + videoStretchFactor.toFixed(8)])
+      ...(perSceneVideoTimingFilter
+        ? [perSceneVideoTimingFilter]
+        : ["setpts=(PTS-STARTPTS)*" + videoStretchFactor.toFixed(8) +
+          (videoLeadCompensationSeconds > 0 ? "+ " + videoLeadCompensationSeconds.toFixed(3) + "/TB" : "")])
     ];
     const safeWatermark = watermark.replace(/\\/g, "\\\\").replace(/:/g, "\\:").replace(/'/g, "\\'").replace(/%/g, "\\%").replace(/,/g, "\\,");
     const watermarkYExpression = "h-text_h-h*" + (watermarkY / 100).toFixed(3);
