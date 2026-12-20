@@ -1,11 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { Link } from "react-router-dom";
 import { Download, Film, Scissors, Subtitles, Upload, WandSparkles, Image as ImageIcon, AudioLines, Plus, Trash2 } from "lucide-react";
-import { parseSubtitleFile, type SubtitleCue } from "../../utils/subtitleParser";
 
 type VideoRecord = { id: string; filename: string; duration: number; size: number; format: string };
 type OutputClip = { filename: string; url: string; duration: number; size: number };
-type SubtitleFile = { filename: string; url: string; size: number };
 const MAX_UPLOAD = 500 * 1024 * 1024;
 const timeLabel = (value: number) => {
   const n = Math.max(0, Number.isFinite(value) ? value : 0);
@@ -197,7 +195,7 @@ export default function AIRecapTimelineStudio() {
           if (job.subtitleFile?.url) setSubtitleFile(job.subtitleFile);
           setJobMessage(job.audioVideoSync === "sync-limited"
             ? "MP4 Export ပြီးပါပြီ။ Video ကို ၁၅% ထက်ပိုမနှေးစေထားသောကြောင့် အချို့နေရာတွင် အသံနဲ့ Video မညီနိုင်ပါ။ အသံအမြန်နှုန်းကို မပြောင်းထားပါ။"
-            : "MP4 နဲ့ အသံအချိန်ကိုက် SRT Export ပြီးပါပြီ။");
+            : "MP4 Export ပြီးပါပြီ။");
         }
       } catch (error) {
         if (active) setJobMessage(error instanceof Error ? error.message : "Export status စစ်မရပါ။");
@@ -512,7 +510,7 @@ export default function AIRecapTimelineStudio() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Export စတင်မရပါ။");
       setJobId(data.job.id); setJobStatus("processing"); setJobProgress(0);
-      setJobMessage("Video၊ Narration နဲ့ Subtitle ကို FFmpeg ဖြင့် ပေါင်းစပ်နေပါတယ်။");
+      setJobMessage("Video နဲ့ Narration ကို FFmpeg ဖြင့် ပေါင်းစပ်နေပါတယ်။");
     } catch (error) {
       setJobStatus("failed"); setJobMessage(error instanceof Error ? error.message : "Export မအောင်မြင်ပါ။");
     }
@@ -540,17 +538,16 @@ export default function AIRecapTimelineStudio() {
       {uploading && <div className="cv-transfer-progress"><div><span>Upload progress</span><strong>{uploadProgress}%</strong></div><progress max="100" value={uploadProgress}/></div>}
       {previewUrl && <div ref={previewRef} style={{ position: "relative", width: "100%", maxWidth: 560, margin: "16px auto 0", aspectRatio: aspect.replace(":", "/"), background: "#000", overflow: "hidden", borderRadius: 12, border: "1px solid #ffffff22" }}>
         <video ref={videoRef} src={previewUrl} controls playsInline style={{ width: "100%", height: "100%", objectFit: "cover" }}/>
-        {subtitleEnabled && <div onPointerDown={e => dragOverlay(e, "subtitle")} style={{ position: "absolute", left: "50%", top: `${previewCenterY}%`, bottom: "auto", transform: "translate(-50%,-50%)", width: "90%", maxWidth: "90%", maxHeight: "28%", boxSizing: "border-box", overflowY: "auto", overflowX: "hidden", padding: "4px 22px 4px 7px", color: "white", background: "#000a", fontFamily: subtitleFont + ", Padauk, Myanmar Text, sans-serif", fontSize: previewSubtitleSize, textAlign: "center", lineHeight: 1.45, whiteSpace: "normal", overflowWrap: "anywhere", wordBreak: "normal", cursor: "move", touchAction: "none", userSelect: "none", border: "1px dashed #ff6471", textShadow: "0 1px 3px #000", zIndex: 8 }}><span style={{ display: "block", maxWidth: "100%", whiteSpace: "normal", overflowWrap: "anywhere" }}>{spokenCueText(generatedCues[0]?.text || "") || "စာတန်းကို ဒီမှာရွှေ့ပါ"}</span><span role="slider" aria-label="Resize subtitle text" title="Drag to resize subtitle" onPointerDown={resizeSubtitle} style={{ position: "absolute", right: -6, bottom: -6, width: 18, height: 18, borderRadius: 4, background: "#ff6471", border: "2px solid white", cursor: "nwse-resize", touchAction: "none", boxSizing: "border-box" }}/></div>}
         {logoPreviewUrl && <div onPointerDown={e => dragOverlay(e, "logo")} style={{ position: "absolute", left: `${logoX}%`, top: `${logoY}%`, width: `${logoWidth}%`, maxHeight: "30%", overflow: "hidden", cursor: "move", touchAction: "none", userSelect: "none", border: "1px dashed #ff6471", boxSizing: "border-box", zIndex: 5 }}><img src={logoPreviewUrl} alt="Export logo preview" draggable={false} style={{ display: "block", width: "100%", maxHeight: "100%", objectFit: "contain", pointerEvents: "none" }}/><span aria-label="Resize logo" onPointerDown={resizeLogo} style={{ position: "absolute", right: -7, bottom: -7, width: 16, height: 16, borderRadius: 3, background: "#ff6471", border: "2px solid white", cursor: "nwse-resize", touchAction: "none" }}/></div>}
         {watermark.trim() && <div onPointerDown={e => dragOverlay(e, "watermark")} style={{ position: "absolute", left: `${watermarkX}%`, bottom: `${watermarkY}%`, transform: "translate(-50%,50%)", color: "white", fontWeight: 800, fontSize: watermarkSize, textShadow: "0 1px 4px #000", cursor: "move", touchAction: "none", userSelect: "none", border: "1px dashed #ff6471", padding: 4, zIndex: 6 }}>{watermark}</div>}
         {blurMasks.map((mask, index) => <div key={mask.id} onPointerDown={e => dragOverlay(e, "mask", mask.id)} style={{ position: "absolute", left: `${mask.x}%`, top: `${mask.y}%`, width: `${mask.width}%`, height: `${mask.height}%`, background: "#7779", backdropFilter: "blur(8px)", border: "2px dashed #ff6471", boxSizing: "border-box", cursor: "move", touchAction: "none", userSelect: "none", zIndex: 4 }}><small style={{ color: "white", background: "#000b", padding: "1px 4px", pointerEvents: "none" }}>Mask {index + 1}</small><div role="slider" aria-label={`Resize Mask ${index + 1}`} onPointerDown={e => resizeMask(e, mask.id)} style={{ position: "absolute", width: 18, height: 18, right: -5, bottom: -5, borderRadius: 3, background: "#ff6471", border: "2px solid white", cursor: "nwse-resize", touchAction: "none" }}/></div>)}
       </div>}
       {message && <p className="cv-import-message" role="status">{message}</p>}
-      <p className="cv-tool-note">Preview မှာ Subtitle၊ Logo နဲ့ Watermark ကို စစ်ဆေးနိုင်ပါတယ်။ Export မှာလည်း သတ်မှတ်ထားတဲ့ Position နဲ့ Size ကို အသုံးပြုပါတယ်။</p>
+      <p className="cv-tool-note">Preview မှာ Logo၊ Watermark နဲ့ Blur Mask ကို စစ်ဆေးနိုင်ပါတယ်။ Export မှာလည်း သတ်မှတ်ထားတဲ့ Position နဲ့ Size ကို အသုံးပြုပါတယ်။</p>
     </section>
 
     <section style={panel}>
-      {sectionTitle("02", "Audio Tracks & Subtitle", "Narration၊ BGM၊ Sound Effects၊ Speed၊ Volume နဲ့ စာတန်းကို ချိန်ညှိပါ")}
+      {sectionTitle("02", "Audio Tracks & Narration", "Narration၊ BGM၊ Sound Effects၊ Speed နဲ့ Volume ကို ချိန်ညှိပါ")}
       <label className="cv-upload-zone cv-subtitle-upload"><AudioLines size={20}/><strong>Upload audio tracks (MP3 / WAV / M4A)</strong><span>Narration၊ Background Music နဲ့ Sound Effects ဖိုင်များစွာ ထည့်နိုင်ပါတယ်</span><input type="file" accept="audio/mpeg,audio/mp3,audio/wav,audio/x-wav,audio/mp4,audio/m4a,.mp3,.wav,.m4a,.aac" multiple onChange={e => { const files = Array.from(e.target.files || []); setNarrationAudioFiles(files); setAudioTrackSettings(files.map(() => ({ startSeconds: "", volume: 1, kind: "narration" as const }))); }}/></label>
       {narrationAudioFiles.length > 0 && <p className="cv-tool-note">{narrationAudioFiles.length} audio files selected · {narrationAudioFiles.map(x => x.name).join(" → ")}</p>}
       {narrationAudioFiles.length > 0 && <div style={{ marginTop: 10, padding: 12, border: "1px solid #ffffff20", borderRadius: 10 }}>
@@ -584,45 +581,6 @@ export default function AIRecapTimelineStudio() {
       </div>
       <label className="cv-field-label">မြန်မာဇာတ်ကြောင်းစာသား</label>
       <textarea className="cv-script-editor" value={narration} onChange={e => { setNarration(e.target.value); setSubtitleCues([]); }} placeholder="ဇာတ်ကြောင်းစာသားကို ဒီမှာထည့်ပါ။" />
-      <label className="cv-field-label">သို့မဟုတ် SRT/VTT စာသားကို ဒီမှာ ကူးထည့်ပါ (အများဆုံး ၇၀,၀၀၀ လုံး)</label>
-      <textarea style={{ ...field, minHeight: 130 }} maxLength={70000} value={subtitlePasteText} onChange={e => setSubtitlePasteText(e.target.value)} placeholder="SRT/VTT စာသားကို ဒီမှာ Paste လုပ်ပါ..."/>
-      <button style={{ ...button, marginTop: 8 }} type="button" onClick={() => {
-        if (subtitlePasteText.length > 70000) { setJobMessage("စာသား ၇၀,၀၀၀ လုံးထက် မကျော်ရပါ။"); return; }
-        const cues = parseSubtitleFile(subtitlePasteText);
-        if (!cues.length) { setJobMessage("မှန်ကန်သော SRT/VTT အချိန်အမှတ်ပါ စာသားကို ကူးထည့်ပါ။"); return; }
-        setSubtitleCues(cues); setNarration(cues.map(c => c.text).join(" "));
-        setJobMessage(cues.length + " ခုသော Subtitle စာကြောင်းများကို Timing နှင့်အတူ ကူးထည့်ပြီးပါပြီ။");
-      }} disabled={!subtitlePasteText.trim()}>Paste Subtitle ကို ထည့်မည်</button>
-      <label className="cv-upload-zone cv-subtitle-upload"><Subtitles size={20}/><strong>Import TXT / SRT / VTT</strong><span>Subtitle သို့မဟုတ် Narration Script ထည့်ပါ</span><input type="file" accept=".txt,.srt,.vtt,text/plain,text/vtt,application/x-subrip" onChange={e => {
-        const input = e.currentTarget;
-        const chosen = input.files?.[0]; if (!chosen) return;
-        setJobMessage("");
-        if (chosen.size > 5 * 1024 * 1024) { setJobMessage("စာတန်းဖိုင် 5 MB ထက် မကျော်ရပါ။"); input.value = ""; return; }
-        const extension = chosen.name.split(".").pop()?.toLowerCase();
-        const reader = new FileReader();
-        reader.onload = () => {
-          const raw = String(reader.result || "").replace(/^\\uFEFF/, "");
-          if (extension === "txt") {
-            setNarration(raw.trim()); setSubtitleCues([]);
-            setJobMessage(raw.trim() ? "TXT ဖိုင် ဖတ်ယူပြီးပါပြီ။" : "TXT ဖိုင်ထဲမှာ စာသားမတွေ့ပါ။");
-          } else if (extension === "srt" || extension === "vtt" || chosen.type === "text/vtt" || chosen.type === "application/x-subrip") {
-            const cues = parseSubtitleFile(raw);
-            if (!cues.length) {
-              setSubtitleCues([]);
-              setJobMessage("SRT/VTT ဖိုင်ကို ဖတ်မရပါ။ အချိန်ပုံစံပါသော မှန်ကန်သည့် Subtitle ဖိုင်ကို ရွေးပါ။");
-            } else {
-              setSubtitleCues(cues);
-              setNarration(cues.map(c => c.text).join(" "));
-              setJobMessage(cues.length + " ခုသော Subtitle စာကြောင်းများကို အချိန်အမှတ်များနှင့်အတူ ဖတ်ယူပြီးပါပြီ။");
-            }
-          } else {
-            setJobMessage("TXT, SRT သို့မဟုတ် VTT ဖိုင်သာ ထည့်နိုင်ပါတယ်။");
-          }
-          input.value = "";
-        };
-        reader.onerror = () => { setJobMessage("ဖိုင်ကို ဖတ်မရပါ။ နောက်တစ်ကြိမ် ပြန်ရွေးပါ။"); input.value = ""; };
-        reader.readAsText(chosen);
-      }}/></label>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(150px,1fr))", gap: 12, marginTop: 14 }}>
         <label className="cv-field-label">Individual Voice Generator<select style={field} value={individualVoice} onChange={e => setIndividualVoice(e.target.value)}><option value="my-MM-ThihaNeural">Thiha · Myanmar</option><option value="my-MM-NilarNeural">Nilar · Myanmar</option><option value="it-IT-GiuseppeMultilingualNeural">Giuseppe · Multilingual</option><option value="gemini:charon">Gemini · Charon</option><option value="elevenlabs:myvoice1">ElevenLabs · My Voice 1</option><option value="elevenlabs:myvoice2">ElevenLabs · My Voice 2</option><option value="elevenlabs:custom">ElevenLabs · Custom Voice ID</option></select></label>
         {individualVoice.startsWith("elevenlabs:") && <label className="cv-field-label">Individual Voice ID<input style={field} value={individualVoiceId} onChange={e => { const value = e.target.value.trim(); setIndividualVoiceId(value); if (individualVoice === "elevenlabs:myvoice1") setMyVoice1Id(value); if (individualVoice === "elevenlabs:myvoice2") setMyVoice2Id(value); }} placeholder="ElevenLabs Voice ID"/></label>}
@@ -653,15 +611,10 @@ export default function AIRecapTimelineStudio() {
     </section>
 
     <section style={panel}>
-      {sectionTitle("03", "Preview Design & Output", "Preview နဲ့ Export တူညီစေရန် Video Ratio၊ Size၊ Subtitle နဲ့ Watermark")}
+      {sectionTitle("03", "Preview Design & Output", "Preview နဲ့ Export တူညီစေရန် Video Ratio၊ Size နဲ့ Watermark")}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(140px,1fr))", gap: 12 }}>
         <label className="cv-field-label">Aspect Ratio<select style={field} value={aspect} onChange={e => setAspect(e.target.value)}><option>9:16</option><option>16:9</option><option>1:1</option></select></label>
         <label className="cv-field-label">Output Size<select style={field} value={resolution} onChange={e => setResolution(e.target.value)}><option value="720">720p</option><option value="1080">1080p</option></select></label>
-        <div className="cv-field-label">Subtitle Display · စာတန်းထိုး ဖွင့် / ပိတ်<div style={{ display: "flex", gap: 7, marginTop: 7 }}><button type="button" aria-pressed={subtitleEnabled} style={{ ...button, flex: 1, background: subtitleEnabled ? "#a52f40" : "#242735" }} onClick={() => setSubtitleEnabled(true)}>ON</button><button type="button" aria-pressed={!subtitleEnabled} style={{ ...button, flex: 1, background: !subtitleEnabled ? "#a52f40" : "#242735" }} onClick={() => setSubtitleEnabled(false)}>OFF</button></div></div><div className="cv-field-label">Subtitle Font · ဖောင့်ရွေးရန်<div style={{ display: "flex", gap: 7, marginTop: 7 }}><button type="button" aria-pressed={subtitleFont === "Noto Sans Myanmar"} style={{ ...button, flex: 1, background: subtitleFont === "Noto Sans Myanmar" ? "#a52f40" : "#242735" }} onClick={() => setSubtitleFont("Noto Sans Myanmar")}>Noto Sans Myanmar</button><button type="button" aria-pressed={subtitleFont === "Padauk"} style={{ ...button, flex: 1, background: subtitleFont === "Padauk" ? "#a52f40" : "#242735" }} onClick={() => setSubtitleFont("Padauk")}>Padauk</button></div><small style={{ color: "#999cab" }}>ရွေးထားသောဖောင့်ကို Preview နှင့် Export MP4 နှစ်ခုလုံးတွင် အသုံးပြုမည်။</small></div><div className="cv-field-label">Subtitle Size · {subtitleSizeLevel} · {subtitleSize}px<div style={{ display: "flex", gap: 7, marginTop: 7 }}><button type="button" aria-pressed={subtitleSizeLevel === "1L"} style={{ ...button, flex: 1, background: subtitleSizeLevel === "1L" ? "#a52f40" : "#242735" }} onClick={() => setSubtitleSizeLevel("1L")}>1L</button><button type="button" aria-pressed={subtitleSizeLevel === "2L"} style={{ ...button, flex: 1, background: subtitleSizeLevel === "2L" ? "#a52f40" : "#242735" }} onClick={() => setSubtitleSizeLevel("2L")}>2L</button></div><div style={{ display: "flex", gap: 7, marginTop: 7 }}><button type="button" style={{ ...button, flex: 1, background: subtitleSize === 18 ? "#a52f40" : "#242735" }} onClick={() => setSubtitleSize(18)}>Small</button><button type="button" style={{ ...button, flex: 1, background: subtitleSize === 22 ? "#a52f40" : "#242735" }} onClick={() => setSubtitleSize(22)}>Medium</button><button type="button" style={{ ...button, flex: 1, background: subtitleSize === 28 ? "#a52f40" : "#242735" }} onClick={() => setSubtitleSize(28)}>Large</button></div><input aria-label="Custom subtitle size" style={{ ...field, marginTop: 7 }} type="range" min="14" max="42" value={subtitleSize} onChange={e => setSubtitleSize(Number(e.target.value))}/><small style={{ color: "#999cab" }}>2L သည် ရွေးထားသော Font Size ကို ၁.၅ ဆ ချဲ့ပေးမည်။</small></div>
-        <div className="cv-field-label">Subtitle Vertical Position · အောက်ခြေမှ {subtitleY}%
-          <input aria-label="Subtitle vertical position" style={{ ...field, touchAction: "pan-x" }} type="range" min="2" max="40" value={subtitleY} onChange={e => setSubtitleY(Number(e.target.value))}/>
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 7 }}>{[5,8,12,18,25,32].map(value => <button key={value} type="button" style={{ ...button, minHeight: 32, padding: "6px 10px", background: subtitleY === value ? "#a52f40" : "#242735" }} onClick={() => setSubtitleY(value)}>{value}%</button>)}</div>
-        </div>
       </div>
       <label className="cv-upload-zone cv-subtitle-upload"><ImageIcon size={20}/><strong>{logoFile?.name || "Upload channel logo"}</strong><span>PNG / JPG / WebP · Export မှာပါဝင်မည့် Logo</span><input type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" onChange={e => setLogoFile(e.target.files?.[0] || null)}/></label>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(140px,1fr))", gap: 12, marginTop: 10 }}>
@@ -679,7 +632,7 @@ export default function AIRecapTimelineStudio() {
     </section>
 
     <section style={panel}>
-      {sectionTitle("04", "All Voice Over", "ရွေးချယ်ထားသော Voice များ၊ Audio Tracks၊ Logo နဲ့ Subtitle ကို MP4 တစ်ဖိုင်တည်းထုတ်ပါ")}
+      {sectionTitle("04", "All Voice Over", "ရွေးချယ်ထားသော Voice များ၊ Audio Tracks နဲ့ Logo ကို MP4 တစ်ဖိုင်တည်းထုတ်ပါ")}
       <button style={button} onClick={exportProject} disabled={!video || !narration.trim() || jobStatus === "processing" || jobStatus === "starting"}><Scissors size={15}/>{jobStatus === "processing" || jobStatus === "starting" ? "Rendering…" : "Export final recap MP4"}</button>
       {exported && <div ref={exportedPreviewRef} style={{ marginTop: 18, padding: 14, border: "1px solid #55c98a66", borderRadius: 12, background: "#102018" }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap", marginBottom: 10 }}>
@@ -693,8 +646,7 @@ export default function AIRecapTimelineStudio() {
       {(jobStatus === "processing" || jobStatus === "starting") && <div className="cv-transfer-progress"><div><span><span className="cv-spinner"/> FFmpeg Render</span><strong>{jobProgress}%</strong></div><progress max="100" value={jobProgress}/></div>}
       {jobMessage && <p className="cv-import-message" role="status">{jobMessage}</p>}
       {exported && <a className="cv-button cv-button--secondary cv-timeline-download" href={exported.url} download={exported.filename}><Download size={16}/> Download MP4 · {(exported.size / 1048576).toFixed(1)} MB</a>}
-      {subtitleFile && <a className="cv-button cv-button--secondary cv-timeline-download" href={subtitleFile.url} download={subtitleFile.filename}><Subtitles size={16}/> Download speech-synced SRT · {(subtitleFile.size / 1024).toFixed(1)} KB</a>}
-      <p className="cv-tool-note"><WandSparkles size={12} style={{ display: "inline", verticalAlign: "middle" }}/> Export မလုပ်မီ Preview၊ စာတန်းနဲ့ Setting များကို စစ်ဆေးပါ။ လက်ရှိ Export တွင် မူရင်းဗီဒီယိုအသံကို ပိတ်ထားပြီး သီးခြား BGM/SFX ဖိုင်များကို ထည့်သွင်းနိုင်ပါသည်။ Automatic audio ducking၊ video transitions နဲ့ keyframe pan/zoom တို့ကို မထောက်ပံ့သေးပါ။</p>
+      <p className="cv-tool-note"><WandSparkles size={12} style={{ display: "inline", verticalAlign: "middle" }}/> Export မလုပ်မီ Preview နဲ့ Setting များကို စစ်ဆေးပါ။ လက်ရှိ Export တွင် မူရင်းဗီဒီယိုအသံကို ပိတ်ထားပြီး သီးခြား BGM/SFX ဖိုင်များကို ထည့်သွင်းနိုင်ပါသည်။ Automatic audio ducking၊ video transitions နဲ့ keyframe pan/zoom တို့ကို မထောက်ပံ့သေးပါ။</p>
     </section>
     <Link className="cv-back" to="/studio">← Back to Recap Studio</Link>
   </div>;
