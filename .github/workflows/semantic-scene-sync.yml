@@ -18,4 +18,5 @@ jobs:
           node-version: 24
       - run: npm install --no-package-lock
       - run: npm test
+      - run: node --check server.js && node --check server/semanticSceneAnalysis.js && node --check server/semanticSceneSync.js
       - run: npm run build
