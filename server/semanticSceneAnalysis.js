@@ -27,7 +27,7 @@ function parseModelJson(value) {
 }
 
 async function askGemini(parts, apiKey, primaryModel) {
-  const fallbackModel = process.env.GEMINI_SCENE_FALLBACK_MODEL || "gemini-2.5-flash";
+  const fallbackModel = process.env.GEMINI_SCENE_FALLBACK_MODEL || "gemini-3.5-flash-lite";
   const models = [...new Set([primaryModel, fallbackModel].filter(Boolean))];
   const retryableStatuses = new Set([429, 500, 502, 503, 504]);
   const maxAttemptsPerModel = 2;
