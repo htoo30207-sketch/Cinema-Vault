@@ -27,19 +27,55 @@ function parseModelJson(value) {
 }
 
 async function askGemini(parts, apiKey, model) {
-  const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent", {
-    method: "POST",
-    headers: { "x-goog-api-key": apiKey, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      contents: [{ role: "user", parts }],
-      generationConfig: { temperature: 0, responseMimeType: "application/json", maxOutputTokens: 4096 }
-    }),
-    signal: AbortSignal.timeout(120000)
-  });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error("Gemini Scene Analysis (" + response.status + "): " + (payload?.error?.message || "Request failed."));
-  const raw = (payload?.candidates?.[0]?.content?.parts || []).map(part => part.text || "").join("");
-  return parseModelJson(raw);
+  const url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent";
+  const retryableStatuses = new Set([429, 500, 502, 503, 504]);
+  const maxAttempts = 4;
+  let lastError = null;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    let response;
+    try {
+      response = await fetch(url, {
+        method: "POST",
+        headers: { "x-goog-api-key": apiKey, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts }],
+          generationConfig: { temperature: 0, responseMimeType: "application/json", maxOutputTokens: 4096 }
+        }),
+        signal: AbortSignal.timeout(120000)
+      });
+    } catch (error) {
+      lastError = error;
+      if (attempt === maxAttempts) break;
+      const delayMs = Math.min(10000, 1500 * (2 ** (attempt - 1)));
+      console.warn("[semantic-scene-sync] Gemini network error; retrying", attempt, "of", maxAttempts, "after", delayMs, "ms");
+      await new Promise(resolve => setTimeout(resolve, delayMs));
+      continue;
+    }
+
+    const payload = await response.json().catch(() => ({}));
+    if (response.ok) {
+      const raw = (payload?.candidates?.[0]?.content?.parts || []).map(part => part.text || "").join("");
+      return parseModelJson(raw);
+    }
+
+    const detail = payload?.error?.message || "Request failed.";
+    lastError = new Error("Gemini Scene Analysis (" + response.status + "): " + detail);
+    if (!retryableStatuses.has(response.status) || attempt === maxAttempts) break;
+
+    const retryAfter = Number(response.headers.get("retry-after"));
+    const backoffMs = Math.min(20000, 1500 * (2 ** (attempt - 1)));
+    const delayMs = Number.isFinite(retryAfter) && retryAfter > 0
+      ? Math.min(20000, retryAfter * 1000)
+      : backoffMs;
+    console.warn("[semantic-scene-sync] Gemini returned", response.status, "; retrying", attempt, "of", maxAttempts, "after", delayMs, "ms");
+    await new Promise(resolve => setTimeout(resolve, delayMs));
+  }
+
+  if (lastError?.message?.includes("Gemini Scene Analysis (503)")) {
+    throw new Error("Gemini Scene Analysis (503): Google ရဲ့ AI Server အလုပ်များနေဆဲပါ။ အလိုအလျောက် ၄ ကြိမ် ပြန်ကြိုးစားပြီးပါပြီ။ ခဏနားပြီး ထပ်စမ်းပါ။");
+  }
+  throw lastError || new Error("Gemini Scene Analysis failed after retries.");
 }
 
 /**
