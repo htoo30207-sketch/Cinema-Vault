@@ -7,26 +7,6 @@ type VideoRecord = { id: string; filename: string; duration: number; size: numbe
 type OutputClip = { filename: string; url: string; duration: number; size: number };
 type SubtitleFile = { filename: string; url: string; size: number };
 const MAX_UPLOAD = 500 * 1024 * 1024;
-const MAX_VIDEO_DURATION_SECONDS = 10 * 60;
-async function readVideoDuration(file: File): Promise<number> {
-  const url = URL.createObjectURL(file);
-  try {
-    return await new Promise<number>((resolve, reject) => {
-      const probe = document.createElement("video");
-      probe.preload = "metadata";
-      probe.onloadedmetadata = () => {
-        const duration = probe.duration;
-        probe.src = "";
-        if (!Number.isFinite(duration) || duration <= 0) reject(new Error("ဗီဒီယိုအချိန်ကို မဖတ်နိုင်ပါ။"));
-        else resolve(duration);
-      };
-      probe.onerror = () => reject(new Error("ဗီဒီယိုဖိုင်ကို ဖတ်မရပါ။ Format ကို စစ်ဆေးပါ။"));
-      probe.src = url;
-    });
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
 const timeLabel = (value: number) => {
   const n = Math.max(0, Number.isFinite(value) ? value : 0);
   return `${Math.floor(n / 60).toString().padStart(2, "0")}:${(n % 60).toFixed(1).padStart(4, "0")}`;
@@ -254,10 +234,8 @@ export default function AIRecapTimelineStudio() {
     if (file.size > MAX_UPLOAD) { setMessage("ဗီဒီယိုဖိုင် 500 MB ထက် မကျော်ရပါ။"); return; }
     setUploading(true); setUploadProgress(0); setMessage(""); setVideo(null);
     try {
-      const duration = await readVideoDuration(file);
-      if (duration > MAX_VIDEO_DURATION_SECONDS) {
-        throw new Error("ဗီဒီယိုအရှည်သည် ၁၀ မိနစ်ထက် မကျော်ရပါ။");
-      }
+      // Do not block uploads on the browser's local MP4 metadata parser.
+      // The server validates duration with FFprobe and rejects files over 10 minutes.
       const form = new FormData(); form.append("video", file);
       const result = await new Promise<any>((resolve, reject) => {
         const request = new XMLHttpRequest();
