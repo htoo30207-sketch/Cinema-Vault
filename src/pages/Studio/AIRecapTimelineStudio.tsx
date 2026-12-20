@@ -527,6 +527,14 @@ export default function AIRecapTimelineStudio() {
       </div>
       <label className="cv-field-label">မြန်မာဇာတ်ကြောင်းစာသား</label>
       <textarea className="cv-script-editor" value={narration} onChange={e => { setNarration(e.target.value); }} placeholder="ဇာတ်ကြောင်းစာသားကို ဒီမှာထည့်ပါ။" />
+      <label className="cv-upload-zone"><Upload size={20}/><strong>Import TXT Narration Script</strong><span>TXT ဇာတ်ကြောင်းဖိုင်သာ ထည့်ပါ</span><input type="file" accept=".txt,text/plain" onChange={e => {
+        const input = e.currentTarget; const chosen = input.files?.[0]; if (!chosen) return;
+        if (chosen.size > 5 * 1024 * 1024) { setJobMessage("TXT ဖိုင် 5 MB ထက် မကျော်ရပါ။"); input.value = ""; return; }
+        const reader = new FileReader();
+        reader.onload = () => { const raw = String(reader.result || "").replace(/^\\uFEFF/, "").trim(); setNarration(raw); setJobMessage(raw ? "TXT ဇာတ်ကြောင်းဖိုင် ဖတ်ယူပြီးပါပြီ။" : "TXT ဖိုင်ထဲမှာ စာသားမတွေ့ပါ။"); input.value = ""; };
+        reader.onerror = () => { setJobMessage("TXT ဖိုင်ကို ဖတ်မရပါ။"); input.value = ""; };
+        reader.readAsText(chosen);
+      }}/></label>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(150px,1fr))", gap: 12, marginTop: 14 }}>
         <label className="cv-field-label">Individual Voice Generator<select style={field} value={individualVoice} onChange={e => setIndividualVoice(e.target.value)}><option value="my-MM-ThihaNeural">Thiha · Myanmar</option><option value="my-MM-NilarNeural">Nilar · Myanmar</option><option value="it-IT-GiuseppeMultilingualNeural">Giuseppe · Multilingual</option><option value="gemini:charon">Gemini · Charon</option><option value="elevenlabs:myvoice1">ElevenLabs · My Voice 1</option><option value="elevenlabs:myvoice2">ElevenLabs · My Voice 2</option><option value="elevenlabs:custom">ElevenLabs · Custom Voice ID</option></select></label>
         {individualVoice.startsWith("elevenlabs:") && <label className="cv-field-label">Individual Voice ID<input style={field} value={individualVoiceId} onChange={e => { const value = e.target.value.trim(); setIndividualVoiceId(value); if (individualVoice === "elevenlabs:myvoice1") setMyVoice1Id(value); if (individualVoice === "elevenlabs:myvoice2") setMyVoice2Id(value); }} placeholder="ElevenLabs Voice ID"/></label>}
