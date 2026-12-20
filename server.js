@@ -2181,7 +2181,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     const baseVideoFilter = joinFilterChain(baseVideoFilters);
     const overlayDesign = joinFilterChain(designVideoFilters);
     console.info("[recap-export] Muxing full narration with blur masks and subtitles", jobId, "duration", narrationDuration, "masks", blurMasks.length, "subtitle mode", subtitleEnabled ? subtitleSizeLevel : "OFF");
-    const finalArgs = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-filter_complex_threads", "0", "-threads", "0", "-i", joinedPath, "-i", narrationPath];
+    const finalArgs = ["-hide_banner", "-loglevel", "warning", "-nostdin", "-y", "-progress", "pipe:1", "-stats_period", "5", "-nostats", "-filter_complex_threads", "0", "-threads", "0", "-i", joinedPath, "-i", narrationPath];
     if (logoAsset) finalArgs.push("-i", logoAsset.path);
     let nextAudioInputIndex = logoAsset ? 3 : 2;
     const extraAudioTracks = audioAssets.map((asset, index) => ({ asset, settings: audioTrackSettings[index], assetIndex: index }))
@@ -2267,7 +2267,35 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       "-c:a", "aac", "-b:a", "160k", "-t", String(outputDuration),
       "-movflags", "+faststart", outputPath
     );
-    await enqueueProcessing(() => run("ffmpeg", finalArgs));
+    // Render's free CPU instances can take longer than ten minutes on full-length
+    // videos with blur masks and subtitle compositing. Scale the safety timeout
+    // with the output duration, while keeping a firm upper bound.
+    const finalEncodeTimeoutMs = Math.max(
+      20 * 60 * 1000,
+      Math.min(45 * 60 * 1000, Math.ceil(outputDuration * 4000))
+    );
+    let lastEncodeProgressPersistAt = 0;
+    let encodeProgressSave = Promise.resolve();
+    await enqueueProcessing(() => run("ffmpeg", finalArgs, {
+      timeoutMs: finalEncodeTimeoutMs,
+      onProgress: progress => {
+        const encodedMicros = Number(progress.out_time_us ?? progress.out_time_ms);
+        if (!Number.isFinite(encodedMicros) || outputDuration <= 0) return;
+        const encodedSeconds = encodedMicros / 1000000;
+        const nextProgress = Math.min(98, 82 + Math.floor((encodedSeconds / outputDuration) * 16));
+        if (nextProgress <= job.progress) return;
+        job.progress = nextProgress;
+        const now = Date.now();
+        if (now - lastEncodeProgressPersistAt >= 5000 || progress.progress === "end") {
+          lastEncodeProgressPersistAt = now;
+          console.info("[recap-export] FFmpeg encode progress", jobId, nextProgress + "%", encodedSeconds.toFixed(1), "/", outputDuration.toFixed(1), "seconds");
+          encodeProgressSave = encodeProgressSave.then(() => updateJob(job)).catch(error => {
+            console.warn("[recap-export] Could not persist FFmpeg progress", jobId, error.message || error);
+          });
+        }
+      }
+    }));
+    await encodeProgressSave;
     const syncProbe = await run("ffprobe", [
       "-v", "error", "-show_entries", "stream=codec_type,start_time,duration",
       "-of", "json", outputPath
