@@ -2270,9 +2270,12 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     // Render's free CPU instances can take longer than ten minutes on full-length
     // videos with blur masks and subtitle compositing. Scale the safety timeout
     // with the output duration, while keeping a firm upper bound.
+    // A full 10-minute source can take substantially longer than its runtime
+    // on a low-CPU instance when subtitles and blur masks are composited.
+    // Allow up to one hour for the final encode, scaled to the output duration.
     const finalEncodeTimeoutMs = Math.max(
-      20 * 60 * 1000,
-      Math.min(45 * 60 * 1000, Math.ceil(outputDuration * 4000))
+      30 * 60 * 1000,
+      Math.min(60 * 60 * 1000, Math.ceil(outputDuration * 6000))
     );
     let lastEncodeProgressPersistAt = 0;
     let encodeProgressSave = Promise.resolve();
