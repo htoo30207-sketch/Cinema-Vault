@@ -10,11 +10,6 @@ const timeLabel = (value: number) => {
   const n = Math.max(0, Number.isFinite(value) ? value : 0);
   return `${Math.floor(n / 60).toString().padStart(2, "0")}:${(n % 60).toFixed(1).padStart(4, "0")}`;
 };
-function spokenCueText(value: string): string {
-  const match = String(value || "").trim().match(/^([^:：]{1,40})\s*[:：]\s*(.+)$/u);
-  return match ? match[2].trim() : String(value || "");
-}
-
 function cleanNarrationText(value: string): string {
   return String(value || "")
     .replace(/\r/g, "")
@@ -231,7 +226,7 @@ export default function AIRecapTimelineStudio() {
     finally { setUploading(false); }
   }
 
-  function dragOverlay(event: ReactPointerEvent<HTMLElement>, target: "subtitle" | "watermark" | "logo" | "mask", maskId?: string) {
+  function dragOverlay(event: ReactPointerEvent<HTMLElement>, target: "watermark" | "logo" | "mask", maskId?: string) {
     const element = previewRef.current;
     if (!element) return;
     event.preventDefault();
@@ -471,8 +466,6 @@ export default function AIRecapTimelineStudio() {
 
   const sectionTitle = (number: string, title: string, note: string) => <div style={{ display: "flex", gap: 12, alignItems: "center", marginBottom: 16 }}><span style={{ width: 36, height: 36, display: "grid", placeItems: "center", borderRadius: 10, background: "#2b1720", color: "#ff6572", fontWeight: 800 }}>{number}</span><div><h2 style={{ margin: 0, fontSize: 16 }}>{title}</h2><p style={{ margin: "4px 0 0", color: "#999cab", fontSize: 10 }}>{note}</p></div></div>;
 
-  const previewWidth = previewRef.current?.getBoundingClientRect().width || 560;
-  const previewHeight = previewWidth * (aspect === "9:16" ? 16 / 9 : aspect === "16:9" ? 9 / 16 : 1);
 
   return <div className="cv-page cv-studio cv-timeline-page" style={{ maxWidth: 980 }}>
     <div className="cv-page-heading"><span className="cv-kicker"><Film size={14}/> AI VIDEO PRODUCTION</span><h1 style={{ fontSize: "clamp(30px,6vw,46px)" }}>AI Recap Production Studio</h1><p className="cv-muted">Add your video, narration, background music, sound effects and logo, then export one complete MP4.</p></div>
