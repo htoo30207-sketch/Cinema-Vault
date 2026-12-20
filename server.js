@@ -1983,8 +1983,12 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     let perSceneSlowdownLimited = false;
     // The user reports picture leading the narration. Apply a small configurable
     // picture delay after retiming; keep narration at its original timestamp.
+    const configuredLeadCompensationMs = process.env.RECAP_VIDEO_LEAD_COMPENSATION_MS;
+    const requestedLeadCompensationMs = configuredLeadCompensationMs == null || configuredLeadCompensationMs.trim() === ""
+      ? 100
+      : Number(configuredLeadCompensationMs);
     const videoLeadCompensationSeconds = Math.max(0, Math.min(1.5,
-      (Number(process.env.RECAP_VIDEO_LEAD_COMPENSATION_MS) || 250) / 1000));
+      (Number.isFinite(requestedLeadCompensationMs) ? requestedLeadCompensationMs : 100) / 1000));
     if ((hasTimedSubtitleCues || autoSceneSync) && (!narrationAudioAssets.length || perCueAudioTracks) && sourceAudioVolume <= 0 &&
         alignedSubtitles.length === subtitles.length) {
       const timingPoints = [{ source: 0, target: 0 }];
