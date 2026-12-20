@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { Link } from "react-router-dom";
-import { Download, Film, Scissors, Subtitles, Upload, WandSparkles, Image as ImageIcon, AudioLines, Plus, Trash2 } from "lucide-react";
+import type { SubtitleCue } from "../../utils/subtitleParser";
+import { Download, Film, Scissors, Upload, WandSparkles, Image as ImageIcon, AudioLines, Plus, Trash2 } from "lucide-react";
 
 type VideoRecord = { id: string; filename: string; duration: number; size: number; format: string };
 type OutputClip = { filename: string; url: string; duration: number; size: number };
@@ -95,15 +96,8 @@ export default function AIRecapTimelineStudio() {
   const [speed, setSpeed] = useState(1);
   const [volume, setVolume] = useState(1);
   const [sourceAudioVolume, setSourceAudioVolume] = useState(0.18);
-  const [subtitleCues, setSubtitleCues] = useState<SubtitleCue[]>([]);
   const [sceneBySceneSync, setSceneBySceneSync] = useState(true);
   const [precisionAudioSync, setPrecisionAudioSync] = useState(false);
-  const [subtitlePasteText, setSubtitlePasteText] = useState("");
-  const [subtitleSize, setSubtitleSize] = useState(22);
-  const [subtitleFont, setSubtitleFont] = useState<"Noto Sans Myanmar" | "Padauk">("Noto Sans Myanmar");
-  const [subtitleEnabled, setSubtitleEnabled] = useState(true);
-  const [subtitleSizeLevel, setSubtitleSizeLevel] = useState<"1L" | "2L">("1L");
-  const [subtitleY, setSubtitleY] = useState(8);
   const [aspect, setAspect] = useState("9:16");
   const [resolution, setResolution] = useState("720");
   const [watermark, setWatermark] = useState("");
@@ -116,7 +110,6 @@ export default function AIRecapTimelineStudio() {
   const [jobProgress, setJobProgress] = useState(0);
   const [jobMessage, setJobMessage] = useState("");
   const [exported, setExported] = useState<OutputClip | null>(null);
-  const [subtitleFile, setSubtitleFile] = useState<SubtitleFile | null>(null);
   const previewRef = useRef<HTMLDivElement>(null);
   const exportedPreviewRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -192,7 +185,6 @@ export default function AIRecapTimelineStudio() {
         if (job.status === "failed") setJobMessage(job.error || "Export မအောင်မြင်ပါ။");
         if (job.status === "completed") {
           if (job.clips?.[0]) setExported(job.clips[0]);
-          if (job.subtitleFile?.url) setSubtitleFile(job.subtitleFile);
           setJobMessage(job.audioVideoSync === "sync-limited"
             ? "MP4 Export ပြီးပါပြီ။ Video ကို ၁၅% ထက်ပိုမနှေးစေထားသောကြောင့် အချို့နေရာတွင် အသံနဲ့ Video မညီနိုင်ပါ။ အသံအမြန်နှုန်းကို မပြောင်းထားပါ။"
             : "MP4 Export ပြီးပါပြီ။");
@@ -206,22 +198,7 @@ export default function AIRecapTimelineStudio() {
     return () => { active = false; window.clearInterval(timer); };
   }, [jobId, jobStatus]);
 
-  const generatedCues = useMemo(() => {
-    // Narration is the single source of truth for every visible/exported subtitle.
-    // Imported SRT/VTT timing is reused only when every cue matches the exact
-    // narration sentence at the same index; imported wording is never displayed.
-    const narrationCues = splitScript(narration);
-    if (!subtitleCues.length || subtitleCues.length !== narrationCues.length) return narrationCues;
-    const sameText = narrationCues.every((cue, index) =>
-      cue.text.normalize("NFC").trim() === String(subtitleCues[index]?.text || "").normalize("NFC").trim()
-    );
-    if (!sameText) return narrationCues;
-    return narrationCues.map((cue, index) => ({
-      ...cue,
-      startMs: subtitleCues[index].startMs,
-      endMs: subtitleCues[index].endMs
-    }));
-  }, [subtitleCues, narration]);
+  const generatedCues = useMemo(() => splitScript(narration), [narration]);
   useEffect(() => {
     setAutoSpeakerSegments([]);
     setAutoSpeakerCueVoices([]);
@@ -263,14 +240,12 @@ export default function AIRecapTimelineStudio() {
     const startX = event.clientX;
     const startY = event.clientY;
     const currentMask = blurMasks.find(mask => mask.id === maskId);
-    const startSubtitleY = subtitleY;
     const move = (e: PointerEvent) => {
       const dx = (e.clientX - startX) / rect.width * 100;
       const dy = (e.clientY - startY) / rect.height * 100;
       const x = (e.clientX - rect.left) / rect.width * 100;
       const y = (e.clientY - rect.top) / rect.height * 100;
       // Move relative to the initial pointer position so touching the caption does not make it jump.
-      if (target === "subtitle") setSubtitleY(Math.max(2, Math.min(40, startSubtitleY - dy)));
       if (target === "watermark") { setWatermarkX(Math.max(0, Math.min(100, x))); setWatermarkY(Math.max(0, Math.min(100, 100 - y))); }
       if (target === "logo") {
         setLogoX(Math.max(0, Math.min(100 - logoWidth, logoX + dx)));
@@ -285,28 +260,6 @@ export default function AIRecapTimelineStudio() {
       }
     };
     const stop = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", stop); window.removeEventListener("pointercancel", stop); };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", stop);
-    window.addEventListener("pointercancel", stop);
-  }
-
-  function resizeSubtitle(event: ReactPointerEvent<HTMLSpanElement>) {
-    const element = previewRef.current;
-    if (!element) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const rect = element.getBoundingClientRect();
-    const startX = event.clientX;
-    const startSize = subtitleSize;
-    const move = (e: PointerEvent) => {
-      const delta = (e.clientX - startX) / rect.width * 100;
-      setSubtitleSize(Math.round(Math.max(14, Math.min(42, startSize + delta))));
-    };
-    const stop = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", stop);
-      window.removeEventListener("pointercancel", stop);
-    };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", stop);
     window.addEventListener("pointercancel", stop);
@@ -468,7 +421,7 @@ export default function AIRecapTimelineStudio() {
     if (!generatedCues.length) {
       setJobMessage("Narration စာသားကို Subtitle အဖြစ် ခွဲမရပါ။ စာကြောင်း ၂၀၀ ထက်မပိုအောင် ပြင်ပါ။"); return;
     }
-    setExported(null); setSubtitleFile(null); setJobStatus("starting"); setJobMessage("");
+    setExported(null); setJobStatus("starting"); setJobMessage("");
     try {
       let audioAssetIds: string[] = [];
       let logoAssetId: string | null = null;
@@ -503,7 +456,7 @@ export default function AIRecapTimelineStudio() {
             ...additionalAudioTrackSettings.map(item => ({ startSeconds: item.startSeconds.trim() === "" ? null : Number(item.startSeconds), volume: item.volume, kind: item.kind }))
           ], logoAssetId,
           logoWidth, logoX, logoY, aspectRatio: aspect, outputSize: Number(resolution),
-          subtitleFontSize: subtitleSize, subtitleFont, subtitleSizeLevel, subtitleEnabled, subtitlePosition: subtitleY, subtitlePreviewWidth: previewRef.current?.getBoundingClientRect().width || 560,
+          subtitleEnabled: false,
           watermark, watermarkSize, watermarkX, watermarkY, blurMasks: blurMasks.map(({ x, y, width, height }) => ({ x, y, width, height }))
         })
       });
@@ -521,15 +474,9 @@ export default function AIRecapTimelineStudio() {
   const previewText = spokenCueText(generatedCues[0]?.text || "");
   const previewWidth = previewRef.current?.getBoundingClientRect().width || 560;
   const previewHeight = previewWidth * (aspect === "9:16" ? 16 / 9 : aspect === "16:9" ? 9 / 16 : 1);
-  const previewGraphemes = Array.from(new Intl.Segmenter("my", { granularity: "grapheme" }).segment(previewText)).length;
-  const previewCharsPerLine = Math.max(10, Math.floor((previewWidth * 0.90) / (subtitleSize * 0.96)));
-  const previewLineCount = Math.max(1, Math.ceil(previewGraphemes / previewCharsPerLine));
-  const previewSubtitleSize = Math.max(12, Math.min(subtitleSize, Math.floor((previewHeight * 0.28) / (previewLineCount * 1.45))));
-  const previewHalfHeightPercent = (previewSubtitleSize * 1.45 * previewLineCount / 2 / previewHeight) * 100;
-  const previewCenterY = Math.max(4 + previewHalfHeightPercent, Math.min(96 - previewHalfHeightPercent, 100 - subtitleY));
 
   return <div className="cv-page cv-studio cv-timeline-page" style={{ maxWidth: 980 }}>
-    <div className="cv-page-heading"><span className="cv-kicker"><Film size={14}/> AI VIDEO PRODUCTION</span><h1 style={{ fontSize: "clamp(30px,6vw,46px)" }}>AI Recap Production Studio</h1><p className="cv-muted">Add your video, narration, background music, sound effects, logo and subtitles, then export one complete MP4.</p></div>
+    <div className="cv-page-heading"><span className="cv-kicker"><Film size={14}/> AI VIDEO PRODUCTION</span><h1 style={{ fontSize: "clamp(30px,6vw,46px)" }}>AI Recap Production Studio</h1><p className="cv-muted">Add your video, narration, background music, sound effects and logo, then export one complete MP4.</p></div>
 
     <section style={panel}>
       {sectionTitle("01", "Import & Live Preview", "MP4 / MOV / M4V / WebM / MKV · ၁၀ မိနစ်အထိ · အများဆုံး 500 MB")}
@@ -575,12 +522,12 @@ export default function AIRecapTimelineStudio() {
         </p>
         <p className="cv-tool-note" style={{ marginBottom: 0 }}>
           {sceneBySceneSync
-            ? "မြန်မာဇာတ်ကြောင်းအသံကို မူလအမြန်နှုန်းအတိုင်းထားပြီး Video ကို စာကြောင်းတစ်ကြောင်းချင်းစီရဲ့ အသံကြာချိန်နဲ့ ကိုက်ညီအောင် လိုအပ်သလို အနှေး/အမြန် အလိုအလျောက် ချိန်ညှိပါမည်။ သတ်မှတ်ရာခိုင်နှုန်း ကန့်သတ်ချက်မရှိပါ။ Scene ကို ထပ်မပြပါ။ SRT/VTT မလိုပါ။ သတိပြုရန် — လက်ရှိနည်းလမ်းသည် အချိန်အလိုက်ညှိခြင်းဖြစ်ပြီး စကားအဓိပ္ပာယ်အလိုက် မြင်ကွင်းကို AI ဖြင့်ရွေးချယ်ခြင်း မပါဝင်သေးပါ။"
+            ? "မြန်မာဇာတ်ကြောင်းအသံကို မူလအမြန်နှုန်းအတိုင်းထားပြီး Video ကို စာကြောင်းတစ်ကြောင်းချင်းစီရဲ့ အသံကြာချိန်နဲ့ ကိုက်ညီအောင် လိုအပ်သလို အနှေး/အမြန် အလိုအလျောက် ချိန်ညှိပါမည်။ သတ်မှတ်ရာခိုင်နှုန်း ကန့်သတ်ချက်မရှိပါ။ Scene ကို ထပ်မပြပါ။  သတိပြုရန် — လက်ရှိနည်းလမ်းသည် အချိန်အလိုက်ညှိခြင်းဖြစ်ပြီး စကားအဓိပ္ပာယ်အလိုက် မြင်ကွင်းကို AI ဖြင့်ရွေးချယ်ခြင်း မပါဝင်သေးပါ။"
             : "ပုံမှန် Export ဖြစ်သည်။ စာကြောင်းတစ်ကြောင်းချင်းစီ Auto Sync လုပ်ရန် အပေါ်က ခလုတ်ကို ဖွင့်ပါ။"}
         </p>
       </div>
       <label className="cv-field-label">မြန်မာဇာတ်ကြောင်းစာသား</label>
-      <textarea className="cv-script-editor" value={narration} onChange={e => { setNarration(e.target.value); setSubtitleCues([]); }} placeholder="ဇာတ်ကြောင်းစာသားကို ဒီမှာထည့်ပါ။" />
+      <textarea className="cv-script-editor" value={narration} onChange={e => { setNarration(e.target.value); }} placeholder="ဇာတ်ကြောင်းစာသားကို ဒီမှာထည့်ပါ။" />
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(150px,1fr))", gap: 12, marginTop: 14 }}>
         <label className="cv-field-label">Individual Voice Generator<select style={field} value={individualVoice} onChange={e => setIndividualVoice(e.target.value)}><option value="my-MM-ThihaNeural">Thiha · Myanmar</option><option value="my-MM-NilarNeural">Nilar · Myanmar</option><option value="it-IT-GiuseppeMultilingualNeural">Giuseppe · Multilingual</option><option value="gemini:charon">Gemini · Charon</option><option value="elevenlabs:myvoice1">ElevenLabs · My Voice 1</option><option value="elevenlabs:myvoice2">ElevenLabs · My Voice 2</option><option value="elevenlabs:custom">ElevenLabs · Custom Voice ID</option></select></label>
         {individualVoice.startsWith("elevenlabs:") && <label className="cv-field-label">Individual Voice ID<input style={field} value={individualVoiceId} onChange={e => { const value = e.target.value.trim(); setIndividualVoiceId(value); if (individualVoice === "elevenlabs:myvoice1") setMyVoice1Id(value); if (individualVoice === "elevenlabs:myvoice2") setMyVoice2Id(value); }} placeholder="ElevenLabs Voice ID"/></label>}
