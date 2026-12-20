@@ -17,6 +17,7 @@ import { buildSubtitleTimingsFromAudioTracks } from "./server/subtitleTiming.js"
 import { getVideoStretchPolicy, isAcceptablePerSceneVideoTiming, assertAudioFitsVideo } from "./server/videoSyncPolicy.js";
 import { normalizeBurmeseSubtitleText, getSubtitleFontSize, getSubtitleFontFamily } from "./server/burmeseSubtitle.js";
 import { splitNarrationIntoCues } from "./server/narrationCues.js";
+import { analyzeNarrationSceneMatches } from "./server/semanticSceneAnalysis.js";
 
 const app = express();
 const PORT = Number(process.env.PORT || 10000);
@@ -1413,6 +1414,21 @@ app.post("/api/videos/:videoId/asr", async (req, res) => {
   }
 });
 
+
+app.post("/api/videos/:videoId/semantic-scene-sync", async (req, res) => {
+  const video = videos.get(req.params.videoId);
+  if (!video) return res.status(404).json({ error: "Uploaded video not found." });
+  const narrationText = typeof req.body?.narrationText === "string" ? req.body.narrationText.trim() : "";
+  if (!narrationText) return res.status(400).json({ error: "Scene Sync မလုပ်မီ Narration စာသား ထည့်ပါ။" });
+  try {
+    await ensureVideoAvailable(video);
+    const result = await analyzeNarrationSceneMatches(video.path, narrationText, video.duration);
+    return res.json(result);
+  } catch (error) {
+    console.error("[semantic-scene-sync] Analysis rejected:", error.message || error);
+    return res.status(422).json({ error: error.message || "AI Scene Sync မအောင်မြင်ပါ။" });
+  }
+});
 
 app.post("/api/videos/:videoId/speaker-detection", async (req, res) => {
   const video = videos.get(req.params.videoId);
