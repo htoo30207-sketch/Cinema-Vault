@@ -112,7 +112,8 @@ export async function analyzeNarrationSceneMatches(videoPath, narrationText, dur
     if (files.length < cues.length) {
       throw new Error("Narration စာကြောင်း " + cues.length + " ကြောင်းအတွက် သီးခြား Video Scene " + files.length + " ခုသာ တွေ့ပါတယ်။ Scene ပြန်မပြစေရန် Export ကို ရပ်ထားပါတယ်။");
     }
-    const scenes = [];\n    const modelsUsed = new Set();
+    const scenes = [];
+    const modelsUsed = new Set();
     for (let offset = 0; offset < files.length; offset += 6) {
       const batch = files.slice(offset, offset + 6);
       const parts = [{
@@ -133,8 +134,9 @@ export async function analyzeNarrationSceneMatches(videoPath, narrationText, dur
         parts.push({ text: "Frame " + id + " at " + ((id - 1) * sampleInterval).toFixed(2) + " seconds:" });
         parts.push({ inline_data: { mime_type: "image/jpeg", data: bytes.toString("base64") } });
       }
-      const result = await askGemini(parts, apiKey, model);
-      const rows = Array.isArray(result.scenes) ? result.scenes : [];
+      const response = await askGemini(parts, apiKey, model);
+      modelsUsed.add(response.model);
+      const rows = Array.isArray(response.data.scenes) ? response.data.scenes : [];
       for (const row of rows) {
         const id = Number(row.id);
         const description = String(row.description || "").trim().slice(0, 500);
@@ -161,8 +163,9 @@ export async function analyzeNarrationSceneMatches(videoPath, narrationText, dur
       "Narration cues: " + JSON.stringify(cues.map((cue, cueIndex) => ({ cueIndex, text: cue.text }))),
       "Chronological visual scenes: " + JSON.stringify(usableScenes.map((scene, sceneIndex) => ({ sceneIndex, startSeconds: scene.startSeconds, endSeconds: scene.endSeconds, description: scene.description })))
     ].join("\n");
-    const match = await askGemini([{ text: matchPrompt }], apiKey, model);
-    const assignments = Array.isArray(match.assignments) ? match.assignments : [];
+    const matchResponse = await askGemini([{ text: matchPrompt }], apiKey, model);
+    modelsUsed.add(matchResponse.model);
+    const assignments = Array.isArray(matchResponse.data.assignments) ? matchResponse.data.assignments : [];
     if (assignments.length !== cues.length) throw new Error("Gemini က Narration စာကြောင်းအားလုံးအတွက် Scene ရွေးချယ်မှု မပြည့်စုံပါ။");
     const normalized = assignments.map((item, index) => {
       const cueIndex = Number(item.cueIndex);
