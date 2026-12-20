@@ -2110,8 +2110,8 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     }
     // Match the mux duration to the actual mapped video endpoint. Reject invalid
     // timing before encoding instead of leaving an audio-only tail in the MP4.
-    outputDuration = perSceneVideoOutputDuration ??
-      (totalDuration * videoStretchFactor + videoLeadCompensationSeconds);
+    outputDuration = semanticSceneAssignments ? narrationDuration : (perSceneVideoOutputDuration ??
+      (totalDuration * videoStretchFactor + videoLeadCompensationSeconds));
     assertAudioFitsVideo(outputDuration, narrationDuration);
     if (soundEffectEndSeconds > outputDuration + 0.12) {
       console.info("[recap-export] Sound effects will be trimmed at the video endpoint", jobId,
