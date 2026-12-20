@@ -2042,7 +2042,9 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
           expression = "if(lt(T," + to.source.toFixed(6) + ")," + mapped + "," + expression + ")";
         }
         perSceneVideoTimingFilter = "setpts=PTS-STARTPTS,setpts='" + expression + "/TB'" +
-          (videoLeadCompensationSeconds > 0 ? ",setpts=PTS+" + videoLeadCompensationSeconds.toFixed(3) + "/TB" : "");
+          (videoLeadCompensationSeconds > 0
+            ? ",tpad=start_duration=" + videoLeadCompensationSeconds.toFixed(3) + ":start_mode=clone"
+            : "");
         perSceneVideoOutputDuration = points[points.length - 1].target + videoLeadCompensationSeconds;
         console.info("[recap-export] Enabled per-scene video retiming from measured narration cue durations", jobId,
           "timing points", points.length, "scene cues", subtitles.length);
@@ -2127,7 +2129,9 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       ...(perSceneVideoTimingFilter
         ? [perSceneVideoTimingFilter]
         : ["setpts=(PTS-STARTPTS)*" + videoStretchFactor.toFixed(8) +
-          (videoLeadCompensationSeconds > 0 ? "+ " + videoLeadCompensationSeconds.toFixed(3) + "/TB" : "")])
+          (videoLeadCompensationSeconds > 0
+            ? ",tpad=start_duration=" + videoLeadCompensationSeconds.toFixed(3) + ":start_mode=clone"
+            : "")])
     ];
     const safeWatermark = watermark.replace(/\\/g, "\\\\").replace(/:/g, "\\:").replace(/'/g, "\\'").replace(/%/g, "\\%").replace(/,/g, "\\,");
     const watermarkYExpression = "h-text_h-h*" + (watermarkY / 100).toFixed(3);
