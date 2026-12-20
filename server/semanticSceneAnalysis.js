@@ -89,14 +89,14 @@ async function askGemini(parts, apiKey, primaryModel) {
 }
 
 
-function selectMonotonicAssignments(candidateRows, cueCount, sceneCount) {
+function selectUniqueBestAssignments(candidateRows, cueCount, sceneCount) {
   if (!Array.isArray(candidateRows) || candidateRows.length !== cueCount) {
     throw new Error("AI က Narration စာကြောင်းအားလုံးအတွက် Scene candidate မပေးနိုင်ပါ။");
   }
 
   const optionsByCue = Array.from({ length: cueCount }, (_, cueIndex) => {
     const row = candidateRows.find(item => Number(item.cueIndex) === cueIndex);
-    if (!row || !Array.isArray(row.matches)) return [];
+    if (!row || !Array.isArray(row.matches)) return new Map();
     const bestByScene = new Map();
     for (const match of row.matches) {
       const sceneIndex = Number(match.sceneIndex);
@@ -112,55 +112,89 @@ function selectMonotonicAssignments(candidateRows, cueCount, sceneCount) {
         });
       }
     }
-    return [...bestByScene.values()].sort((a, b) => b.confidence - a.confidence).slice(0, 12);
+    return bestByScene;
   });
 
-  // Global dynamic programming: every cue gets a different scene, in source-video order.
-  // This prevents locally attractive matches from causing duplicates or crossing timelines.
-  const dp = Array.from({ length: cueCount }, () => new Map());
-  const back = Array.from({ length: cueCount }, () => new Map());
-  for (const option of optionsByCue[0] || []) {
-    dp[0].set(option.sceneIndex, option.confidence);
-    back[0].set(option.sceneIndex, null);
-  }
-  for (let cueIndex = 1; cueIndex < cueCount; cueIndex += 1) {
-    for (const option of optionsByCue[cueIndex]) {
-      let bestScore = -Infinity;
-      let bestPrevious = null;
-      for (const [previousScene, previousScore] of dp[cueIndex - 1]) {
-        if (previousScene >= option.sceneIndex) continue;
-        // Leave enough later scene indices for the remaining narration cues.
-        if (sceneCount - option.sceneIndex - 1 < cueCount - cueIndex - 1) continue;
-        const score = previousScore + option.confidence;
-        if (score > bestScore) {
-          bestScore = score;
-          bestPrevious = previousScene;
-        }
-      }
-      if (bestPrevious !== null) {
-        dp[cueIndex].set(option.sceneIndex, bestScore);
-        back[cueIndex].set(option.sceneIndex, bestPrevious);
-      }
-    }
+  if (sceneCount < cueCount) {
+    throw new Error("Narration အပိုင်း " + cueCount + " ပိုင်းရှိပေမဲ့ ထပ်မသုံးဘဲ ရွေးနိုင်မယ့် Video Scene " + sceneCount + " ခုသာရှိပါတယ်။");
   }
 
-  if (!dp[cueCount - 1].size) {
-    throw new Error("Narration အားလုံးကို မတူညီသော Video Scene များနှင့် အစဉ်လိုက် ကိုက်ညီအောင် မရွေးနိုင်ပါ။ Scene ထပ်သုံးခြင်းမပြုဘဲ Export ကို ရပ်ထားပါတယ်။");
+  // Maximum-weight bipartite assignment. Narration cue order is preserved in
+  // the returned array, but selected source-video timestamps may move forward
+  // or backward freely. A source scene can be assigned to only one cue.
+  // Hungarian algorithm (rows <= columns), minimizing 1-confidence.
+  const n = cueCount;
+  const m = sceneCount;
+  const BIG = 1e6;
+  const u = Array(n + 1).fill(0);
+  const v = Array(m + 1).fill(0);
+  const p = Array(m + 1).fill(0);
+  const way = Array(m + 1).fill(0);
+
+  for (let i = 1; i <= n; i += 1) {
+    p[0] = i;
+    let j0 = 0;
+    const minv = Array(m + 1).fill(BIG);
+    const used = Array(m + 1).fill(false);
+    do {
+      used[j0] = true;
+      const i0 = p[j0];
+      let delta = BIG;
+      let j1 = 0;
+      for (let j = 1; j <= m; j += 1) {
+        if (used[j]) continue;
+        const match = optionsByCue[i0 - 1].get(j - 1);
+        const cost = match ? 1 - match.confidence : BIG;
+        const cur = cost - u[i0] - v[j];
+        if (cur < minv[j]) {
+          minv[j] = cur;
+          way[j] = j0;
+        }
+        if (minv[j] < delta) {
+          delta = minv[j];
+          j1 = j;
+        }
+      }
+      if (delta >= BIG / 2) break;
+      for (let j = 0; j <= m; j += 1) {
+        if (used[j]) {
+          u[p[j]] += delta;
+          v[j] -= delta;
+        } else {
+          minv[j] -= delta;
+        }
+      }
+      j0 = j1;
+    } while (p[j0] !== 0);
+
+    if (j0 === 0 || p[j0] !== 0) {
+      throw new Error("Narration အားလုံးအတွက် မတူညီတဲ့ Scene များကို မရွေးနိုင်ပါ။");
+    }
+    do {
+      const j1 = way[j0];
+      p[j0] = p[j1];
+      j0 = j1;
+    } while (j0 !== 0);
   }
-  let sceneIndex = [...dp[cueCount - 1]].sort((a, b) => b[1] - a[1])[0][0];
-  const selected = Array(cueCount);
-  for (let cueIndex = cueCount - 1; cueIndex >= 0; cueIndex -= 1) {
-    const option = optionsByCue[cueIndex].find(item => item.sceneIndex === sceneIndex);
-    if (!option) throw new Error("Scene alignment backtracking မအောင်မြင်ပါ။");
-    selected[cueIndex] = { cueIndex, ...option };
-    sceneIndex = back[cueIndex].get(sceneIndex);
+
+  const sceneForCue = Array(n).fill(-1);
+  for (let j = 1; j <= m; j += 1) {
+    if (p[j] > 0) sceneForCue[p[j] - 1] = j - 1;
   }
+
+  const selected = sceneForCue.map((sceneIndex, cueIndex) => {
+    const match = optionsByCue[cueIndex].get(sceneIndex);
+    if (!match) {
+      throw new Error("Narration အပိုင်း " + (cueIndex + 1) + " အတွက် အကြောင်းအရာနဲ့ တိုက်ရိုက်ကိုက်ညီတဲ့ သီးခြား Scene မတွေ့ပါ။");
+    }
+    return { cueIndex, ...match };
+  });
   return selected;
 }
 
 /**
  * Samples the movie at regular intervals, describes visible action, then asks
- * Gemini to align narration cues to distinct source scenes in chronological order.
+ * Gemini to match each narration cue to its strongest distinct visual scene anywhere in the source video.
  * The function intentionally refuses uncertain matches and never repeats a scene.
  */
 export async function analyzeNarrationSceneMatches(videoPath, narrationText, durationSeconds) {
@@ -243,7 +277,7 @@ export async function analyzeNarrationSceneMatches(videoPath, narrationText, dur
       const rows = Array.isArray(matchResponse.data.candidates) ? matchResponse.data.candidates : [];
       candidateRows.push(...rows);
     }
-    const selected = selectMonotonicAssignments(candidateRows, cues.length, usableScenes.length);
+    const selected = selectUniqueBestAssignments(candidateRows, cues.length, usableScenes.length);
     const normalized = selected.map((item, index) => ({
       cueIndex: index,
       sceneIndex: item.sceneIndex,
