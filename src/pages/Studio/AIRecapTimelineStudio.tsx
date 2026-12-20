@@ -15,7 +15,7 @@ function spokenCueText(value: string): string {
   return match ? match[2].trim() : String(value || "");
 }
 
-function cleanNarrationForSubtitles(value: string): string {
+function cleanNarrationText(value: string): string {
   return String(value || "")
     .replace(/\r/g, "")
     .split("\n")
@@ -31,7 +31,7 @@ function cleanNarrationForSubtitles(value: string): string {
 }
 
 function splitScript(value: string): SubtitleCue[] {
-  const cleaned = cleanNarrationForSubtitles(value);
+  const cleaned = cleanNarrationText(value);
   const sourceLines = cleaned.split(/\n+/u).map(line => line.trim()).filter(Boolean);
   const texts: string[] = [];
   for (const sourceLine of sourceLines) {
@@ -414,12 +414,12 @@ export default function AIRecapTimelineStudio() {
     if (exportAutoSpeakerSegments.length && (!["my-MM-ThihaNeural", "my-MM-NilarNeural"].includes(exportVoice) || voiceTone !== "neutral")) {
       setJobMessage("Auto Speaker အတွက် Thiha သို့မဟုတ် Nilar ကိုရွေးပြီး Voice Tone ကို Neutral ထားပါ။"); return;
     }
-    // Subtitle wording is generated from narration above, so a second
+    // Narration cue timing is generated from the script, so a second
     // client-side text-equality gate is both redundant and prone to false
     // negatives when punctuation, speaker labels, or line breaks differ.
-    // The server independently rebuilds canonical subtitle text from narration.
+    // The server independently rebuilds narration cue timing from the script.
     if (!generatedCues.length) {
-      setJobMessage("Narration စာသားကို Subtitle အဖြစ် ခွဲမရပါ။ စာကြောင်း ၂၀၀ ထက်မပိုအောင် ပြင်ပါ။"); return;
+      setJobMessage("Narration ကို အသံအပိုင်းများအဖြစ် ခွဲမရပါ။ စာကြောင်း ၂၀၀ ထက်မပိုအောင် ပြင်ပါ။"); return;
     }
     setExported(null); setJobStatus("starting"); setJobMessage("");
     try {
@@ -471,7 +471,6 @@ export default function AIRecapTimelineStudio() {
 
   const sectionTitle = (number: string, title: string, note: string) => <div style={{ display: "flex", gap: 12, alignItems: "center", marginBottom: 16 }}><span style={{ width: 36, height: 36, display: "grid", placeItems: "center", borderRadius: 10, background: "#2b1720", color: "#ff6572", fontWeight: 800 }}>{number}</span><div><h2 style={{ margin: 0, fontSize: 16 }}>{title}</h2><p style={{ margin: "4px 0 0", color: "#999cab", fontSize: 10 }}>{note}</p></div></div>;
 
-  const previewText = spokenCueText(generatedCues[0]?.text || "");
   const previewWidth = previewRef.current?.getBoundingClientRect().width || 560;
   const previewHeight = previewWidth * (aspect === "9:16" ? 16 / 9 : aspect === "16:9" ? 9 / 16 : 1);
 
@@ -518,7 +517,7 @@ export default function AIRecapTimelineStudio() {
           AI Word-level Audio Sync (စကားလုံးအလိုက် အသံညှိခြင်း)
         </label>
         <p className="cv-tool-note" style={{ marginBottom: 0 }}>
-          အသံဖိုင်တစ်ဖိုင်တည်း Upload လုပ်ထားပါက Whisper ရဲ့ စကားလုံးအချိန်မှတ်တမ်းနဲ့ Subtitle ကို တိုက်ဆိုင်ညှိပါမည်။ GROQ_API_KEY (Whisper) သို့မဟုတ် OPENAI_API_KEY နှင့် OPENAI_ASR_MODEL=whisper-1 လိုအပ်ပါသည်။ Gemini ASR ကို အသုံးပြုနေပါက ပုံမှန် Timing သို့ ပြန်သုံးပါမည်။ စာသားမကိုက်ညီပါက မမှန်ကန်သော Timing ကို အတင်းမသတ်မှတ်ပါ။
+          အသံဖိုင်တစ်ဖိုင်တည်း Upload လုပ်ထားပါက Whisper ရဲ့ စကားလုံးအချိန်မှတ်တမ်းနဲ့ Narration ကို တိုက်ဆိုင်ညှိပါမည်။ GROQ_API_KEY (Whisper) သို့မဟုတ် OPENAI_API_KEY နှင့် OPENAI_ASR_MODEL=whisper-1 လိုအပ်ပါသည်။ Gemini ASR ကို အသုံးပြုနေပါက ပုံမှန် Timing သို့ ပြန်သုံးပါမည်။ စာသားမကိုက်ညီပါက မမှန်ကန်သော Timing ကို အတင်းမသတ်မှတ်ပါ။
         </p>
         <p className="cv-tool-note" style={{ marginBottom: 0 }}>
           {sceneBySceneSync
@@ -554,7 +553,7 @@ export default function AIRecapTimelineStudio() {
       {voice === "elevenlabs:myvoice1" && <label className="cv-field-label">My Voice 1 · ElevenLabs Voice ID<input style={field} value={myVoice1Id} onChange={e => setMyVoice1Id(e.target.value.trim())} placeholder="Enter your saved ElevenLabs Voice ID"/></label>}
       {voice === "elevenlabs:myvoice2" && <label className="cv-field-label">My Voice 2 · ElevenLabs Voice ID<input style={field} value={myVoice2Id} onChange={e => setMyVoice2Id(e.target.value.trim())} placeholder="Enter your saved ElevenLabs Voice ID"/></label>}
       {voice === "elevenlabs:custom" && <label className="cv-field-label">Custom Voice ID<input style={field} value={customVoiceId} onChange={e => setCustomVoiceId(e.target.value.trim())} placeholder="Enter ElevenLabs Voice ID"/></label>}
-      <p className="cv-tool-note">{generatedCues.length} narration/subtitle cues · Voice Tone၊ Speed နဲ့ Volume ကို Export Audio Processing မှာ အသုံးပြုပါတယ်။</p>
+      <p className="cv-tool-note">{generatedCues.length} narration cues · Voice Tone၊ Speed နဲ့ Volume ကို Export Audio Processing မှာ အသုံးပြုပါတယ်။</p>
     </section>
 
     <section style={panel}>
