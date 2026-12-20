@@ -418,6 +418,21 @@ export default function AIRecapTimelineStudio() {
     }
     setExported(null); setJobStatus("starting"); setJobMessage("");
     try {
+      let semanticSceneAssignments: any[] = [];
+      if (sceneBySceneSync) {
+        setJobMessage("AI က Narration အကြောင်းအရာနဲ့ မူရင်း Video မြင်ကွင်းတွေကို တိုက်ဆိုင်စစ်ဆေးနေပါတယ်။ Scene ထပ်မသုံးဘဲ အစဉ်လိုက်ရွေးချယ်ပါမည်။");
+        const sceneResponse = await fetch(`/api/videos/${video.id}/semantic-scene-sync`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ narrationText: narration.trim() })
+        });
+        const sceneResult = await sceneResponse.json();
+        if (!sceneResponse.ok) throw new Error(sceneResult.error || "AI Scene Sync မအောင်မြင်ပါ။");
+        semanticSceneAssignments = Array.isArray(sceneResult.assignments) ? sceneResult.assignments : [];
+        if (semanticSceneAssignments.length !== generatedCues.length) {
+          throw new Error("Narration စာကြောင်းအားလုံးအတွက် Video Scene ကိုက်ညီမှု မပြည့်စုံပါ။");
+        }
+        setJobMessage("AI Scene ကိုက်ညီမှု ရရှိပါပြီ။ Scene ထပ်မသုံးဘဲ MP4 Timeline ပြင်ဆင်နေပါတယ်။");
+      }
       let audioAssetIds: string[] = [];
       let logoAssetId: string | null = null;
       if (additionalAudioFiles.length || logoFile || individualVoiceAudio) {
@@ -439,6 +454,7 @@ export default function AIRecapTimelineStudio() {
           // Scene sync uses imported timestamps when present; otherwise the backend
           // derives source intervals from narration sentence weights and measured TTS durations.
           autoSceneSync: sceneBySceneSync,
+          semanticSceneAssignments,
           precisionAudioSync,
           subtitles: generatedCues.map(cue => ({ ...cue, startMs: (sceneBySceneSync || exportAutoSpeakerSegments.length > 0) ? cue.startMs : 0, endMs: (sceneBySceneSync || exportAutoSpeakerSegments.length > 0) ? cue.endMs : 0 })),
           voice: exportVoice, voiceId: selectedElevenLabsId, speakerVoiceMap,
