@@ -1568,7 +1568,10 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     ? req.body.segments
     : [{ start: 0, end: video.duration }];
   const suppliedCues = req.body?.subtitles;
-  const autoSceneSync = req.body?.autoSceneSync === true;
+  // Keep per-cue video retiming enabled by default. A single global stretch
+  // can match the first and last frame while drifting between narration lines.
+  // Allow an explicit false only for diagnostics/legacy comparison.
+  const autoSceneSync = req.body?.autoSceneSync !== false;
   const precisionAudioSync = req.body?.precisionAudioSync === true;
   const voiceTone = typeof req.body?.voiceTone === "string" ? req.body.voiceTone : "neutral";
   let speakerVoiceMap = {};
