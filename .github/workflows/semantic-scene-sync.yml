@@ -6,7 +6,7 @@ on:
       - feat/semantic-scene-narration-sync
   pull_request:
     branches:
-      - feat/semantic-scene-narration-sync
+      - fix/ffmpeg-export-timeout-progress
 
 jobs:
   test:
