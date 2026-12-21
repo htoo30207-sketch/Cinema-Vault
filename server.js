@@ -1997,8 +1997,12 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       : Number(configuredLeadCompensationMs);
     const videoLeadCompensationSeconds = Math.max(0, Math.min(1.5,
       (Number.isFinite(requestedLeadCompensationMs) ? requestedLeadCompensationMs : 0) / 1000));
-    if ((hasTimedSubtitleCues || autoSceneSync) && (!narrationAudioAssets.length || perCueAudioTracks) && sourceAudioVolume <= 0 &&
-        alignedSubtitles.length === subtitles.length) {
+    // Build one video timing interval for every narration split. Each interval ends at the
+    // measured end of its corresponding audio cue; the source-video cut points are
+    // moved to those boundaries and each interval is independently sped up/slowed down.
+    // Keep this active even when original-video audio is mixed underneath narration.
+    if ((hasTimedSubtitleCues || autoSceneSync || alignedSubtitles.length === subtitles.length) &&
+        (!narrationAudioAssets.length || perCueAudioTracks) && alignedSubtitles.length === subtitles.length) {
       const timingPoints = [{ source: 0, target: 0 }];
       if (hasTimedSubtitleCues) {
         for (let index = 0; index < subtitles.length; index += 1) {
