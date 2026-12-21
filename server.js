@@ -2445,6 +2445,10 @@ app.get("/source/:storedName", async (req, res) => {
     return res.status(503).json({ error: error.message || "Source video could not be restored from storage." });
   }
 });
+// Never let an unknown API request fall through to the SPA HTML document.
+app.use("/api", (req, res) => {
+  res.status(404).json({ error: `API endpoint not found: ${req.method} ${req.originalUrl}` });
+});
 app.use(express.static(path.join(ROOT, "dist")));
 app.get("/{*splat}", (_req, res) => res.sendFile(path.join(ROOT, "dist", "index.html")));
 app.use((error, _req, res, _next) => {
