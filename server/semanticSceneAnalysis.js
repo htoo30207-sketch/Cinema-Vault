@@ -102,7 +102,7 @@ function selectUniqueBestAssignments(candidateRows, cueCount, sceneCount) {
       const sceneIndex = Number(match.sceneIndex);
       const confidence = Number(match.confidence);
       if (!Number.isInteger(sceneIndex) || sceneIndex < 0 || sceneIndex >= sceneCount) continue;
-      if (!Number.isFinite(confidence) || confidence < 0.7 || confidence > 1) continue;
+      if (!Number.isFinite(confidence) || confidence < 0.55 || confidence > 1) continue;
       const previous = bestByScene.get(sceneIndex);
       if (!previous || confidence > previous.confidence) {
         bestByScene.set(sceneIndex, {
@@ -272,9 +272,9 @@ export async function analyzeNarrationSceneMatches(videoPath, narrationText, dur
       const matchPrompt = [
         "You are a strict visual-grounding judge for Burmese movie-recap narration and the SAME source movie.",
         "For EVERY narration cue listed below, return one candidate object, even when no scene is a valid match. If uncertain, return matches: [].",
-        "Rank up to 6 candidate visual moments. Match the actual visible event/action and its objects, not merely a shared character, location, mood, or genre.",
+        "Return up to 12 distinct candidate scenes per cue, ranked by direct visual relevance. Include alternative scenes so a global one-to-one assignment can avoid collisions. Match the actual visible event/action and its objects, not merely a shared character, location, mood, or genre.",
         "A scene is valid only when its visible evidence directly supports the narrated event. Never infer off-screen actions, motives, dialogue, identities, or future events.",
-        "Score each candidate from 0.00 to 1.00. Use >=0.70 only when visual evidence is strong; otherwise omit it.",
+        "Score each candidate from 0.00 to 1.00. Use >=0.55 only when the visible action or objects reasonably support the narration; use lower scores only as weak alternatives.",
         "Source-video order is irrelevant. Choose by semantic relevance only; do not impose chronology.",
         "Return exactly one entry for every cueIndex supplied. Return JSON only: { candidates: [{ cueIndex: integer, matches: [{ sceneIndex: integer, confidence: number, reason: string }] }] }.",
         "Narration cues: " + JSON.stringify(cueBatch.map((cue, localIndex) => ({ cueIndex: cueOffset + localIndex, text: cue.text }))),
@@ -304,10 +304,36 @@ export async function analyzeNarrationSceneMatches(videoPath, narrationText, dur
       }
     }
 
-    const candidateRows = Array.from({ length: cues.length }, (_, cueIndex) =>
+    let candidateRows = Array.from({ length: cues.length }, (_, cueIndex) =>
       candidateRowsByCue.get(cueIndex) || { cueIndex, matches: [] }
     );
-    const selected = selectUniqueBestAssignments(candidateRows, cues.length, usableScenes.length);
+    let selected;
+    try {
+      selected = selectUniqueBestAssignments(candidateRows, cues.length, usableScenes.length);
+    } catch (initialAssignmentError) {
+      // The first batched answer may give several cues the same few top scenes.
+      // Re-query every cue independently for a wider alternative list, then run
+      // the global one-to-one optimizer again. This preserves no-reuse while
+      // avoiding a false failure caused by truncated/top-ranked-only candidates.
+      console.warn("[semantic-scene-sync] Initial unique assignment incomplete; retrying each cue with expanded alternatives:", initialAssignmentError.message);
+      for (let cueIndex = 0; cueIndex < cues.length; cueIndex += 1) {
+        await requestCandidates([cues[cueIndex]], cueIndex);
+      }
+      candidateRows = Array.from({ length: cues.length }, (_, cueIndex) =>
+        candidateRowsByCue.get(cueIndex) || { cueIndex, matches: [] }
+      );
+      try {
+        selected = selectUniqueBestAssignments(candidateRows, cues.length, usableScenes.length);
+      } catch (expandedAssignmentError) {
+        const missing = candidateRows
+          .filter(row => !row.matches.some(match => Number(match.confidence) >= 0.55))
+          .map(row => row.cueIndex + 1);
+        const detail = missing.length
+          ? " ကိုက်ညီမှုအထောက်အထားမလုံလောက်သော Narration စာကြောင်း: " + missing.join(", ") + "."
+          : " မတူညီသော Scene များအဖြစ် တစ်ခုချင်းစီ ခွဲရွေးရန် Candidate မလုံလောက်ပါ။";
+        throw new Error("Scene Matching ကို ထပ်မံရှာဖွေပြီးသော်လည်း Narration အားလုံးအတွက် သီးခြားကိုက်ညီသော Scene မရရှိပါ။" + detail);
+      }
+    }
     const normalized = selected.map((item, index) => ({
       cueIndex: index,
       sceneIndex: item.sceneIndex,
