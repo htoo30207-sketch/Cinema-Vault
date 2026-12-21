@@ -1155,7 +1155,7 @@ app.post("/api/tts", async (req, res) => {
       return res.status(400).json({ error: error.message || "Invalid speaker-labelled narration." });
     }
   }
-  const chunks = hasSpeakerVoices ? speakerUnits : splitTtsText(text, isElevenLabsVoice || isGeminiVoice ? 1800 : 4500).map(part => ({ text: part, voice }));
+  const chunks = hasSpeakerVoices ? speakerUnits : splitTtsText(text, 900).map(part => ({ text: part, voice }));
   const filename = randomUUID() + ".mp3";
   const outputPath = path.join(OUTPUT_DIR, filename);
   const workDir = path.join(OUTPUT_DIR, randomUUID());
@@ -1234,6 +1234,13 @@ app.post("/api/tts", async (req, res) => {
       ffmpegArgs.push("-codec:a", "libmp3lame", "-q:a", "2", outputPath);
       await run("ffmpeg", ffmpegArgs, { timeoutMs: 10 * 60 * 1000 });
       if (!(await stat(outputPath)).size) throw new Error("Adjusted narration audio is empty.");
+      const generatedDuration = Number(await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", outputPath]));
+      const textLength = Array.from(text).length;
+      const minimumExpectedDuration = Math.max(2, textLength * 0.008);
+      console.info("[tts] Verified generated narration duration", job.id, "characters", textLength, "seconds", generatedDuration.toFixed(3), "minimum", minimumExpectedDuration.toFixed(3));
+      if (!Number.isFinite(generatedDuration) || generatedDuration < minimumExpectedDuration) {
+        throw new Error("Thiha အသံဖိုင် အပြည့်မထွက်ပါ။ ဇာတ်ညွှန်း " + textLength + " လုံးအတွက် အသံ " + (Number.isFinite(generatedDuration) ? generatedDuration.toFixed(1) : "မသိရ") + " စက္ကန့်သာ ရရှိပါတယ်။ အသံထုတ်လုပ်မှုကို အပိုင်းငယ်များခွဲပြီး ပြန်စမ်းပါ။");
+      }
 
       await updateTtsJob({ stage: "saving", progress: 97 });
       const info = await stat(outputPath);
