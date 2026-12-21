@@ -1,0 +1,22 @@
+name: Semantic Scene Sync Tests
+
+on:
+  push:
+    branches:
+      - feat/semantic-scene-narration-sync
+  pull_request:
+    branches:
+      - fix/ffmpeg-export-timeout-progress
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --no-package-lock
+      - run: npm test
+      - run: node --check server.js && node --check server/semanticSceneAnalysis.js && node --check server/semanticSceneSync.js
+      - run: npm run build

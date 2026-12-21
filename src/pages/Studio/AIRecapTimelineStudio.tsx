@@ -1,22 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { Link } from "react-router-dom";
-import { Download, Film, Scissors, Subtitles, Upload, WandSparkles, Image as ImageIcon, AudioLines, Plus, Trash2 } from "lucide-react";
-import { parseSubtitleFile, type SubtitleCue } from "../../utils/subtitleParser";
+import type { SubtitleCue } from "../../utils/subtitleParser";
+import { Download, Film, Scissors, Upload, WandSparkles, Image as ImageIcon, AudioLines, Plus, Trash2 } from "lucide-react";
 
 type VideoRecord = { id: string; filename: string; duration: number; size: number; format: string };
 type OutputClip = { filename: string; url: string; duration: number; size: number };
-type SubtitleFile = { filename: string; url: string; size: number };
 const MAX_UPLOAD = 500 * 1024 * 1024;
 const timeLabel = (value: number) => {
   const n = Math.max(0, Number.isFinite(value) ? value : 0);
   return `${Math.floor(n / 60).toString().padStart(2, "0")}:${(n % 60).toFixed(1).padStart(4, "0")}`;
 };
-function spokenCueText(value: string): string {
-  const match = String(value || "").trim().match(/^([^:：]{1,40})\s*[:：]\s*(.+)$/u);
-  return match ? match[2].trim() : String(value || "");
-}
-
-function cleanNarrationForSubtitles(value: string): string {
+function cleanNarrationText(value: string): string {
   return String(value || "")
     .replace(/\r/g, "")
     .split("\n")
@@ -32,7 +26,7 @@ function cleanNarrationForSubtitles(value: string): string {
 }
 
 function splitScript(value: string): SubtitleCue[] {
-  const cleaned = cleanNarrationForSubtitles(value);
+  const cleaned = cleanNarrationText(value);
   const sourceLines = cleaned.split(/\n+/u).map(line => line.trim()).filter(Boolean);
   const texts: string[] = [];
   for (const sourceLine of sourceLines) {
@@ -92,20 +86,12 @@ export default function AIRecapTimelineStudio() {
   const [individualVoiceId, setIndividualVoiceId] = useState("IKne3meq5aSn9XLyUdCD");
   const [individualVoiceBusy, setIndividualVoiceBusy] = useState(false);
   const [individualVoiceMessage, setIndividualVoiceMessage] = useState("");
-  const [individualVoiceAudio, setIndividualVoiceAudio] = useState<File | null>(null);
+  const [individualVoiceJobId, setIndividualVoiceJobId] = useState("");
   const [individualVoiceAudioUrl, setIndividualVoiceAudioUrl] = useState("");
   const [speed, setSpeed] = useState(1);
   const [volume, setVolume] = useState(1);
   const [sourceAudioVolume, setSourceAudioVolume] = useState(0.18);
-  const [subtitleCues, setSubtitleCues] = useState<SubtitleCue[]>([]);
-  const [sceneBySceneSync, setSceneBySceneSync] = useState(true);
   const [precisionAudioSync, setPrecisionAudioSync] = useState(false);
-  const [subtitlePasteText, setSubtitlePasteText] = useState("");
-  const [subtitleSize, setSubtitleSize] = useState(22);
-  const [subtitleFont, setSubtitleFont] = useState<"Noto Sans Myanmar" | "Padauk">("Noto Sans Myanmar");
-  const [subtitleEnabled, setSubtitleEnabled] = useState(true);
-  const [subtitleSizeLevel, setSubtitleSizeLevel] = useState<"1L" | "2L">("1L");
-  const [subtitleY, setSubtitleY] = useState(8);
   const [aspect, setAspect] = useState("9:16");
   const [resolution, setResolution] = useState("720");
   const [watermark, setWatermark] = useState("");
@@ -118,7 +104,6 @@ export default function AIRecapTimelineStudio() {
   const [jobProgress, setJobProgress] = useState(0);
   const [jobMessage, setJobMessage] = useState("");
   const [exported, setExported] = useState<OutputClip | null>(null);
-  const [subtitleFile, setSubtitleFile] = useState<SubtitleFile | null>(null);
   const previewRef = useRef<HTMLDivElement>(null);
   const exportedPreviewRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -162,14 +147,8 @@ export default function AIRecapTimelineStudio() {
   }, [logoFile]);
 
   useEffect(() => {
-    if (!individualVoiceAudio) { setIndividualVoiceAudioUrl(""); return; }
-    const url = URL.createObjectURL(individualVoiceAudio);
-    setIndividualVoiceAudioUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [individualVoiceAudio]);
-
-  useEffect(() => {
-    setIndividualVoiceAudio(null);
+    setIndividualVoiceJobId("");
+    setIndividualVoiceAudioUrl("");
     setIndividualVoiceMessage("");
   }, [narration, individualVoice, individualVoiceId, voiceTone, speed, volume]);
 
@@ -194,10 +173,9 @@ export default function AIRecapTimelineStudio() {
         if (job.status === "failed") setJobMessage(job.error || "Export မအောင်မြင်ပါ။");
         if (job.status === "completed") {
           if (job.clips?.[0]) setExported(job.clips[0]);
-          if (job.subtitleFile?.url) setSubtitleFile(job.subtitleFile);
           setJobMessage(job.audioVideoSync === "sync-limited"
             ? "MP4 Export ပြီးပါပြီ။ Video ကို ၁၅% ထက်ပိုမနှေးစေထားသောကြောင့် အချို့နေရာတွင် အသံနဲ့ Video မညီနိုင်ပါ။ အသံအမြန်နှုန်းကို မပြောင်းထားပါ။"
-            : "MP4 နဲ့ အသံအချိန်ကိုက် SRT Export ပြီးပါပြီ။");
+            : "MP4 Export ပြီးပါပြီ။");
         }
       } catch (error) {
         if (active) setJobMessage(error instanceof Error ? error.message : "Export status စစ်မရပါ။");
@@ -208,22 +186,7 @@ export default function AIRecapTimelineStudio() {
     return () => { active = false; window.clearInterval(timer); };
   }, [jobId, jobStatus]);
 
-  const generatedCues = useMemo(() => {
-    // Narration is the single source of truth for every visible/exported subtitle.
-    // Imported SRT/VTT timing is reused only when every cue matches the exact
-    // narration sentence at the same index; imported wording is never displayed.
-    const narrationCues = splitScript(narration);
-    if (!subtitleCues.length || subtitleCues.length !== narrationCues.length) return narrationCues;
-    const sameText = narrationCues.every((cue, index) =>
-      cue.text.normalize("NFC").trim() === String(subtitleCues[index]?.text || "").normalize("NFC").trim()
-    );
-    if (!sameText) return narrationCues;
-    return narrationCues.map((cue, index) => ({
-      ...cue,
-      startMs: subtitleCues[index].startMs,
-      endMs: subtitleCues[index].endMs
-    }));
-  }, [subtitleCues, narration]);
+  const generatedCues = useMemo(() => splitScript(narration), [narration]);
   useEffect(() => {
     setAutoSpeakerSegments([]);
     setAutoSpeakerCueVoices([]);
@@ -256,7 +219,7 @@ export default function AIRecapTimelineStudio() {
     finally { setUploading(false); }
   }
 
-  function dragOverlay(event: ReactPointerEvent<HTMLElement>, target: "subtitle" | "watermark" | "logo" | "mask", maskId?: string) {
+  function dragOverlay(event: ReactPointerEvent<HTMLElement>, target: "watermark" | "logo" | "mask", maskId?: string) {
     const element = previewRef.current;
     if (!element) return;
     event.preventDefault();
@@ -265,14 +228,12 @@ export default function AIRecapTimelineStudio() {
     const startX = event.clientX;
     const startY = event.clientY;
     const currentMask = blurMasks.find(mask => mask.id === maskId);
-    const startSubtitleY = subtitleY;
     const move = (e: PointerEvent) => {
       const dx = (e.clientX - startX) / rect.width * 100;
       const dy = (e.clientY - startY) / rect.height * 100;
       const x = (e.clientX - rect.left) / rect.width * 100;
       const y = (e.clientY - rect.top) / rect.height * 100;
       // Move relative to the initial pointer position so touching the caption does not make it jump.
-      if (target === "subtitle") setSubtitleY(Math.max(2, Math.min(40, startSubtitleY - dy)));
       if (target === "watermark") { setWatermarkX(Math.max(0, Math.min(100, x))); setWatermarkY(Math.max(0, Math.min(100, 100 - y))); }
       if (target === "logo") {
         setLogoX(Math.max(0, Math.min(100 - logoWidth, logoX + dx)));
@@ -287,28 +248,6 @@ export default function AIRecapTimelineStudio() {
       }
     };
     const stop = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", stop); window.removeEventListener("pointercancel", stop); };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", stop);
-    window.addEventListener("pointercancel", stop);
-  }
-
-  function resizeSubtitle(event: ReactPointerEvent<HTMLSpanElement>) {
-    const element = previewRef.current;
-    if (!element) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const rect = element.getBoundingClientRect();
-    const startX = event.clientX;
-    const startSize = subtitleSize;
-    const move = (e: PointerEvent) => {
-      const delta = (e.clientX - startX) / rect.width * 100;
-      setSubtitleSize(Math.round(Math.max(14, Math.min(42, startSize + delta))));
-    };
-    const stop = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", stop);
-      window.removeEventListener("pointercancel", stop);
-    };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", stop);
     window.addEventListener("pointercancel", stop);
@@ -395,7 +334,8 @@ export default function AIRecapTimelineStudio() {
       return;
     }
     setIndividualVoiceBusy(true);
-    setIndividualVoiceAudio(null);
+    setIndividualVoiceJobId("");
+    setIndividualVoiceAudioUrl("");
     setIndividualVoiceMessage("ရွေးထားတဲ့ အသံတစ်မျိုးတည်းနဲ့ ဇာတ်ကြောင်းကို ထုတ်လုပ်နေပါတယ်…");
     try {
       const response = await fetch("/api/tts", {
@@ -418,13 +358,9 @@ export default function AIRecapTimelineStudio() {
         }
       }
       if (!audioUrl) throw new Error("အသံထုတ်လုပ်ချိန် ကျော်လွန်သွားပါတယ်။ ထပ်စမ်းကြည့်ပါ။");
-      const audioResponse = await fetch(audioUrl, { cache: "no-store" });
-      if (!audioResponse.ok) throw new Error("ထုတ်ပြီးသား အသံဖိုင်ကို ရယူမရပါ။");
-      const audioBlob = await audioResponse.blob();
-      if (!audioBlob.size) throw new Error("ထုတ်ပြီးသား အသံဖိုင် ဗလာဖြစ်နေပါတယ်။");
-      const audioFile = new File([audioBlob], "individual-voice-" + Date.now() + ".mp3", { type: "audio/mpeg" });
-      setIndividualVoiceAudio(audioFile);
-      setIndividualVoiceMessage("အသံထုတ်လုပ်မှု အောင်မြင်ပါပြီ။ အောက်က Audio ကို နားထောင်ပြီး MP4 Export လုပ်နိုင်ပါပြီ။");
+      setIndividualVoiceJobId(started.jobId);
+      setIndividualVoiceAudioUrl(audioUrl);
+      setIndividualVoiceMessage("အသံထုတ်လုပ်မှု အောင်မြင်ပါပြီ။ Server ပေါ်က အပြည့်အသံဖိုင်ကို MP4 Export မှာ တိုက်ရိုက်သုံးပါမယ်။");
     } catch (error) {
       setIndividualVoiceMessage(error instanceof Error ? error.message : "အသံထုတ်လုပ်မှု မအောင်မြင်ပါ။");
     } finally {
@@ -434,8 +370,8 @@ export default function AIRecapTimelineStudio() {
 
   async function exportProject() {
     if (!video) return;
-    const activeVoice = individualVoiceAudio ? individualVoice : voice;
-    const selectedElevenLabsId = individualVoiceAudio
+    const activeVoice = individualVoiceJobId ? individualVoice : voice;
+    const selectedElevenLabsId = individualVoiceJobId
       ? (individualVoice.startsWith("elevenlabs:") ? individualVoiceId : "")
       : voice === "elevenlabs:myvoice1" ? myVoice1Id : voice === "elevenlabs:myvoice2" ? myVoice2Id : voice === "elevenlabs:custom" ? customVoiceId : "";
     if (activeVoice.startsWith("elevenlabs:") && !/^[A-Za-z0-9_-]{8,64}$/.test(selectedElevenLabsId)) { setJobMessage("ရွေးထားသော ElevenLabs Voice အတွက် မှန်ကန်သည့် Voice ID ထည့်ပါ။"); return; }
@@ -443,17 +379,17 @@ export default function AIRecapTimelineStudio() {
     if (!generatedCues.length) { setJobMessage("စာကြောင်း ၂၀၀ အထိသာ Export လုပ်နိုင်ပါတယ်။"); return; }
     const speakerVoiceMap: Record<string, string> = {};
     const exportVoice = activeVoice === "auto:thiha-nilar" ? "my-MM-ThihaNeural" : activeVoice;
-    const exportAutoSpeakerSegments = individualVoiceAudio ? [] : autoSpeakerSegments;
-    const exportAutoSpeakerCueVoices = individualVoiceAudio ? [] : autoSpeakerCueVoices;
+    const exportAutoSpeakerSegments = individualVoiceJobId ? [] : autoSpeakerSegments;
+    const exportAutoSpeakerCueVoices = individualVoiceJobId ? [] : autoSpeakerCueVoices;
     // A freshly generated individual narration replaces older narration tracks;
     // keep only the user's BGM and SFX tracks alongside it.
-    const additionalAudioFiles = individualVoiceAudio
+    const additionalAudioFiles = individualVoiceJobId
       ? narrationAudioFiles.filter((_, index) => audioTrackSettings[index]?.kind !== "narration")
       : narrationAudioFiles;
-    const additionalAudioTrackSettings = individualVoiceAudio
+    const additionalAudioTrackSettings = individualVoiceJobId
       ? audioTrackSettings.filter(item => item.kind !== "narration")
       : audioTrackSettings;
-    if (individualVoiceAudio && additionalAudioFiles.length > 9) {
+    if (individualVoiceJobId && additionalAudioFiles.length > 9) {
       setJobMessage("Individual Voice အပါအဝင် Audio Track ၁၀ ခုထက် မပိုရပါ။");
       return;
     }
@@ -463,24 +399,27 @@ export default function AIRecapTimelineStudio() {
     if (exportAutoSpeakerSegments.length && (!["my-MM-ThihaNeural", "my-MM-NilarNeural"].includes(exportVoice) || voiceTone !== "neutral")) {
       setJobMessage("Auto Speaker အတွက် Thiha သို့မဟုတ် Nilar ကိုရွေးပြီး Voice Tone ကို Neutral ထားပါ။"); return;
     }
-    // Subtitle wording is generated from narration above, so a second
+    // Narration cue timing is generated from the script, so a second
     // client-side text-equality gate is both redundant and prone to false
     // negatives when punctuation, speaker labels, or line breaks differ.
-    // The server independently rebuilds canonical subtitle text from narration.
+    // The server independently rebuilds narration cue timing from the script.
     if (!generatedCues.length) {
-      setJobMessage("Narration စာသားကို Subtitle အဖြစ် ခွဲမရပါ။ စာကြောင်း ၂၀၀ ထက်မပိုအောင် ပြင်ပါ။"); return;
+      setJobMessage("Narration ကို အသံအပိုင်းများအဖြစ် ခွဲမရပါ။ စာကြောင်း ၂၀၀ ထက်မပိုအောင် ပြင်ပါ။"); return;
     }
-    setExported(null); setSubtitleFile(null); setJobStatus("starting"); setJobMessage("");
+    setExported(null); setJobStatus("starting"); setJobMessage("");
     try {
       let audioAssetIds: string[] = [];
       let logoAssetId: string | null = null;
-      if (additionalAudioFiles.length || logoFile || individualVoiceAudio) {
+      if (additionalAudioFiles.length || logoFile) {
         const assets = new FormData();
-        if (individualVoiceAudio) assets.append("narrationAudio", individualVoiceAudio);
+        
         additionalAudioFiles.forEach(item => assets.append("narrationAudio", item));
         if (logoFile) assets.append("logo", logoFile);
         const uploadResponse = await fetch("/api/recap-assets", { method: "POST", body: assets });
-        const uploaded = await uploadResponse.json();
+        const uploadText = await uploadResponse.text();
+        let uploaded: any;
+        try { uploaded = JSON.parse(uploadText); }
+        catch { throw new Error(`Audio/Logo upload API returned non-JSON (HTTP ${uploadResponse.status}). ${uploadText.slice(0, 120)}`); }
         if (!uploadResponse.ok) throw new Error(uploaded.error || "Narration Audio / Logo Upload မအောင်မြင်ပါ။");
         audioAssetIds = (uploaded.audioAssets || []).map((item: { id: string }) => item.id);
         logoAssetId = uploaded.logoAsset?.id || null;
@@ -490,29 +429,33 @@ export default function AIRecapTimelineStudio() {
         body: JSON.stringify({
           segments: [{ start: 0, end: video.duration }],
           narrationText: narration.trim(),
-          // Scene sync uses imported timestamps when present; otherwise the backend
-          // derives source intervals from narration sentence weights and measured TTS durations.
-          autoSceneSync: sceneBySceneSync,
+          // Semantic scene matching has been removed. Keep the original video timeline;
+          // the backend derives narration timing from the generated audio.
+          autoSceneSync: false,
           precisionAudioSync,
-          subtitles: generatedCues.map(cue => ({ ...cue, startMs: (sceneBySceneSync || exportAutoSpeakerSegments.length > 0) ? cue.startMs : 0, endMs: (sceneBySceneSync || exportAutoSpeakerSegments.length > 0) ? cue.endMs : 0 })),
+          subtitles: generatedCues.map(cue => ({ ...cue, startMs: exportAutoSpeakerSegments.length > 0 ? cue.startMs : 0, endMs: exportAutoSpeakerSegments.length > 0 ? cue.endMs : 0 })),
           voice: exportVoice, voiceId: selectedElevenLabsId, speakerVoiceMap,
           autoSpeakerSegments: exportAutoSpeakerSegments, autoSpeakerCueVoices: exportAutoSpeakerCueVoices.length ? exportAutoSpeakerCueVoices : null,
-          voiceTone: individualVoiceAudio ? "neutral" : voiceTone,
-          speed: individualVoiceAudio ? 1 : speed, volume: individualVoiceAudio ? 1 : volume,
+          voiceTone: individualVoiceJobId ? "neutral" : voiceTone,
+          speed: individualVoiceJobId ? 1 : speed, volume: individualVoiceJobId ? 1 : volume,
           sourceAudioVolume, audioAssetIds,
+          ttsJobId: individualVoiceJobId || null,
           audioAssetTracks: [
-            ...(individualVoiceAudio ? [{ startSeconds: null, volume: 1, kind: "narration" as const }] : []),
+            ...(individualVoiceJobId ? [{ startSeconds: null, volume: 1, kind: "narration" as const }] : []),
             ...additionalAudioTrackSettings.map(item => ({ startSeconds: item.startSeconds.trim() === "" ? null : Number(item.startSeconds), volume: item.volume, kind: item.kind }))
           ], logoAssetId,
           logoWidth, logoX, logoY, aspectRatio: aspect, outputSize: Number(resolution),
-          subtitleFontSize: subtitleSize, subtitleFont, subtitleSizeLevel, subtitleEnabled, subtitlePosition: subtitleY, subtitlePreviewWidth: previewRef.current?.getBoundingClientRect().width || 560,
+          subtitleEnabled: false,
           watermark, watermarkSize, watermarkX, watermarkY, blurMasks: blurMasks.map(({ x, y, width, height }) => ({ x, y, width, height }))
         })
       });
-      const data = await response.json();
+      const responseText = await response.text();
+      let data: any;
+      try { data = JSON.parse(responseText); }
+      catch { throw new Error(`Export API returned non-JSON (HTTP ${response.status}). ${responseText.slice(0, 160)}`); }
       if (!response.ok) throw new Error(data.error || "Export စတင်မရပါ။");
       setJobId(data.job.id); setJobStatus("processing"); setJobProgress(0);
-      setJobMessage("Video၊ Narration နဲ့ Subtitle ကို FFmpeg ဖြင့် ပေါင်းစပ်နေပါတယ်။");
+      setJobMessage("Video နဲ့ Narration ကို FFmpeg ဖြင့် ပေါင်းစပ်နေပါတယ်။");
     } catch (error) {
       setJobStatus("failed"); setJobMessage(error instanceof Error ? error.message : "Export မအောင်မြင်ပါ။");
     }
@@ -520,18 +463,9 @@ export default function AIRecapTimelineStudio() {
 
   const sectionTitle = (number: string, title: string, note: string) => <div style={{ display: "flex", gap: 12, alignItems: "center", marginBottom: 16 }}><span style={{ width: 36, height: 36, display: "grid", placeItems: "center", borderRadius: 10, background: "#2b1720", color: "#ff6572", fontWeight: 800 }}>{number}</span><div><h2 style={{ margin: 0, fontSize: 16 }}>{title}</h2><p style={{ margin: "4px 0 0", color: "#999cab", fontSize: 10 }}>{note}</p></div></div>;
 
-  const previewText = spokenCueText(generatedCues[0]?.text || "");
-  const previewWidth = previewRef.current?.getBoundingClientRect().width || 560;
-  const previewHeight = previewWidth * (aspect === "9:16" ? 16 / 9 : aspect === "16:9" ? 9 / 16 : 1);
-  const previewGraphemes = Array.from(new Intl.Segmenter("my", { granularity: "grapheme" }).segment(previewText)).length;
-  const previewCharsPerLine = Math.max(10, Math.floor((previewWidth * 0.90) / (subtitleSize * 0.96)));
-  const previewLineCount = Math.max(1, Math.ceil(previewGraphemes / previewCharsPerLine));
-  const previewSubtitleSize = Math.max(12, Math.min(subtitleSize, Math.floor((previewHeight * 0.28) / (previewLineCount * 1.45))));
-  const previewHalfHeightPercent = (previewSubtitleSize * 1.45 * previewLineCount / 2 / previewHeight) * 100;
-  const previewCenterY = Math.max(4 + previewHalfHeightPercent, Math.min(96 - previewHalfHeightPercent, 100 - subtitleY));
 
   return <div className="cv-page cv-studio cv-timeline-page" style={{ maxWidth: 980 }}>
-    <div className="cv-page-heading"><span className="cv-kicker"><Film size={14}/> AI VIDEO PRODUCTION</span><h1 style={{ fontSize: "clamp(30px,6vw,46px)" }}>AI Recap Production Studio</h1><p className="cv-muted">Add your video, narration, background music, sound effects, logo and subtitles, then export one complete MP4.</p></div>
+    <div className="cv-page-heading"><span className="cv-kicker"><Film size={14}/> AI VIDEO PRODUCTION</span><h1 style={{ fontSize: "clamp(30px,6vw,46px)" }}>AI Recap Production Studio</h1><p className="cv-muted">Add your video, narration, background music, sound effects and logo, then export one complete MP4.</p></div>
 
     <section style={panel}>
       {sectionTitle("01", "Import & Live Preview", "MP4 / MOV / M4V / WebM / MKV · ၁၀ မိနစ်အထိ · အများဆုံး 500 MB")}
@@ -540,17 +474,16 @@ export default function AIRecapTimelineStudio() {
       {uploading && <div className="cv-transfer-progress"><div><span>Upload progress</span><strong>{uploadProgress}%</strong></div><progress max="100" value={uploadProgress}/></div>}
       {previewUrl && <div ref={previewRef} style={{ position: "relative", width: "100%", maxWidth: 560, margin: "16px auto 0", aspectRatio: aspect.replace(":", "/"), background: "#000", overflow: "hidden", borderRadius: 12, border: "1px solid #ffffff22" }}>
         <video ref={videoRef} src={previewUrl} controls playsInline style={{ width: "100%", height: "100%", objectFit: "cover" }}/>
-        {subtitleEnabled && <div onPointerDown={e => dragOverlay(e, "subtitle")} style={{ position: "absolute", left: "50%", top: `${previewCenterY}%`, bottom: "auto", transform: "translate(-50%,-50%)", width: "90%", maxWidth: "90%", maxHeight: "28%", boxSizing: "border-box", overflowY: "auto", overflowX: "hidden", padding: "4px 22px 4px 7px", color: "white", background: "#000a", fontFamily: subtitleFont + ", Padauk, Myanmar Text, sans-serif", fontSize: previewSubtitleSize, textAlign: "center", lineHeight: 1.45, whiteSpace: "normal", overflowWrap: "anywhere", wordBreak: "normal", cursor: "move", touchAction: "none", userSelect: "none", border: "1px dashed #ff6471", textShadow: "0 1px 3px #000", zIndex: 8 }}><span style={{ display: "block", maxWidth: "100%", whiteSpace: "normal", overflowWrap: "anywhere" }}>{spokenCueText(generatedCues[0]?.text || "") || "စာတန်းကို ဒီမှာရွှေ့ပါ"}</span><span role="slider" aria-label="Resize subtitle text" title="Drag to resize subtitle" onPointerDown={resizeSubtitle} style={{ position: "absolute", right: -6, bottom: -6, width: 18, height: 18, borderRadius: 4, background: "#ff6471", border: "2px solid white", cursor: "nwse-resize", touchAction: "none", boxSizing: "border-box" }}/></div>}
         {logoPreviewUrl && <div onPointerDown={e => dragOverlay(e, "logo")} style={{ position: "absolute", left: `${logoX}%`, top: `${logoY}%`, width: `${logoWidth}%`, maxHeight: "30%", overflow: "hidden", cursor: "move", touchAction: "none", userSelect: "none", border: "1px dashed #ff6471", boxSizing: "border-box", zIndex: 5 }}><img src={logoPreviewUrl} alt="Export logo preview" draggable={false} style={{ display: "block", width: "100%", maxHeight: "100%", objectFit: "contain", pointerEvents: "none" }}/><span aria-label="Resize logo" onPointerDown={resizeLogo} style={{ position: "absolute", right: -7, bottom: -7, width: 16, height: 16, borderRadius: 3, background: "#ff6471", border: "2px solid white", cursor: "nwse-resize", touchAction: "none" }}/></div>}
         {watermark.trim() && <div onPointerDown={e => dragOverlay(e, "watermark")} style={{ position: "absolute", left: `${watermarkX}%`, bottom: `${watermarkY}%`, transform: "translate(-50%,50%)", color: "white", fontWeight: 800, fontSize: watermarkSize, textShadow: "0 1px 4px #000", cursor: "move", touchAction: "none", userSelect: "none", border: "1px dashed #ff6471", padding: 4, zIndex: 6 }}>{watermark}</div>}
         {blurMasks.map((mask, index) => <div key={mask.id} onPointerDown={e => dragOverlay(e, "mask", mask.id)} style={{ position: "absolute", left: `${mask.x}%`, top: `${mask.y}%`, width: `${mask.width}%`, height: `${mask.height}%`, background: "#7779", backdropFilter: "blur(8px)", border: "2px dashed #ff6471", boxSizing: "border-box", cursor: "move", touchAction: "none", userSelect: "none", zIndex: 4 }}><small style={{ color: "white", background: "#000b", padding: "1px 4px", pointerEvents: "none" }}>Mask {index + 1}</small><div role="slider" aria-label={`Resize Mask ${index + 1}`} onPointerDown={e => resizeMask(e, mask.id)} style={{ position: "absolute", width: 18, height: 18, right: -5, bottom: -5, borderRadius: 3, background: "#ff6471", border: "2px solid white", cursor: "nwse-resize", touchAction: "none" }}/></div>)}
       </div>}
       {message && <p className="cv-import-message" role="status">{message}</p>}
-      <p className="cv-tool-note">Preview မှာ Subtitle၊ Logo နဲ့ Watermark ကို စစ်ဆေးနိုင်ပါတယ်။ Export မှာလည်း သတ်မှတ်ထားတဲ့ Position နဲ့ Size ကို အသုံးပြုပါတယ်။</p>
+      <p className="cv-tool-note">Preview မှာ Logo၊ Watermark နဲ့ Blur Mask ကို စစ်ဆေးနိုင်ပါတယ်။ Export မှာလည်း သတ်မှတ်ထားတဲ့ Position နဲ့ Size ကို အသုံးပြုပါတယ်။</p>
     </section>
 
     <section style={panel}>
-      {sectionTitle("02", "Audio Tracks & Subtitle", "Narration၊ BGM၊ Sound Effects၊ Speed၊ Volume နဲ့ စာတန်းကို ချိန်ညှိပါ")}
+      {sectionTitle("02", "Audio Tracks & Narration", "Narration၊ BGM၊ Sound Effects၊ Speed နဲ့ Volume ကို ချိန်ညှိပါ")}
       <label className="cv-upload-zone cv-subtitle-upload"><AudioLines size={20}/><strong>Upload audio tracks (MP3 / WAV / M4A)</strong><span>Narration၊ Background Music နဲ့ Sound Effects ဖိုင်များစွာ ထည့်နိုင်ပါတယ်</span><input type="file" accept="audio/mpeg,audio/mp3,audio/wav,audio/x-wav,audio/mp4,audio/m4a,.mp3,.wav,.m4a,.aac" multiple onChange={e => { const files = Array.from(e.target.files || []); setNarrationAudioFiles(files); setAudioTrackSettings(files.map(() => ({ startSeconds: "", volume: 1, kind: "narration" as const }))); }}/></label>
       {narrationAudioFiles.length > 0 && <p className="cv-tool-note">{narrationAudioFiles.length} audio files selected · {narrationAudioFiles.map(x => x.name).join(" → ")}</p>}
       {narrationAudioFiles.length > 0 && <div style={{ marginTop: 10, padding: 12, border: "1px solid #ffffff20", borderRadius: 10 }}>
@@ -564,63 +497,23 @@ export default function AIRecapTimelineStudio() {
           </div>;
         })}
       </div>}
-      <div style={{ marginTop: 12, padding: 12, border: "1px solid #ff647155", borderRadius: 10, background: "#ff64710b" }}>
+      <div style={{ marginTop: 12, padding: 12, border: "1px solid #ffffff20", borderRadius: 10, background: "#ffffff08" }}>
         <label style={{ display: "flex", alignItems: "center", gap: 9, fontWeight: 700, fontSize: 12, cursor: "pointer" }}>
-          <input type="checkbox" checked={sceneBySceneSync} onChange={e => setSceneBySceneSync(e.target.checked)} />
-          Scene တစ်ခုချင်းစီ Auto Sync
-        </label>
-        <label style={{ display: "flex", alignItems: "center", gap: 9, marginTop: 12, fontWeight: 700, fontSize: 12, cursor: "pointer" }}>
           <input type="checkbox" checked={precisionAudioSync} onChange={e => setPrecisionAudioSync(e.target.checked)} />
           AI Word-level Audio Sync (စကားလုံးအလိုက် အသံညှိခြင်း)
         </label>
         <p className="cv-tool-note" style={{ marginBottom: 0 }}>
-          အသံဖိုင်တစ်ဖိုင်တည်း Upload လုပ်ထားပါက Whisper ရဲ့ စကားလုံးအချိန်မှတ်တမ်းနဲ့ Subtitle ကို တိုက်ဆိုင်ညှိပါမည်။ GROQ_API_KEY (Whisper) သို့မဟုတ် OPENAI_API_KEY နှင့် OPENAI_ASR_MODEL=whisper-1 လိုအပ်ပါသည်။ Gemini ASR ကို အသုံးပြုနေပါက ပုံမှန် Timing သို့ ပြန်သုံးပါမည်။ စာသားမကိုက်ညီပါက မမှန်ကန်သော Timing ကို အတင်းမသတ်မှတ်ပါ။
-        </p>
-        <p className="cv-tool-note" style={{ marginBottom: 0 }}>
-          {sceneBySceneSync
-            ? "မြန်မာဇာတ်ကြောင်းအသံကို မူလအမြန်နှုန်းအတိုင်းထားပြီး Video ကို စာကြောင်းတစ်ကြောင်းချင်းစီရဲ့ အသံကြာချိန်နဲ့ ကိုက်ညီအောင် လိုအပ်သလို အနှေး/အမြန် အလိုအလျောက် ချိန်ညှိပါမည်။ သတ်မှတ်ရာခိုင်နှုန်း ကန့်သတ်ချက်မရှိပါ။ Scene ကို ထပ်မပြပါ။ SRT/VTT မလိုပါ။ သတိပြုရန် — လက်ရှိနည်းလမ်းသည် အချိန်အလိုက်ညှိခြင်းဖြစ်ပြီး စကားအဓိပ္ပာယ်အလိုက် မြင်ကွင်းကို AI ဖြင့်ရွေးချယ်ခြင်း မပါဝင်သေးပါ။"
-            : "ပုံမှန် Export ဖြစ်သည်။ စာကြောင်းတစ်ကြောင်းချင်းစီ Auto Sync လုပ်ရန် အပေါ်က ခလုတ်ကို ဖွင့်ပါ။"}
+          အသံဖိုင်တစ်ဖိုင်တည်း Upload လုပ်ထားပါက Whisper ရဲ့ စကားလုံးအချိန်မှတ်တမ်းနဲ့ Narration ကို တိုက်ဆိုင်ညှိပါမည်။ GROQ_API_KEY (Whisper) သို့မဟုတ် OPENAI_API_KEY နှင့် OPENAI_ASR_MODEL=whisper-1 လိုအပ်ပါသည်။ Gemini ASR ကို အသုံးပြုနေပါက ပုံမှန် Timing သို့ ပြန်သုံးပါမည်။ စာသားမကိုက်ညီပါက မမှန်ကန်သော Timing ကို အတင်းမသတ်မှတ်ပါ။
         </p>
       </div>
       <label className="cv-field-label">မြန်မာဇာတ်ကြောင်းစာသား</label>
-      <textarea className="cv-script-editor" value={narration} onChange={e => { setNarration(e.target.value); setSubtitleCues([]); }} placeholder="ဇာတ်ကြောင်းစာသားကို ဒီမှာထည့်ပါ။" />
-      <label className="cv-field-label">သို့မဟုတ် SRT/VTT စာသားကို ဒီမှာ ကူးထည့်ပါ (အများဆုံး ၇၀,၀၀၀ လုံး)</label>
-      <textarea style={{ ...field, minHeight: 130 }} maxLength={70000} value={subtitlePasteText} onChange={e => setSubtitlePasteText(e.target.value)} placeholder="SRT/VTT စာသားကို ဒီမှာ Paste လုပ်ပါ..."/>
-      <button style={{ ...button, marginTop: 8 }} type="button" onClick={() => {
-        if (subtitlePasteText.length > 70000) { setJobMessage("စာသား ၇၀,၀၀၀ လုံးထက် မကျော်ရပါ။"); return; }
-        const cues = parseSubtitleFile(subtitlePasteText);
-        if (!cues.length) { setJobMessage("မှန်ကန်သော SRT/VTT အချိန်အမှတ်ပါ စာသားကို ကူးထည့်ပါ။"); return; }
-        setSubtitleCues(cues); setNarration(cues.map(c => c.text).join(" "));
-        setJobMessage(cues.length + " ခုသော Subtitle စာကြောင်းများကို Timing နှင့်အတူ ကူးထည့်ပြီးပါပြီ။");
-      }} disabled={!subtitlePasteText.trim()}>Paste Subtitle ကို ထည့်မည်</button>
-      <label className="cv-upload-zone cv-subtitle-upload"><Subtitles size={20}/><strong>Import TXT / SRT / VTT</strong><span>Subtitle သို့မဟုတ် Narration Script ထည့်ပါ</span><input type="file" accept=".txt,.srt,.vtt,text/plain,text/vtt,application/x-subrip" onChange={e => {
-        const input = e.currentTarget;
-        const chosen = input.files?.[0]; if (!chosen) return;
-        setJobMessage("");
-        if (chosen.size > 5 * 1024 * 1024) { setJobMessage("စာတန်းဖိုင် 5 MB ထက် မကျော်ရပါ။"); input.value = ""; return; }
-        const extension = chosen.name.split(".").pop()?.toLowerCase();
+      <textarea className="cv-script-editor" value={narration} onChange={e => { setNarration(e.target.value); }} placeholder="ဇာတ်ကြောင်းစာသားကို ဒီမှာထည့်ပါ။" />
+      <label className="cv-upload-zone"><Upload size={20}/><strong>Import TXT Narration Script</strong><span>TXT ဇာတ်ကြောင်းဖိုင်သာ ထည့်ပါ</span><input type="file" accept=".txt,text/plain" onChange={e => {
+        const input = e.currentTarget; const chosen = input.files?.[0]; if (!chosen) return;
+        if (chosen.size > 5 * 1024 * 1024) { setJobMessage("TXT ဖိုင် 5 MB ထက် မကျော်ရပါ။"); input.value = ""; return; }
         const reader = new FileReader();
-        reader.onload = () => {
-          const raw = String(reader.result || "").replace(/^\\uFEFF/, "");
-          if (extension === "txt") {
-            setNarration(raw.trim()); setSubtitleCues([]);
-            setJobMessage(raw.trim() ? "TXT ဖိုင် ဖတ်ယူပြီးပါပြီ။" : "TXT ဖိုင်ထဲမှာ စာသားမတွေ့ပါ။");
-          } else if (extension === "srt" || extension === "vtt" || chosen.type === "text/vtt" || chosen.type === "application/x-subrip") {
-            const cues = parseSubtitleFile(raw);
-            if (!cues.length) {
-              setSubtitleCues([]);
-              setJobMessage("SRT/VTT ဖိုင်ကို ဖတ်မရပါ။ အချိန်ပုံစံပါသော မှန်ကန်သည့် Subtitle ဖိုင်ကို ရွေးပါ။");
-            } else {
-              setSubtitleCues(cues);
-              setNarration(cues.map(c => c.text).join(" "));
-              setJobMessage(cues.length + " ခုသော Subtitle စာကြောင်းများကို အချိန်အမှတ်များနှင့်အတူ ဖတ်ယူပြီးပါပြီ။");
-            }
-          } else {
-            setJobMessage("TXT, SRT သို့မဟုတ် VTT ဖိုင်သာ ထည့်နိုင်ပါတယ်။");
-          }
-          input.value = "";
-        };
-        reader.onerror = () => { setJobMessage("ဖိုင်ကို ဖတ်မရပါ။ နောက်တစ်ကြိမ် ပြန်ရွေးပါ။"); input.value = ""; };
+        reader.onload = () => { const raw = String(reader.result || "").replace(/^\\uFEFF/, "").trim(); setNarration(raw); setJobMessage(raw ? "TXT ဇာတ်ကြောင်းဖိုင် ဖတ်ယူပြီးပါပြီ။" : "TXT ဖိုင်ထဲမှာ စာသားမတွေ့ပါ။"); input.value = ""; };
+        reader.onerror = () => { setJobMessage("TXT ဖိုင်ကို ဖတ်မရပါ။"); input.value = ""; };
         reader.readAsText(chosen);
       }}/></label>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(150px,1fr))", gap: 12, marginTop: 14 }}>
@@ -631,7 +524,7 @@ export default function AIRecapTimelineStudio() {
         {individualVoiceAudioUrl && <div style={{ marginTop: 10 }}>
           <audio controls preload="metadata" src={individualVoiceAudioUrl} style={{ width: "100%" }}/>
           <small className="cv-tool-note">ဒီအသံကို MP4 Export မှာ အဓိက Narration အဖြစ်သုံးပါမယ်။ ရှိပြီးသား Narration Track တွေကို အစားထိုးပြီး BGM / SFX ကို ဆက်ထည့်ပါမယ်။</small>
-          <button type="button" style={{ ...button, marginTop: 8, background: "#555b6b" }} onClick={() => setIndividualVoiceAudio(null)}>Remove generated audio</button>
+          <button type="button" style={{ ...button, marginTop: 8, background: "#555b6b" }} onClick={() => { setIndividualVoiceJobId(""); setIndividualVoiceAudioUrl(""); setIndividualVoiceMessage(""); }}>Remove generated audio</button>
         </div>}
         <label className="cv-field-label">MP4 Export Voice / Dual Auto Speaker<select style={field} value={voice} onChange={e => setVoice(e.target.value)}><option value="my-MM-ThihaNeural">Thiha · Myanmar</option><option value="my-MM-NilarNeural">Nilar · Myanmar</option><option value="auto:thiha-nilar">Thiha + Nilar · Myanmar (Auto Speaker Dual Voice)</option><option value="it-IT-GiuseppeMultilingualNeural">Giuseppe · Multilingual</option><option value="gemini:charon">Gemini Charon</option><option value="elevenlabs:myvoice1">ElevenLabs · My Voice 1</option><option value="elevenlabs:myvoice2">ElevenLabs · My Voice 2</option><option value="elevenlabs:custom">ElevenLabs · Custom Voice ID</option></select></label>
         <div className="cv-field-label">Auto Speaker Detection · အသံအလိုအလျောက်ခွဲခြားခြင်း
@@ -649,19 +542,14 @@ export default function AIRecapTimelineStudio() {
       {voice === "elevenlabs:myvoice1" && <label className="cv-field-label">My Voice 1 · ElevenLabs Voice ID<input style={field} value={myVoice1Id} onChange={e => setMyVoice1Id(e.target.value.trim())} placeholder="Enter your saved ElevenLabs Voice ID"/></label>}
       {voice === "elevenlabs:myvoice2" && <label className="cv-field-label">My Voice 2 · ElevenLabs Voice ID<input style={field} value={myVoice2Id} onChange={e => setMyVoice2Id(e.target.value.trim())} placeholder="Enter your saved ElevenLabs Voice ID"/></label>}
       {voice === "elevenlabs:custom" && <label className="cv-field-label">Custom Voice ID<input style={field} value={customVoiceId} onChange={e => setCustomVoiceId(e.target.value.trim())} placeholder="Enter ElevenLabs Voice ID"/></label>}
-      <p className="cv-tool-note">{generatedCues.length} narration/subtitle cues · Voice Tone၊ Speed နဲ့ Volume ကို Export Audio Processing မှာ အသုံးပြုပါတယ်။</p>
+      <p className="cv-tool-note">{generatedCues.length} narration cues · Voice Tone၊ Speed နဲ့ Volume ကို Export Audio Processing မှာ အသုံးပြုပါတယ်။</p>
     </section>
 
     <section style={panel}>
-      {sectionTitle("03", "Preview Design & Output", "Preview နဲ့ Export တူညီစေရန် Video Ratio၊ Size၊ Subtitle နဲ့ Watermark")}
+      {sectionTitle("03", "Preview Design & Output", "Preview နဲ့ Export တူညီစေရန် Video Ratio၊ Size နဲ့ Watermark")}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(140px,1fr))", gap: 12 }}>
         <label className="cv-field-label">Aspect Ratio<select style={field} value={aspect} onChange={e => setAspect(e.target.value)}><option>9:16</option><option>16:9</option><option>1:1</option></select></label>
         <label className="cv-field-label">Output Size<select style={field} value={resolution} onChange={e => setResolution(e.target.value)}><option value="720">720p</option><option value="1080">1080p</option></select></label>
-        <div className="cv-field-label">Subtitle Display · စာတန်းထိုး ဖွင့် / ပိတ်<div style={{ display: "flex", gap: 7, marginTop: 7 }}><button type="button" aria-pressed={subtitleEnabled} style={{ ...button, flex: 1, background: subtitleEnabled ? "#a52f40" : "#242735" }} onClick={() => setSubtitleEnabled(true)}>ON</button><button type="button" aria-pressed={!subtitleEnabled} style={{ ...button, flex: 1, background: !subtitleEnabled ? "#a52f40" : "#242735" }} onClick={() => setSubtitleEnabled(false)}>OFF</button></div></div><div className="cv-field-label">Subtitle Font · ဖောင့်ရွေးရန်<div style={{ display: "flex", gap: 7, marginTop: 7 }}><button type="button" aria-pressed={subtitleFont === "Noto Sans Myanmar"} style={{ ...button, flex: 1, background: subtitleFont === "Noto Sans Myanmar" ? "#a52f40" : "#242735" }} onClick={() => setSubtitleFont("Noto Sans Myanmar")}>Noto Sans Myanmar</button><button type="button" aria-pressed={subtitleFont === "Padauk"} style={{ ...button, flex: 1, background: subtitleFont === "Padauk" ? "#a52f40" : "#242735" }} onClick={() => setSubtitleFont("Padauk")}>Padauk</button></div><small style={{ color: "#999cab" }}>ရွေးထားသောဖောင့်ကို Preview နှင့် Export MP4 နှစ်ခုလုံးတွင် အသုံးပြုမည်။</small></div><div className="cv-field-label">Subtitle Size · {subtitleSizeLevel} · {subtitleSize}px<div style={{ display: "flex", gap: 7, marginTop: 7 }}><button type="button" aria-pressed={subtitleSizeLevel === "1L"} style={{ ...button, flex: 1, background: subtitleSizeLevel === "1L" ? "#a52f40" : "#242735" }} onClick={() => setSubtitleSizeLevel("1L")}>1L</button><button type="button" aria-pressed={subtitleSizeLevel === "2L"} style={{ ...button, flex: 1, background: subtitleSizeLevel === "2L" ? "#a52f40" : "#242735" }} onClick={() => setSubtitleSizeLevel("2L")}>2L</button></div><div style={{ display: "flex", gap: 7, marginTop: 7 }}><button type="button" style={{ ...button, flex: 1, background: subtitleSize === 18 ? "#a52f40" : "#242735" }} onClick={() => setSubtitleSize(18)}>Small</button><button type="button" style={{ ...button, flex: 1, background: subtitleSize === 22 ? "#a52f40" : "#242735" }} onClick={() => setSubtitleSize(22)}>Medium</button><button type="button" style={{ ...button, flex: 1, background: subtitleSize === 28 ? "#a52f40" : "#242735" }} onClick={() => setSubtitleSize(28)}>Large</button></div><input aria-label="Custom subtitle size" style={{ ...field, marginTop: 7 }} type="range" min="14" max="42" value={subtitleSize} onChange={e => setSubtitleSize(Number(e.target.value))}/><small style={{ color: "#999cab" }}>2L သည် ရွေးထားသော Font Size ကို ၁.၅ ဆ ချဲ့ပေးမည်။</small></div>
-        <div className="cv-field-label">Subtitle Vertical Position · အောက်ခြေမှ {subtitleY}%
-          <input aria-label="Subtitle vertical position" style={{ ...field, touchAction: "pan-x" }} type="range" min="2" max="40" value={subtitleY} onChange={e => setSubtitleY(Number(e.target.value))}/>
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 7 }}>{[5,8,12,18,25,32].map(value => <button key={value} type="button" style={{ ...button, minHeight: 32, padding: "6px 10px", background: subtitleY === value ? "#a52f40" : "#242735" }} onClick={() => setSubtitleY(value)}>{value}%</button>)}</div>
-        </div>
       </div>
       <label className="cv-upload-zone cv-subtitle-upload"><ImageIcon size={20}/><strong>{logoFile?.name || "Upload channel logo"}</strong><span>PNG / JPG / WebP · Export မှာပါဝင်မည့် Logo</span><input type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" onChange={e => setLogoFile(e.target.files?.[0] || null)}/></label>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(140px,1fr))", gap: 12, marginTop: 10 }}>
@@ -679,7 +567,7 @@ export default function AIRecapTimelineStudio() {
     </section>
 
     <section style={panel}>
-      {sectionTitle("04", "All Voice Over", "ရွေးချယ်ထားသော Voice များ၊ Audio Tracks၊ Logo နဲ့ Subtitle ကို MP4 တစ်ဖိုင်တည်းထုတ်ပါ")}
+      {sectionTitle("04", "All Voice Over", "ရွေးချယ်ထားသော Voice များ၊ Audio Tracks နဲ့ Logo ကို MP4 တစ်ဖိုင်တည်းထုတ်ပါ")}
       <button style={button} onClick={exportProject} disabled={!video || !narration.trim() || jobStatus === "processing" || jobStatus === "starting"}><Scissors size={15}/>{jobStatus === "processing" || jobStatus === "starting" ? "Rendering…" : "Export final recap MP4"}</button>
       {exported && <div ref={exportedPreviewRef} style={{ marginTop: 18, padding: 14, border: "1px solid #55c98a66", borderRadius: 12, background: "#102018" }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap", marginBottom: 10 }}>
@@ -693,8 +581,7 @@ export default function AIRecapTimelineStudio() {
       {(jobStatus === "processing" || jobStatus === "starting") && <div className="cv-transfer-progress"><div><span><span className="cv-spinner"/> FFmpeg Render</span><strong>{jobProgress}%</strong></div><progress max="100" value={jobProgress}/></div>}
       {jobMessage && <p className="cv-import-message" role="status">{jobMessage}</p>}
       {exported && <a className="cv-button cv-button--secondary cv-timeline-download" href={exported.url} download={exported.filename}><Download size={16}/> Download MP4 · {(exported.size / 1048576).toFixed(1)} MB</a>}
-      {subtitleFile && <a className="cv-button cv-button--secondary cv-timeline-download" href={subtitleFile.url} download={subtitleFile.filename}><Subtitles size={16}/> Download speech-synced SRT · {(subtitleFile.size / 1024).toFixed(1)} KB</a>}
-      <p className="cv-tool-note"><WandSparkles size={12} style={{ display: "inline", verticalAlign: "middle" }}/> Export မလုပ်မီ Preview၊ စာတန်းနဲ့ Setting များကို စစ်ဆေးပါ။ လက်ရှိ Export တွင် မူရင်းဗီဒီယိုအသံကို ပိတ်ထားပြီး သီးခြား BGM/SFX ဖိုင်များကို ထည့်သွင်းနိုင်ပါသည်။ Automatic audio ducking၊ video transitions နဲ့ keyframe pan/zoom တို့ကို မထောက်ပံ့သေးပါ။</p>
+      <p className="cv-tool-note"><WandSparkles size={12} style={{ display: "inline", verticalAlign: "middle" }}/> Export မလုပ်မီ Preview နဲ့ Setting များကို စစ်ဆေးပါ။ လက်ရှိ Export တွင် မူရင်းဗီဒီယိုအသံကို ပိတ်ထားပြီး သီးခြား BGM/SFX ဖိုင်များကို ထည့်သွင်းနိုင်ပါသည်။ Automatic audio ducking၊ video transitions နဲ့ keyframe pan/zoom တို့ကို မထောက်ပံ့သေးပါ။</p>
     </section>
     <Link className="cv-back" to="/studio">← Back to Recap Studio</Link>
   </div>;

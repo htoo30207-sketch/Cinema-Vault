@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { extractClearSubtitleText } from "./server/videoOcr.js";
 import { transcribeClearSpeech } from "./server/audioAsr.js";
 import { alignCuesToWordTimestamps } from "./server/audioAlignment.js";
+import { buildWaveformSyncFilters } from "./server/audioWaveformSync.js";
 import { detectSpeakerGenders } from "./server/speakerDetection.js";
 import { joinFilterChain, joinFilterGraph } from "./server/ffmpegFilters.js";
 import { buildAudioTrackTimeline } from "./server/audioTimeline.js";
@@ -51,9 +52,16 @@ app.use((req, res, next) => {
   }
   next();
 });
-app.listen(PORT, "0.0.0.0", () => {
+const httpServer = app.listen(PORT, "0.0.0.0", () => {
   console.log("Cinema Vault HTTP server listening on port " + PORT);
 });
+// Keep Node HTTP connection timeouts above Render proxy keep-alive windows.
+// This reduces intermittent 502s caused by the app closing reused connections.
+httpServer.keepAliveTimeout = 65_000;
+httpServer.headersTimeout = 66_000;
+// Video uploads can be large on the Free instance; do not cut an active upload
+// off at Node's short default request timeout.
+httpServer.requestTimeout = 15 * 60 * 1000;
 
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, UPLOAD_DIR),
@@ -1089,10 +1097,13 @@ async function generateEdgeTtsChunk(text, voice, outputPath) {
 }
 
 async function joinTtsChunks(files, outputPath, workDir) {
-  const listPath = path.join(workDir, "concat.txt");
-  const quote = value => value.replace(/'/g, "'\\''");
-  await writeFile(listPath, files.map(file => "file '" + quote(file) + "'").join("\n") + "\n");
-  await run("ffmpeg", ["-y", "-f", "concat", "-safe", "0", "-i", listPath, "-codec:a", "libmp3lame", "-q:a", "2", outputPath], { timeoutMs: 10 * 60 * 1000 });
+  if (!files.length) throw new Error("No narration audio chunks to join.");
+  const args = ["-y"];
+  for (const file of files) args.push("-i", file);
+  const graph = files.map((_, index) => "[" + index + ":a]aresample=24000,aformat=sample_fmts=fltp:channel_layouts=mono,asetpts=PTS-STARTPTS[a" + index + "]").join(";");
+  const inputs = files.map((_, index) => "[a" + index + "]").join("");
+  args.push("-filter_complex", graph + ";" + inputs + "concat=n=" + files.length + ":v=0:a=1[outa]", "-map", "[outa]", "-c:a", "libmp3lame", "-q:a", "2", outputPath);
+  await run("ffmpeg", args, { timeoutMs: 10 * 60 * 1000 });
   if (!(await stat(outputPath)).size) throw new Error("Joined MP3 audio is empty.");
 }
 
@@ -1147,14 +1158,14 @@ app.post("/api/tts", async (req, res) => {
         if (!cue) throw new Error("Speaker mapping ဖွင့်ထားပါက စာကြောင်းတိုင်းကို ဇာတ်ကောင်နာမည်: စာသား ပုံစံဖြင့် ရေးပါ။");
         const selectedVoice = speakerVoiceMap[cue.speaker];
         if (!selectedVoice) throw new Error("ဇာတ်ကောင် " + cue.speaker + " အတွက် Thiha သို့မဟုတ် Nilar အသံ သတ်မှတ်ပေးပါ။");
-        return splitTtsText(cue.text, 4500).map(part => ({ text: part, voice: selectedVoice, speaker: cue.speaker }));
+        return splitTtsText(cue.text, 900).map(part => ({ text: part, voice: selectedVoice, speaker: cue.speaker }));
       });
       if (!speakerUnits.length) throw new Error("Speaker အလိုက် အသံထုတ်ရန် စာကြောင်းများ ထည့်ပါ။");
     } catch (error) {
       return res.status(400).json({ error: error.message || "Invalid speaker-labelled narration." });
     }
   }
-  const chunks = hasSpeakerVoices ? speakerUnits : splitTtsText(text, isElevenLabsVoice || isGeminiVoice ? 1800 : 4500).map(part => ({ text: part, voice }));
+  const chunks = hasSpeakerVoices ? speakerUnits : splitTtsText(text, 900).map(part => ({ text: part, voice }));
   const filename = randomUUID() + ".mp3";
   const outputPath = path.join(OUTPUT_DIR, filename);
   const workDir = path.join(OUTPUT_DIR, randomUUID());
@@ -1233,6 +1244,13 @@ app.post("/api/tts", async (req, res) => {
       ffmpegArgs.push("-codec:a", "libmp3lame", "-q:a", "2", outputPath);
       await run("ffmpeg", ffmpegArgs, { timeoutMs: 10 * 60 * 1000 });
       if (!(await stat(outputPath)).size) throw new Error("Adjusted narration audio is empty.");
+      const generatedDuration = Number(await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", outputPath]));
+      const textLength = Array.from(text).length;
+      const minimumExpectedDuration = Math.max(2, textLength * 0.008);
+      console.info("[tts] Verified generated narration duration", job.id, "characters", textLength, "seconds", generatedDuration.toFixed(3), "minimum", minimumExpectedDuration.toFixed(3));
+      if (!Number.isFinite(generatedDuration) || generatedDuration < minimumExpectedDuration) {
+        throw new Error("Thiha အသံဖိုင် အပြည့်မထွက်ပါ။ ဇာတ်ညွှန်း " + textLength + " လုံးအတွက် အသံ " + (Number.isFinite(generatedDuration) ? generatedDuration.toFixed(1) : "မသိရ") + " စက္ကန့်သာ ရရှိပါတယ်။ အသံထုတ်လုပ်မှုကို အပိုင်းငယ်များခွဲပြီး ပြန်စမ်းပါ။");
+      }
 
       await updateTtsJob({ stage: "saving", progress: 97 });
       const info = await stat(outputPath);
@@ -1308,7 +1326,8 @@ app.post("/api/upload", (req, res) => {
     if (!req.file) return res.status(400).json({ error: "Choose a video file first." });
     try {
       const metadata = await probe(req.file.path);
-      if (metadata.duration > 10 * 60) {
+      // Allow a small FFprobe/container rounding margin so a nominal 10:00 video is not rejected.
+      if (metadata.duration > 10 * 60 + 5) {
         await unlink(req.file.path).catch(() => {});
         return res.status(413).json({ error: "ဗီဒီယိုအရှည်သည် ၁၀ မိနစ်ထက် မကျော်ရပါ။" });
       }
@@ -1413,6 +1432,7 @@ app.post("/api/videos/:videoId/asr", async (req, res) => {
 });
 
 
+// AI semantic scene matching has been removed; regular full-video export remains available.
 app.post("/api/videos/:videoId/speaker-detection", async (req, res) => {
   const video = videos.get(req.params.videoId);
   if (!video) return res.status(404).json({ error: "Uploaded video not found." });
@@ -1567,7 +1587,11 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     ? req.body.segments
     : [{ start: 0, end: video.duration }];
   const suppliedCues = req.body?.subtitles;
-  const autoSceneSync = req.body?.autoSceneSync === true;
+  // Keep per-cue video retiming enabled by default. A single global stretch
+  // can match the first and last frame while drifting between narration lines.
+  // Allow an explicit false only for diagnostics/legacy comparison.
+  const autoSceneSync = req.body?.autoSceneSync !== false;
+  const requestedSemanticAssignments = []; // Semantic Scene Matching is disabled.
   const precisionAudioSync = req.body?.precisionAudioSync === true;
   const voiceTone = typeof req.body?.voiceTone === "string" ? req.body.voiceTone : "neutral";
   let speakerVoiceMap = {};
@@ -1589,9 +1613,29 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       })).filter(item => Number.isInteger(item.cueIndex) && item.cueIndex >= 0 && item.voice && item.confidence >= 0.75)
     : [];
   const audioAssetIds = Array.isArray(req.body?.audioAssetIds) ? req.body.audioAssetIds.slice(0, 10) : [];
-  const audioAssets = audioAssetIds.map(id => recapAssets.get(id));
+  const uploadedAudioAssets = audioAssetIds.map(id => recapAssets.get(id));
+  const ttsJobId = typeof req.body?.ttsJobId === "string" ? req.body.ttsJobId.trim() : "";
+  let generatedTtsAsset = null;
+  if (ttsJobId) {
+    const ttsJob = jobs.get(ttsJobId);
+    const filename = ttsJob?.audio?.filename;
+    if (!ttsJob || ttsJob.type !== "tts" || ttsJob.status !== "completed" ||
+        typeof filename !== "string" || path.basename(filename) !== filename) {
+      return res.status(400).json({ error: "Generated Thiha audio job is missing or incomplete. Generate the full narration again." });
+    }
+    const generatedPath = path.join(OUTPUT_DIR, filename);
+    if (!existsSync(generatedPath)) {
+      return res.status(410).json({ error: "Generated Thiha audio is no longer available on this server. Generate it again before exporting." });
+    }
+    const generatedInfo = await stat(generatedPath);
+    if (!generatedInfo.size || (Number(ttsJob.audio.size) > 0 && generatedInfo.size !== Number(ttsJob.audio.size))) {
+      return res.status(422).json({ error: "Generated Thiha audio file is incomplete or damaged. Generate it again before exporting." });
+    }
+    generatedTtsAsset = { id: "tts-job-" + ttsJobId, kind: "audio", path: generatedPath, filename, serverGenerated: true };
+  }
+  const audioAssets = [...(generatedTtsAsset ? [generatedTtsAsset] : []), ...uploadedAudioAssets];
   const requestedAudioTracks = Array.isArray(req.body?.audioAssetTracks) ? req.body.audioAssetTracks.slice(0, 10) : [];
-  const audioTrackSettings = audioAssetIds.map((_, index) => {
+  const audioTrackSettings = audioAssets.map((_, index) => {
     const item = requestedAudioTracks[index] || {};
     const rawStart = item.startSeconds;
     const startSeconds = rawStart === null || rawStart === undefined || rawStart === "" ? null : Number(rawStart);
@@ -1635,7 +1679,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   const allowedRecapVoices = new Set(["my-MM-ThihaNeural", "my-MM-NilarNeural", "it-IT-GiuseppeMultilingualNeural", "gemini:charon"]);
   const allowedTones = new Set(["neutral", "happy", "sad", "angry", "fearful", "excited", "surprised", "serious", "deep", "calm", "whispering", "crying", "suspenseful", "mysterious", "confident", "sarcastic", "romantic", "disgusted", "urgent", "dramatic"]);
   if (!allowedTones.has(voiceTone)) return res.status(400).json({ error: "Unsupported Voice Tone." });
-  if (audioAssetIds.length > 10 || audioAssets.some(asset => !asset || asset.kind !== "audio")) return res.status(400).json({ error: "Narration audio upload expired or invalid. Upload the audio files again." });
+  if (audioAssets.length > 10 || uploadedAudioAssets.some(asset => !asset || asset.kind !== "audio") || (ttsJobId && !generatedTtsAsset)) return res.status(400).json({ error: "Narration audio upload expired or invalid. Upload or generate the audio files again." });
   if (audioTrackSettings.some(item => (item.startSeconds !== null && (!Number.isFinite(item.startSeconds) || item.startSeconds < 0 || item.startSeconds > 3600)) || !Number.isFinite(item.volume) || item.volume < 0 || item.volume > 2 || !["narration", "bgm", "sfx"].includes(item.kind))) return res.status(400).json({ error: "Audio track start time must be 0–3600 seconds and track volume 0–200%." });
   if (logoAssetId && (!logoAsset || logoAsset.kind !== "logo")) return res.status(400).json({ error: "Logo upload expired or invalid. Upload the logo again." });
   if (!allowedRecapVoices.has(voice) && !(isElevenLabsVoice && /^[A-Za-z0-9_-]{8,64}$/.test(elevenLabsVoiceId))) return res.status(400).json({ error: "Unsupported narration voice for recap export." });
@@ -1728,7 +1772,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   try { await saveJob(job); } catch (error) { return res.status(503).json({ error: error.message || "Could not save recap job." }); }
   res.status(202).json({ job: { id: jobId, status: job.status, totalClips: job.totalClips, progress: 0 } });
 
-  const tempFiles = [...audioAssets.map(asset => asset.path), ...(logoAsset ? [logoAsset.path] : [])];
+  const tempFiles = [...uploadedAudioAssets.filter(Boolean).map(asset => asset.path), ...(logoAsset ? [logoAsset.path] : [])];
   const outputFilename = jobId + "-recap.mp4";
   const outputPath = path.join(OUTPUT_DIR, outputFilename);
   const subtitlePath = path.join(OUTPUT_DIR, jobId + "-burmese.srt");
@@ -1776,6 +1820,8 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
         const effectiveVolume = volume * settings.volume;
         if (Math.abs(effectiveVolume - 1) > 0.001) trackFilters.push("volume=" + effectiveVolume.toFixed(2));
         trackFilters.push(...selectedToneFilters);
+        // Align uploaded narration tracks to audible speech using their PCM waveform.
+        trackFilters.push(...buildWaveformSyncFilters());
         await enqueueProcessing(() => run("ffmpeg", [
           "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", asset.path,
           "-vn", "-af", joinFilterChain(trackFilters), "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", preparedPath
@@ -1893,6 +1939,9 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
           cueAudioFilters.push(...selectedToneFilters);
           cueAudioFilters.push("loudnorm=I=-16:TP=-1.5:LRA=11", "alimiter=limit=0.95");
         }
+        // Apply waveform-based speech-boundary detection to every generated voice provider.
+        // Only leading/trailing low-energy padding is removed; pauses inside speech remain.
+        cueAudioFilters.push(...buildWaveformSyncFilters());
         const cueConvertArgs = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", cueRaw];
         if (cueAudioFilters.length) cueConvertArgs.push("-filter:a", joinFilterChain(cueAudioFilters));
         cueConvertArgs.push("-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", cueWav);
@@ -1950,9 +1999,9 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
         throw new Error("Background music must start before the end of the video or narration timeline.");
       }
     }
-    // Keep the output bounded by the video timeline. SFX/BGM are trimmed at
-    // the video endpoint and must not extend the MP4 after the picture ends.
-    let outputDuration = Math.max(totalDuration, narrationDuration);
+    // Export uses the complete source video; AI scene matching has been removed.
+    const semanticSceneAssignments = null;
+    let outputDuration = semanticSceneAssignments ? narrationDuration : Math.max(totalDuration, narrationDuration);
     if (outputDuration > 3600) throw new Error("Final video and audio timeline cannot exceed 60 minutes.");
     if (hasTimedSubtitleCues && narrationDuration > totalDuration + 0.05) {
       throw new Error("SRT အချိန်နဲ့ အသံဖိုင်အရှည်က ဗီဒီယိုအချိန်ထက် ကျော်နေပါတယ်။ SRT အချိန်ကို ပြန်ချိန်ပြီး Export လုပ်ပါ။");
@@ -1977,8 +2026,20 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     let perSceneVideoTimingFilter = null;
     let perSceneVideoOutputDuration = null;
     let perSceneSlowdownLimited = false;
-    if ((hasTimedSubtitleCues || autoSceneSync) && (!narrationAudioAssets.length || perCueAudioTracks) && sourceAudioVolume <= 0 &&
-        alignedSubtitles.length === subtitles.length) {
+    // The user reports picture leading the narration. Apply a small configurable
+    // picture delay after retiming; keep narration at its original timestamp.
+    const configuredLeadCompensationMs = process.env.RECAP_VIDEO_LEAD_COMPENSATION_MS;
+    const requestedLeadCompensationMs = configuredLeadCompensationMs == null || configuredLeadCompensationMs.trim() === ""
+      ? 0
+      : Number(configuredLeadCompensationMs);
+    const videoLeadCompensationSeconds = Math.max(0, Math.min(1.5,
+      (Number.isFinite(requestedLeadCompensationMs) ? requestedLeadCompensationMs : 0) / 1000));
+    // Build one video timing interval for every narration split. Each interval ends at the
+    // measured end of its corresponding audio cue; the source-video cut points are
+    // moved to those boundaries and each interval is independently sped up/slowed down.
+    // Keep this active even when original-video audio is mixed underneath narration.
+    if ((hasTimedSubtitleCues || autoSceneSync || alignedSubtitles.length === subtitles.length) &&
+        (!narrationAudioAssets.length || perCueAudioTracks) && alignedSubtitles.length === subtitles.length) {
       const timingPoints = [{ source: 0, target: 0 }];
       if (hasTimedSubtitleCues) {
         for (let index = 0; index < subtitles.length; index += 1) {
@@ -2033,8 +2094,11 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
           const mapped = "(" + from.target.toFixed(6) + "+(T-" + from.source.toFixed(6) + ")*" + slope.toFixed(8) + ")";
           expression = "if(lt(T," + to.source.toFixed(6) + ")," + mapped + "," + expression + ")";
         }
-        perSceneVideoTimingFilter = "setpts=PTS-STARTPTS,setpts='" + expression + "/TB'";
-        perSceneVideoOutputDuration = points[points.length - 1].target;
+        perSceneVideoTimingFilter = "setpts=PTS-STARTPTS,setpts='" + expression + "/TB'" +
+          (videoLeadCompensationSeconds > 0
+            ? ",tpad=start_duration=" + videoLeadCompensationSeconds.toFixed(3) + ":start_mode=clone"
+            : "");
+        perSceneVideoOutputDuration = points[points.length - 1].target + videoLeadCompensationSeconds;
         console.info("[recap-export] Enabled per-scene video retiming from measured narration cue durations", jobId,
           "timing points", points.length, "scene cues", subtitles.length);
       } else {
@@ -2043,7 +2107,8 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     }
     // Match the mux duration to the actual mapped video endpoint. Reject invalid
     // timing before encoding instead of leaving an audio-only tail in the MP4.
-    outputDuration = perSceneVideoOutputDuration ?? (totalDuration * videoStretchFactor);
+    outputDuration = semanticSceneAssignments ? narrationDuration : (perSceneVideoOutputDuration ??
+      (totalDuration * videoStretchFactor + videoLeadCompensationSeconds));
     assertAudioFitsVideo(outputDuration, narrationDuration);
     if (soundEffectEndSeconds > outputDuration + 0.12) {
       console.info("[recap-export] Sound effects will be trimmed at the video endpoint", jobId,
@@ -2059,23 +2124,9 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     const minimumVoiceCoverage = Number(process.env.RECAP_MIN_VOICE_COVERAGE) || 0.75;
     const voiceCoverage = narrationDuration / totalDuration;
     console.info("[recap-export] Thiha narration coverage", jobId, "voice seconds", narrationDuration.toFixed(3), "timeline seconds", totalDuration.toFixed(3), "coverage", (voiceCoverage * 100).toFixed(1) + "%", "minimum", (minimumVoiceCoverage * 100).toFixed(1) + "%");
-    if (!narrationAudioAssets.length && voiceCoverage < minimumVoiceCoverage) {
+    if (voiceCoverage < minimumVoiceCoverage) {
       throw new Error("Thiha အသံက ဗီဒီယိုအချိန်ရဲ့ " + (voiceCoverage * 100).toFixed(1) + "% ပဲရှိပါတယ်။ ဇာတ်ညွှန်းအပြည့်မပါသေးနိုင်လို့ Export ကို ရပ်ထားပါတယ်။ ၅၉ စက္ကန့်ဗီဒီယိုအတွက် စာကြောင်း ၂ ကြောင်းလို စာသားတိုနဲ့ မထုတ်ပါနဲ့။ ဇာတ်ကြောင်းအပြည့်အစုံကို ထည့်ပြီး ပြန် Export လုပ်ပါ။");
     }
-
-    const stamp = value => {
-      const safe = Math.max(0, Math.floor(value));
-      const hours = Math.floor(safe / 3600000).toString().padStart(2, "0");
-      const minutes = Math.floor((safe % 3600000) / 60000).toString().padStart(2, "0");
-      const seconds = Math.floor((safe % 60000) / 1000).toString().padStart(2, "0");
-      const millis = (safe % 1000).toString().padStart(3, "0");
-      return hours + ":" + minutes + ":" + seconds + "," + millis;
-    };
-    const srt = alignedSubtitles.map((cue, index) =>
-      (index + 1) + "\n" + stamp(cue.startMs) + " --> " + stamp(cue.endMs) + "\n" + normalizeBurmeseSubtitleText(cue.text)
-    ).join("\n\n") + "\n";
-    await writeFile(subtitlePath, "\uFEFF" + srt, "utf8");
-    tempFiles.push(subtitlePath);
 
     if (!narrationAudioAssets.length) {
       await writeFile(narrationConcatPath, audioCuePaths.map(file => "file '" + file.replace(/'/g, "'\\''") + "'").join("\n") + "\n", "utf8");
@@ -2103,76 +2154,37 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     const escapedSubtitleAssPath = subtitleAssPath.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
     const outputWidth = aspectRatio === "9:16" ? outputSize : aspectRatio === "16:9" ? Math.round(outputSize * 16 / 9) : outputSize;
     const outputHeight = aspectRatio === "9:16" ? Math.round(outputSize * 16 / 9) : aspectRatio === "16:9" ? outputSize : outputSize;
-    const assTime = value => {
-      const centiseconds = Math.max(0, Math.floor(Number(value || 0) / 10));
-      const hours = Math.floor(centiseconds / 360000).toString();
-      const minutes = Math.floor((centiseconds % 360000) / 6000).toString().padStart(2, "0");
-      const seconds = Math.floor((centiseconds % 6000) / 100).toString().padStart(2, "0");
-      const fraction = (centiseconds % 100).toString().padStart(2, "0");
-      return hours + ":" + minutes + ":" + seconds + "." + fraction;
+    // Preserve source frame rate when it is already 30 FPS or lower.
+    // Only cap high-frame-rate footage to 30 FPS to avoid unnecessary frame conversion.
+    const sourceFrameRateProbe = await run("ffprobe", [
+      "-v", "error", "-select_streams", "v:0",
+      "-show_entries", "stream=avg_frame_rate,r_frame_rate",
+      "-of", "json", joinedPath
+    ]);
+    const sourceVideoStream = (JSON.parse(sourceFrameRateProbe).streams || [])[0] || {};
+    const parseFrameRate = value => {
+      const parts = String(value || "").split("/");
+      if (parts.length !== 2) return Number(value);
+      const numerator = Number(parts[0]);
+      const denominator = Number(parts[1]);
+      return denominator > 0 ? numerator / denominator : 0;
     };
-    const escapeAssText = value => normalizeBurmeseSubtitleText(value).replace(/\\/g, "\\\\").replace(/{/g, "\\{").replace(/}/g, "\\}").replace(/\r?\n/g, "\\N");
-    const assFontSize = Math.max(12, Math.round(subtitleFontSize * outputWidth / subtitlePreviewWidth));
-    const subtitleCenterY = Math.round(outputHeight * (1 - subtitlePosition / 100));
-    const horizontalMargin = Math.round(outputWidth * 0.05);
-    const verticalMargin = Math.round(outputHeight * 0.04);
-    const graphemeSegmenter = new Intl.Segmenter("my", { granularity: "grapheme" });
-    const maxCaptionGraphemes = Math.max(10, Math.floor((outputWidth * 0.90) / (assFontSize * 0.96)));
-    const wrapMyanmarSubtitleText = value => {
-      const paragraphs = String(value || "").normalize("NFC").replace(/\r/g, "").split("\n");
-      return paragraphs.map(paragraph => {
-        const graphemes = Array.from(graphemeSegmenter.segment(paragraph), part => part.segment);
-        const lines = [];
-        let line = [];
-        for (const grapheme of graphemes) {
-          if (line.length >= maxCaptionGraphemes && !/^\s+$/u.test(grapheme)) {
-            let breakAt = -1;
-            for (let index = line.length - 1; index >= 0; index -= 1) {
-              if (/^\s+$/u.test(line[index])) { breakAt = index; break; }
-            }
-            if (breakAt > 0) {
-              lines.push(line.slice(0, breakAt).join("").trimEnd());
-              line = line.slice(breakAt + 1);
-            } else {
-              lines.push(line.join(""));
-              line = [];
-            }
-          }
-          line.push(grapheme);
-        }
-        if (line.length) lines.push(line.join(""));
-        return lines.join("\n");
-      }).join("\n");
-    };
-    const assHeader = [
-      "[Script Info]", "ScriptType: v4.00+", "PlayResX: " + outputWidth, "PlayResY: " + outputHeight,
-      "WrapStyle: 0", "ScaledBorderAndShadow: yes", "", "[V4+ Styles]",
-      "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-      "Style: Default," + subtitleFont + "," + assFontSize + ",&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,5," + horizontalMargin + "," + horizontalMargin + ",0,1",
-      "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
-    ].join("\n");
-    const assEvents = alignedSubtitles.map(cue => {
-      const wrappedText = wrapMyanmarSubtitleText(cue.text);
-      const lineCount = Math.max(1, wrappedText.split("\n").length);
-      const cueFontSize = Math.max(12, Math.min(assFontSize, Math.floor((outputHeight * 0.28) / (lineCount * 1.45))));
-      const cueHeight = cueFontSize * 1.45 * lineCount;
-      const minCenterY = verticalMargin + cueHeight / 2;
-      const maxCenterY = outputHeight - verticalMargin - cueHeight / 2;
-      const cueCenterY = minCenterY <= maxCenterY
-        ? Math.max(minCenterY, Math.min(maxCenterY, subtitleCenterY))
-        : outputHeight / 2;
-      return "Dialogue: 0," + assTime(cue.startMs) + "," + assTime(cue.endMs) +
-        ",Default,," + horizontalMargin + "," + horizontalMargin + ",0,,{\\an5\\fs" + cueFontSize +
-        "\\pos(" + Math.round(outputWidth / 2) + "," + Math.round(cueCenterY) + ")}" + escapeAssText(wrappedText);
-    }).join("\n");
-    await writeFile(subtitleAssPath, assHeader + "\n" + assEvents + "\n", "utf8");
-    tempFiles.push(subtitleAssPath);
-    const subtitleFilter = "subtitles=filename='" + escapedSubtitleAssPath + "':charenc=UTF-8";
+    const sourceFrameRate = parseFrameRate(sourceVideoStream.avg_frame_rate) ||
+      parseFrameRate(sourceVideoStream.r_frame_rate);
+    const frameRateFilters = sourceFrameRate > 30.05 ? ["fps=30"] : [];
+    console.info("[recap-export] Source frame rate", jobId,
+      Number.isFinite(sourceFrameRate) && sourceFrameRate > 0 ? sourceFrameRate.toFixed(3) : "unknown",
+      "fps; conversion", frameRateFilters.length ? "capped at 30" : "preserved");
     const baseVideoFilters = [
-      "scale=" + outputWidth + ":" + outputHeight + ":force_original_aspect_ratio=increase",
+      "scale=" + outputWidth + ":" + outputHeight + ":force_original_aspect_ratio=increase:flags=fast_bilinear",
       "crop=" + outputWidth + ":" + outputHeight,
-      "fps=30",
-      ...(perSceneVideoTimingFilter ? [perSceneVideoTimingFilter] : ["setpts=PTS*" + videoStretchFactor.toFixed(8)])
+      ...frameRateFilters,
+      ...(!semanticSceneAssignments ? (perSceneVideoTimingFilter
+        ? [perSceneVideoTimingFilter]
+        : ["setpts=(PTS-STARTPTS)*" + videoStretchFactor.toFixed(8) +
+          (videoLeadCompensationSeconds > 0
+            ? ",tpad=start_duration=" + videoLeadCompensationSeconds.toFixed(3) + ":start_mode=clone"
+            : "")]) : [])
     ];
     const safeWatermark = watermark.replace(/\\/g, "\\\\").replace(/:/g, "\\:").replace(/'/g, "\\'").replace(/%/g, "\\%").replace(/,/g, "\\,");
     const watermarkYExpression = "h-text_h-h*" + (watermarkY / 100).toFixed(3);
@@ -2180,8 +2192,9 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     if (watermark) designVideoFilters.push("drawtext=text='" + safeWatermark + "':fontsize=" + watermarkSize + ":fontcolor=white:borderw=2:bordercolor=black@0.65:x=(w-text_w)*" + (watermarkX / 100).toFixed(3) + ":y=" + watermarkYExpression);
     const baseVideoFilter = joinFilterChain(baseVideoFilters);
     const overlayDesign = joinFilterChain(designVideoFilters);
-    console.info("[recap-export] Muxing full narration with blur masks and subtitles", jobId, "duration", narrationDuration, "masks", blurMasks.length, "subtitle mode", subtitleEnabled ? subtitleSizeLevel : "OFF");
-    const finalArgs = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-filter_complex_threads", "0", "-threads", "0", "-i", joinedPath, "-i", narrationPath];
+    console.info("[recap-export] Using parallel FFmpeg threads and fast bilinear scaling", jobId, "filterThreads", 2, "encoderThreads", 2);
+    console.info("[recap-export] Muxing full narration with blur masks (subtitle rendering disabled)", jobId, "duration", narrationDuration, "masks", blurMasks.length);
+    const finalArgs = ["-hide_banner", "-loglevel", "warning", "-nostdin", "-y", "-progress", "pipe:1", "-stats_period", "5", "-nostats", "-filter_threads", "2", "-filter_complex_threads", "2", "-threads", "2", "-i", joinedPath, "-i", narrationPath];
     if (logoAsset) finalArgs.push("-i", logoAsset.path);
     let nextAudioInputIndex = logoAsset ? 3 : 2;
     const extraAudioTracks = audioAssets.map((asset, index) => ({ asset, settings: audioTrackSettings[index], assetIndex: index }))
@@ -2192,9 +2205,32 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
         return { ...item, inputIndex: nextAudioInputIndex++ };
       });
     const filterParts = [];
-    let currentLabel = "0:v";
+    let semanticBaseLabel = null;
+    if (semanticSceneAssignments) {
+      const clipLabels = [];
+      semanticSceneAssignments.forEach((assignment, index) => {
+        const cue = alignedSubtitles[index];
+        const sourceDuration = assignment.scene.endSeconds - assignment.scene.startSeconds;
+        const targetDuration = (cue.endMs - cue.startMs) / 1000;
+        if (sourceDuration <= 0 || targetDuration <= 0) throw new Error("AI Scene Sync တွင် မမှန်ကန်သော Clip ကြာချိန် တွေ့ရှိပါတယ်။");
+        const label = "semanticclip" + index;
+        const clipFilters = [
+          "trim=start=" + assignment.scene.startSeconds.toFixed(3) + ":end=" + assignment.scene.endSeconds.toFixed(3),
+          "setpts=PTS-STARTPTS",
+          "setpts=PTS*" + (targetDuration / sourceDuration).toFixed(8),
+          "scale=" + outputWidth + ":" + outputHeight + ":force_original_aspect_ratio=increase:flags=fast_bilinear",
+          "crop=" + outputWidth + ":" + outputHeight,
+          ...frameRateFilters
+        ];
+        filterParts.push("[0:v]" + joinFilterChain(clipFilters) + "[" + label + "]");
+        clipLabels.push("[" + label + "]");
+      });
+      filterParts.push(clipLabels.join("") + "concat=n=" + clipLabels.length + ":v=1:a=0[semanticbase]");
+      semanticBaseLabel = "semanticbase";
+    }
+    let currentLabel = semanticBaseLabel || "0:v";
     if (blurMasks.length) {
-      filterParts.push("[0:v]" + baseVideoFilter + "[maskbase0]");
+      filterParts.push("[" + currentLabel + "]" + (semanticBaseLabel ? "null" : baseVideoFilter) + "[maskbase0]");
       currentLabel = "maskbase0";
       blurMasks.forEach((mask, index) => {
         // Keep crop geometry even so FFmpeg's yuv420p chroma planes can crop every mask safely.
@@ -2208,16 +2244,13 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
         filterParts.push("[maskmain" + index + "][maskblur" + index + "]overlay=" + x + ":" + y + "[" + nextLabel + "]");
         currentLabel = nextLabel;
       });
-      filterParts.push("[" + currentLabel + "]" + (overlayDesign || "null") + "[subbed]");
-    } else filterParts.push("[0:v]" + joinFilterChain([baseVideoFilter, overlayDesign || "null"]) + "[subbed]");
-    // Keep subtitles as the final visual layer so blur masks and logos can never
-    // obscure Burmese captions, even when their preview rectangles overlap.
+      filterParts.push("[" + currentLabel + "]" + (overlayDesign || "null") + "[designed]");
+    } else filterParts.push("[" + currentLabel + "]" + joinFilterChain([...(semanticBaseLabel ? ["null"] : [baseVideoFilter]), overlayDesign || "null"]) + "[designed]");
+    // Subtitle rendering is intentionally disabled to reduce per-frame filter cost.
     if (logoAsset) {
       filterParts.push("[2:v]scale=" + Math.round(outputWidth * logoWidth / 100) + ":-1[logo]");
-      filterParts.push("[subbed][logo]overlay=x=W*" + (logoX / 100).toFixed(3) + ":y=H*" + (logoY / 100).toFixed(3) + ":format=auto[designed]");
-    } else filterParts.push("[subbed]null[designed]");
-    if (subtitleEnabled) filterParts.push("[designed]" + subtitleFilter + "[vout]");
-    else filterParts.push("[designed]null[vout]");
+      filterParts.push("[designed][logo]overlay=x=W*" + (logoX / 100).toFixed(3) + ":y=H*" + (logoY / 100).toFixed(3) + ":format=auto[vout]");
+    } else filterParts.push("[designed]null[vout]");
     const sourceAudioProbe = await run("ffprobe", [
       "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=index", "-of", "json", joinedPath
     ]);
@@ -2263,11 +2296,42 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     console.info("[recap-export] Validated FFmpeg filter graph", jobId, "filters", filterParts.length, "hasEmptyComponent", false);
     finalArgs.push("-filter_complex", finalFilterGraph, "-map", "[vout]", "-map", "[aout]");
     finalArgs.push(
-      "-c:v", "libx264", "-preset", "ultrafast", "-threads", "0", "-crf", "23", "-pix_fmt", "yuv420p",
+      "-c:v", "libx264", "-preset", "ultrafast", "-threads:v", "2", "-crf", "23", "-pix_fmt", "yuv420p",
       "-c:a", "aac", "-b:a", "160k", "-t", String(outputDuration),
       "-movflags", "+faststart", outputPath
     );
-    await enqueueProcessing(() => run("ffmpeg", finalArgs));
+    // Render's free CPU instances can take longer than ten minutes on full-length
+    // videos with blur masks and subtitle compositing. Scale the safety timeout
+    // with the output duration, while keeping a firm upper bound.
+    // A full 10-minute source can take substantially longer than its runtime
+    // on a low-CPU instance when subtitles and blur masks are composited.
+    // Allow up to one hour for the final encode, scaled to the output duration.
+    const finalEncodeTimeoutMs = Math.max(
+      30 * 60 * 1000,
+      Math.min(60 * 60 * 1000, Math.ceil(outputDuration * 6000))
+    );
+    let lastEncodeProgressPersistAt = 0;
+    let encodeProgressSave = Promise.resolve();
+    await enqueueProcessing(() => run("ffmpeg", finalArgs, {
+      timeoutMs: finalEncodeTimeoutMs,
+      onProgress: progress => {
+        const encodedMicros = Number(progress.out_time_us ?? progress.out_time_ms);
+        if (!Number.isFinite(encodedMicros) || outputDuration <= 0) return;
+        const encodedSeconds = encodedMicros / 1000000;
+        const nextProgress = Math.min(98, 82 + Math.floor((encodedSeconds / outputDuration) * 16));
+        if (nextProgress <= job.progress) return;
+        job.progress = nextProgress;
+        const now = Date.now();
+        if (now - lastEncodeProgressPersistAt >= 5000 || progress.progress === "end") {
+          lastEncodeProgressPersistAt = now;
+          console.info("[recap-export] FFmpeg encode progress", jobId, nextProgress + "%", encodedSeconds.toFixed(1), "/", outputDuration.toFixed(1), "seconds");
+          encodeProgressSave = encodeProgressSave.then(() => updateJob(job)).catch(error => {
+            console.warn("[recap-export] Could not persist FFmpeg progress", jobId, error.message || error);
+          });
+        }
+      }
+    }));
+    await encodeProgressSave;
     const syncProbe = await run("ffprobe", [
       "-v", "error", "-show_entries", "stream=codec_type,start_time,duration",
       "-of", "json", outputPath
@@ -2303,18 +2367,8 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     const info = await stat(outputPath);
     if (!info.size) throw new Error("FFmpeg produced an empty final MP4.");
     await persistGeneratedAsset(outputFilename, "generated-clips", "video/mp4");
-    const subtitleFilename = path.basename(subtitlePath);
-    const subtitleInfo = await stat(subtitlePath);
-    await persistGeneratedAsset(subtitleFilename, "generated-clips", "application/x-subrip");
-    if (!hasRemoteCatalog) {
-      const subtitleTempIndex = tempFiles.indexOf(subtitlePath);
-      if (subtitleTempIndex >= 0) tempFiles.splice(subtitleTempIndex, 1);
-    }
-    job.subtitleFile = { filename: subtitleFilename, url: "/media/" + subtitleFilename, size: subtitleInfo.size };
     job.clips = [{ index: 1, filename: outputFilename, duration: outputDuration, size: info.size, url: "/media/" + outputFilename }];
     job.audioDuration = narrationDuration;
-    job.subtitleCueCount = alignedSubtitles.length;
-    job.audioSubtitleTiming = "speech-aligned";
     job.completedClips = job.totalClips; job.progress = 100; job.status = "completed"; job.completedAt = Date.now();
     await updateJob(job);
   } catch (error) {
@@ -2322,12 +2376,11 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     job.status = "failed"; job.error = error.message || "Final recap export failed."; job.failedAt = Date.now();
     await unlink(outputPath).catch(() => {});
     await deleteGeneratedAsset(outputFilename, "generated-clips").catch(cleanupError => console.error("Recap export cleanup failed:", cleanupError.message || cleanupError));
-    await deleteGeneratedAsset(path.basename(subtitlePath), "generated-clips").catch(cleanupError => console.error("Recap SRT cleanup failed:", cleanupError.message || cleanupError));
     job.clips = []; job.subtitleFile = null; job.progress = 0;
     await updateJob(job).catch(saveError => console.error("Could not persist failed recap job:", saveError.message || saveError));
   } finally {
     await Promise.all(tempFiles.map(file => unlink(file).catch(() => {})));
-    for (const asset of audioAssets) recapAssets.delete(asset.id);
+    for (const asset of uploadedAudioAssets) if (asset) recapAssets.delete(asset.id);
     if (logoAsset) recapAssets.delete(logoAsset.id);
   }
 });
@@ -2433,6 +2486,10 @@ app.get("/source/:storedName", async (req, res) => {
     return res.status(503).json({ error: error.message || "Source video could not be restored from storage." });
   }
 });
+// Never let an unknown API request fall through to the SPA HTML document.
+app.use("/api", (req, res) => {
+  res.status(404).json({ error: `API endpoint not found: ${req.method} ${req.originalUrl}` });
+});
 app.use(express.static(path.join(ROOT, "dist")));
 app.get("/{*splat}", (_req, res) => res.sendFile(path.join(ROOT, "dist", "index.html")));
 app.use((error, _req, res, _next) => {
@@ -2463,3 +2520,4 @@ void (async () => {
   startupReady = true;
   console.info("[startup] Cinema Vault is ready to serve API requests.");
 })();
+// Render test deploy refresh: cue-based narration sync.
