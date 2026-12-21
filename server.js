@@ -2483,3 +2483,4 @@ void (async () => {
   startupReady = true;
   console.info("[startup] Cinema Vault is ready to serve API requests.");
 })();
+// Render test deploy refresh: cue-based narration sync.
