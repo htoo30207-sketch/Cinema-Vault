@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { selectUniqueBestAssignments } from "./semanticSceneAnalysis.js";
+import { selectUniqueBestAssignments, splitGroqVisionParts } from "./semanticSceneAnalysis.js";
 
 test("finds a global unique assignment when top choices collide", () => {
   const rows = [
@@ -37,4 +37,15 @@ test("never assigns one source scene to multiple narration cues", () => {
     { cueIndex: 0, matches: [{ sceneIndex: 0, confidence: 0.9 }] },
     { cueIndex: 1, matches: [{ sceneIndex: 0, confidence: 0.8 }] }
   ], 2, 1), /Scene/);
+});
+
+test("splits Groq vision requests into groups of at most three images", () => {
+  const parts = [{ text: "Analyze the numbered frames." }];
+  for (let index = 1; index <= 7; index += 1) {
+    parts.push({ text: "Frame " + index });
+    parts.push({ inline_data: { mime_type: "image/jpeg", data: "frame-" + index } });
+  }
+  const groups = splitGroqVisionParts(parts, 3);
+  assert.deepEqual(groups.map(group => group.filter(part => part.type === "image_url").length), [3, 3, 1]);
+  assert.ok(groups.every(group => group[0].text === "Analyze the numbered frames."));
 });
