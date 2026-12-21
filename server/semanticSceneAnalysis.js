@@ -279,7 +279,7 @@ export async function analyzeNarrationSceneMatches(videoPath, narrationText, dur
         "Return exactly one entry for every cueIndex supplied. Return JSON only: { candidates: [{ cueIndex: integer, matches: [{ sceneIndex: integer, confidence: number, reason: string }] }] }.",
         "Narration cues: " + JSON.stringify(cueBatch.map((cue, localIndex) => ({ cueIndex: cueOffset + localIndex, text: cue.text }))),
         "Visual moments: " + allSceneEvidence
-      ].join("\\n");
+      ].join("\n");
       const response = await askGemini([{ text: matchPrompt }], apiKey, model);
       modelsUsed.add(response.model);
       const rows = Array.isArray(response.data.candidates) ? response.data.candidates : [];
