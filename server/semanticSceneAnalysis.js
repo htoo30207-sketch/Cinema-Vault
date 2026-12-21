@@ -45,7 +45,7 @@ async function askGemini(parts, apiKey, primaryModel) {
           headers: { "x-goog-api-key": apiKey, "Content-Type": "application/json" },
           body: JSON.stringify({
             contents: [{ role: "user", parts }],
-            generationConfig: { temperature: 0, responseMimeType: "application/json", maxOutputTokens: 4096 }
+            generationConfig: { temperature: 0, responseMimeType: "application/json", maxOutputTokens: 8192 }
           }),
           signal: AbortSignal.timeout(120000)
         });
@@ -260,26 +260,53 @@ export async function analyzeNarrationSceneMatches(videoPath, narrationText, dur
     if (usableScenes.length < cues.length) {
       throw new Error("Gemini က Scene " + usableScenes.length + " ခုကိုသာ အတည်ပြုနိုင်ပါတယ်။ မပြည့်စုံတဲ့မြင်ကွင်းနဲ့ Export မလုပ်ပါ။");
     }
-    const candidateRows = [];
-    const cueBatchSize = 20;
-    for (let cueOffset = 0; cueOffset < cues.length; cueOffset += cueBatchSize) {
-      const cueBatch = cues.slice(cueOffset, cueOffset + cueBatchSize);
+    const candidateRowsByCue = new Map();
+    const cueBatchSize = 4;
+    const allSceneEvidence = JSON.stringify(usableScenes.map((scene, sceneIndex) => ({
+      sceneIndex,
+      startSeconds: scene.startSeconds,
+      endSeconds: scene.endSeconds,
+      visibleEvidence: scene.description
+    })));
+    const requestCandidates = async (cueBatch, cueOffset) => {
       const matchPrompt = [
         "You are a strict visual-grounding judge for Burmese movie-recap narration and the SAME source movie.",
-        "For EACH narration cue, rank up to 6 candidate visual moments from the complete chronological scene list.",
-        "Match the actual visible event/action and its objects, not merely a shared character, location, mood, or genre.",
+        "For EVERY narration cue listed below, return one candidate object, even when no scene is a valid match. If uncertain, return matches: [].",
+        "Rank up to 6 candidate visual moments. Match the actual visible event/action and its objects, not merely a shared character, location, mood, or genre.",
         "A scene is valid only when its visible evidence directly supports the narrated event. Never infer off-screen actions, motives, dialogue, identities, or future events.",
         "Score each candidate from 0.00 to 1.00. Use >=0.70 only when visual evidence is strong; otherwise omit it.",
-        "Return alternatives independently for every cue. The application globally chooses the best one-to-one assignment across all cues. Source-video order is irrelevant: a later narration cue may match an earlier video shot and vice versa. Never add chronology or timestamp-order constraints.",
-        "Return JSON only: { candidates: [{ cueIndex: integer, matches: [{ sceneIndex: integer, confidence: number, reason: string }] }] }.",
-        "Narration cues (global cueIndex values): " + JSON.stringify(cueBatch.map((cue, localIndex) => ({ cueIndex: cueOffset + localIndex, text: cue.text }))),
-        "Chronological visual moments: " + JSON.stringify(usableScenes.map((scene, sceneIndex) => ({ sceneIndex, startSeconds: scene.startSeconds, endSeconds: scene.endSeconds, visibleEvidence: scene.description })))
-      ].join("\n");
-      const matchResponse = await askGemini([{ text: matchPrompt }], apiKey, model);
-      modelsUsed.add(matchResponse.model);
-      const rows = Array.isArray(matchResponse.data.candidates) ? matchResponse.data.candidates : [];
-      candidateRows.push(...rows);
+        "Source-video order is irrelevant. Choose by semantic relevance only; do not impose chronology.",
+        "Return exactly one entry for every cueIndex supplied. Return JSON only: { candidates: [{ cueIndex: integer, matches: [{ sceneIndex: integer, confidence: number, reason: string }] }] }.",
+        "Narration cues: " + JSON.stringify(cueBatch.map((cue, localIndex) => ({ cueIndex: cueOffset + localIndex, text: cue.text }))),
+        "Visual moments: " + allSceneEvidence
+      ].join("\\n");
+      const response = await askGemini([{ text: matchPrompt }], apiKey, model);
+      modelsUsed.add(response.model);
+      const rows = Array.isArray(response.data.candidates) ? response.data.candidates : [];
+      for (const row of rows) {
+        const cueIndex = Number(row.cueIndex);
+        if (Number.isInteger(cueIndex) && cueIndex >= cueOffset && cueIndex < cueOffset + cueBatch.length) {
+          candidateRowsByCue.set(cueIndex, { cueIndex, matches: Array.isArray(row.matches) ? row.matches : [] });
+        }
+      }
+    };
+
+    for (let cueOffset = 0; cueOffset < cues.length; cueOffset += cueBatchSize) {
+      await requestCandidates(cues.slice(cueOffset, cueOffset + cueBatchSize), cueOffset);
     }
+
+    // Retry missing/omitted cues individually instead of failing the whole
+    // narration because a multi-cue model response was truncated or incomplete.
+    for (let cueIndex = 0; cueIndex < cues.length; cueIndex += 1) {
+      const row = candidateRowsByCue.get(cueIndex);
+      if (!row || !row.matches.length) {
+        await requestCandidates([cues[cueIndex]], cueIndex);
+      }
+    }
+
+    const candidateRows = Array.from({ length: cues.length }, (_, cueIndex) =>
+      candidateRowsByCue.get(cueIndex) || { cueIndex, matches: [] }
+    );
     const selected = selectUniqueBestAssignments(candidateRows, cues.length, usableScenes.length);
     const normalized = selected.map((item, index) => ({
       cueIndex: index,
