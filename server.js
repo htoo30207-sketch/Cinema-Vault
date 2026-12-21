@@ -1606,9 +1606,29 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       })).filter(item => Number.isInteger(item.cueIndex) && item.cueIndex >= 0 && item.voice && item.confidence >= 0.75)
     : [];
   const audioAssetIds = Array.isArray(req.body?.audioAssetIds) ? req.body.audioAssetIds.slice(0, 10) : [];
-  const audioAssets = audioAssetIds.map(id => recapAssets.get(id));
+  const uploadedAudioAssets = audioAssetIds.map(id => recapAssets.get(id));
+  const ttsJobId = typeof req.body?.ttsJobId === "string" ? req.body.ttsJobId.trim() : "";
+  let generatedTtsAsset = null;
+  if (ttsJobId) {
+    const ttsJob = jobs.get(ttsJobId);
+    const filename = ttsJob?.audio?.filename;
+    if (!ttsJob || ttsJob.type !== "tts" || ttsJob.status !== "completed" ||
+        typeof filename !== "string" || path.basename(filename) !== filename) {
+      return res.status(400).json({ error: "Generated Thiha audio job is missing or incomplete. Generate the full narration again." });
+    }
+    const generatedPath = path.join(OUTPUT_DIR, filename);
+    if (!existsSync(generatedPath)) {
+      return res.status(410).json({ error: "Generated Thiha audio is no longer available on this server. Generate it again before exporting." });
+    }
+    const generatedInfo = await stat(generatedPath);
+    if (!generatedInfo.size || (Number(ttsJob.audio.size) > 0 && generatedInfo.size !== Number(ttsJob.audio.size))) {
+      return res.status(422).json({ error: "Generated Thiha audio file is incomplete or damaged. Generate it again before exporting." });
+    }
+    generatedTtsAsset = { id: "tts-job-" + ttsJobId, kind: "audio", path: generatedPath, filename, serverGenerated: true };
+  }
+  const audioAssets = [...(generatedTtsAsset ? [generatedTtsAsset] : []), ...uploadedAudioAssets];
   const requestedAudioTracks = Array.isArray(req.body?.audioAssetTracks) ? req.body.audioAssetTracks.slice(0, 10) : [];
-  const audioTrackSettings = audioAssetIds.map((_, index) => {
+  const audioTrackSettings = audioAssets.map((_, index) => {
     const item = requestedAudioTracks[index] || {};
     const rawStart = item.startSeconds;
     const startSeconds = rawStart === null || rawStart === undefined || rawStart === "" ? null : Number(rawStart);
@@ -1652,7 +1672,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   const allowedRecapVoices = new Set(["my-MM-ThihaNeural", "my-MM-NilarNeural", "it-IT-GiuseppeMultilingualNeural", "gemini:charon"]);
   const allowedTones = new Set(["neutral", "happy", "sad", "angry", "fearful", "excited", "surprised", "serious", "deep", "calm", "whispering", "crying", "suspenseful", "mysterious", "confident", "sarcastic", "romantic", "disgusted", "urgent", "dramatic"]);
   if (!allowedTones.has(voiceTone)) return res.status(400).json({ error: "Unsupported Voice Tone." });
-  if (audioAssetIds.length > 10 || audioAssets.some(asset => !asset || asset.kind !== "audio")) return res.status(400).json({ error: "Narration audio upload expired or invalid. Upload the audio files again." });
+  if (audioAssets.length > 10 || uploadedAudioAssets.some(asset => !asset || asset.kind !== "audio") || (ttsJobId && !generatedTtsAsset)) return res.status(400).json({ error: "Narration audio upload expired or invalid. Upload or generate the audio files again." });
   if (audioTrackSettings.some(item => (item.startSeconds !== null && (!Number.isFinite(item.startSeconds) || item.startSeconds < 0 || item.startSeconds > 3600)) || !Number.isFinite(item.volume) || item.volume < 0 || item.volume > 2 || !["narration", "bgm", "sfx"].includes(item.kind))) return res.status(400).json({ error: "Audio track start time must be 0–3600 seconds and track volume 0–200%." });
   if (logoAssetId && (!logoAsset || logoAsset.kind !== "logo")) return res.status(400).json({ error: "Logo upload expired or invalid. Upload the logo again." });
   if (!allowedRecapVoices.has(voice) && !(isElevenLabsVoice && /^[A-Za-z0-9_-]{8,64}$/.test(elevenLabsVoiceId))) return res.status(400).json({ error: "Unsupported narration voice for recap export." });
@@ -1745,7 +1765,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   try { await saveJob(job); } catch (error) { return res.status(503).json({ error: error.message || "Could not save recap job." }); }
   res.status(202).json({ job: { id: jobId, status: job.status, totalClips: job.totalClips, progress: 0 } });
 
-  const tempFiles = [...audioAssets.map(asset => asset.path), ...(logoAsset ? [logoAsset.path] : [])];
+  const tempFiles = [...uploadedAudioAssets.filter(Boolean).map(asset => asset.path), ...(logoAsset ? [logoAsset.path] : [])];
   const outputFilename = jobId + "-recap.mp4";
   const outputPath = path.join(OUTPUT_DIR, outputFilename);
   const subtitlePath = path.join(OUTPUT_DIR, jobId + "-burmese.srt");
@@ -2353,7 +2373,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     await updateJob(job).catch(saveError => console.error("Could not persist failed recap job:", saveError.message || saveError));
   } finally {
     await Promise.all(tempFiles.map(file => unlink(file).catch(() => {})));
-    for (const asset of audioAssets) recapAssets.delete(asset.id);
+    for (const asset of uploadedAudioAssets) if (asset) recapAssets.delete(asset.id);
     if (logoAsset) recapAssets.delete(logoAsset.id);
   }
 });
