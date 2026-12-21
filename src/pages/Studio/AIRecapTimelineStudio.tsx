@@ -86,7 +86,7 @@ export default function AIRecapTimelineStudio() {
   const [individualVoiceId, setIndividualVoiceId] = useState("IKne3meq5aSn9XLyUdCD");
   const [individualVoiceBusy, setIndividualVoiceBusy] = useState(false);
   const [individualVoiceMessage, setIndividualVoiceMessage] = useState("");
-  const [individualVoiceAudio, setIndividualVoiceAudio] = useState<File | null>(null);
+  const [individualVoiceJobId, setIndividualVoiceJobId] = useState("");
   const [individualVoiceAudioUrl, setIndividualVoiceAudioUrl] = useState("");
   const [speed, setSpeed] = useState(1);
   const [volume, setVolume] = useState(1);
@@ -147,14 +147,8 @@ export default function AIRecapTimelineStudio() {
   }, [logoFile]);
 
   useEffect(() => {
-    if (!individualVoiceAudio) { setIndividualVoiceAudioUrl(""); return; }
-    const url = URL.createObjectURL(individualVoiceAudio);
-    setIndividualVoiceAudioUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [individualVoiceAudio]);
-
-  useEffect(() => {
-    setIndividualVoiceAudio(null);
+    setIndividualVoiceJobId("");
+    setIndividualVoiceAudioUrl("");
     setIndividualVoiceMessage("");
   }, [narration, individualVoice, individualVoiceId, voiceTone, speed, volume]);
 
@@ -340,7 +334,8 @@ export default function AIRecapTimelineStudio() {
       return;
     }
     setIndividualVoiceBusy(true);
-    setIndividualVoiceAudio(null);
+    setIndividualVoiceJobId("");
+    setIndividualVoiceAudioUrl("");
     setIndividualVoiceMessage("ရွေးထားတဲ့ အသံတစ်မျိုးတည်းနဲ့ ဇာတ်ကြောင်းကို ထုတ်လုပ်နေပါတယ်…");
     try {
       const response = await fetch("/api/tts", {
@@ -363,13 +358,9 @@ export default function AIRecapTimelineStudio() {
         }
       }
       if (!audioUrl) throw new Error("အသံထုတ်လုပ်ချိန် ကျော်လွန်သွားပါတယ်။ ထပ်စမ်းကြည့်ပါ။");
-      const audioResponse = await fetch(audioUrl, { cache: "no-store" });
-      if (!audioResponse.ok) throw new Error("ထုတ်ပြီးသား အသံဖိုင်ကို ရယူမရပါ။");
-      const audioBlob = await audioResponse.blob();
-      if (!audioBlob.size) throw new Error("ထုတ်ပြီးသား အသံဖိုင် ဗလာဖြစ်နေပါတယ်။");
-      const audioFile = new File([audioBlob], "individual-voice-" + Date.now() + ".mp3", { type: "audio/mpeg" });
-      setIndividualVoiceAudio(audioFile);
-      setIndividualVoiceMessage("အသံထုတ်လုပ်မှု အောင်မြင်ပါပြီ။ အောက်က Audio ကို နားထောင်ပြီး MP4 Export လုပ်နိုင်ပါပြီ။");
+      setIndividualVoiceJobId(started.jobId);
+      setIndividualVoiceAudioUrl(audioUrl);
+      setIndividualVoiceMessage("အသံထုတ်လုပ်မှု အောင်မြင်ပါပြီ။ Server ပေါ်က အပြည့်အသံဖိုင်ကို MP4 Export မှာ တိုက်ရိုက်သုံးပါမယ်။");
     } catch (error) {
       setIndividualVoiceMessage(error instanceof Error ? error.message : "အသံထုတ်လုပ်မှု မအောင်မြင်ပါ။");
     } finally {
@@ -379,8 +370,8 @@ export default function AIRecapTimelineStudio() {
 
   async function exportProject() {
     if (!video) return;
-    const activeVoice = individualVoiceAudio ? individualVoice : voice;
-    const selectedElevenLabsId = individualVoiceAudio
+    const activeVoice = individualVoiceJobId ? individualVoice : voice;
+    const selectedElevenLabsId = individualVoiceJobId
       ? (individualVoice.startsWith("elevenlabs:") ? individualVoiceId : "")
       : voice === "elevenlabs:myvoice1" ? myVoice1Id : voice === "elevenlabs:myvoice2" ? myVoice2Id : voice === "elevenlabs:custom" ? customVoiceId : "";
     if (activeVoice.startsWith("elevenlabs:") && !/^[A-Za-z0-9_-]{8,64}$/.test(selectedElevenLabsId)) { setJobMessage("ရွေးထားသော ElevenLabs Voice အတွက် မှန်ကန်သည့် Voice ID ထည့်ပါ။"); return; }
@@ -388,17 +379,17 @@ export default function AIRecapTimelineStudio() {
     if (!generatedCues.length) { setJobMessage("စာကြောင်း ၂၀၀ အထိသာ Export လုပ်နိုင်ပါတယ်။"); return; }
     const speakerVoiceMap: Record<string, string> = {};
     const exportVoice = activeVoice === "auto:thiha-nilar" ? "my-MM-ThihaNeural" : activeVoice;
-    const exportAutoSpeakerSegments = individualVoiceAudio ? [] : autoSpeakerSegments;
-    const exportAutoSpeakerCueVoices = individualVoiceAudio ? [] : autoSpeakerCueVoices;
+    const exportAutoSpeakerSegments = individualVoiceJobId ? [] : autoSpeakerSegments;
+    const exportAutoSpeakerCueVoices = individualVoiceJobId ? [] : autoSpeakerCueVoices;
     // A freshly generated individual narration replaces older narration tracks;
     // keep only the user's BGM and SFX tracks alongside it.
-    const additionalAudioFiles = individualVoiceAudio
+    const additionalAudioFiles = individualVoiceJobId
       ? narrationAudioFiles.filter((_, index) => audioTrackSettings[index]?.kind !== "narration")
       : narrationAudioFiles;
-    const additionalAudioTrackSettings = individualVoiceAudio
+    const additionalAudioTrackSettings = individualVoiceJobId
       ? audioTrackSettings.filter(item => item.kind !== "narration")
       : audioTrackSettings;
-    if (individualVoiceAudio && additionalAudioFiles.length > 9) {
+    if (individualVoiceJobId && additionalAudioFiles.length > 9) {
       setJobMessage("Individual Voice အပါအဝင် Audio Track ၁၀ ခုထက် မပိုရပါ။");
       return;
     }
@@ -419,9 +410,9 @@ export default function AIRecapTimelineStudio() {
     try {
       let audioAssetIds: string[] = [];
       let logoAssetId: string | null = null;
-      if (additionalAudioFiles.length || logoFile || individualVoiceAudio) {
+      if (additionalAudioFiles.length || logoFile || individualVoiceJobId) {
         const assets = new FormData();
-        if (individualVoiceAudio) assets.append("narrationAudio", individualVoiceAudio);
+        
         additionalAudioFiles.forEach(item => assets.append("narrationAudio", item));
         if (logoFile) assets.append("logo", logoFile);
         const uploadResponse = await fetch("/api/recap-assets", { method: "POST", body: assets });
@@ -445,11 +436,11 @@ export default function AIRecapTimelineStudio() {
           subtitles: generatedCues.map(cue => ({ ...cue, startMs: exportAutoSpeakerSegments.length > 0 ? cue.startMs : 0, endMs: exportAutoSpeakerSegments.length > 0 ? cue.endMs : 0 })),
           voice: exportVoice, voiceId: selectedElevenLabsId, speakerVoiceMap,
           autoSpeakerSegments: exportAutoSpeakerSegments, autoSpeakerCueVoices: exportAutoSpeakerCueVoices.length ? exportAutoSpeakerCueVoices : null,
-          voiceTone: individualVoiceAudio ? "neutral" : voiceTone,
-          speed: individualVoiceAudio ? 1 : speed, volume: individualVoiceAudio ? 1 : volume,
+          voiceTone: individualVoiceJobId ? "neutral" : voiceTone,
+          speed: individualVoiceJobId ? 1 : speed, volume: individualVoiceJobId ? 1 : volume,
           sourceAudioVolume, audioAssetIds,
           audioAssetTracks: [
-            ...(individualVoiceAudio ? [{ startSeconds: null, volume: 1, kind: "narration" as const }] : []),
+            ...(individualVoiceJobId ? [{ startSeconds: null, volume: 1, kind: "narration" as const }] : []),
             ...additionalAudioTrackSettings.map(item => ({ startSeconds: item.startSeconds.trim() === "" ? null : Number(item.startSeconds), volume: item.volume, kind: item.kind }))
           ], logoAssetId,
           logoWidth, logoX, logoY, aspectRatio: aspect, outputSize: Number(resolution),
