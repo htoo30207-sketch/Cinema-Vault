@@ -89,7 +89,7 @@ async function askGemini(parts, apiKey, primaryModel) {
 }
 
 
-function selectUniqueBestAssignments(candidateRows, cueCount, sceneCount) {
+export function selectUniqueBestAssignments(candidateRows, cueCount, sceneCount) {
   if (!Array.isArray(candidateRows) || candidateRows.length !== cueCount) {
     throw new Error("AI က Narration စာကြောင်းအားလုံးအတွက် Scene candidate မပေးနိုင်ပါ။");
   }
