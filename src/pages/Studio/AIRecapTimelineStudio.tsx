@@ -524,7 +524,7 @@ export default function AIRecapTimelineStudio() {
         {individualVoiceAudioUrl && <div style={{ marginTop: 10 }}>
           <audio controls preload="metadata" src={individualVoiceAudioUrl} style={{ width: "100%" }}/>
           <small className="cv-tool-note">ဒီအသံကို MP4 Export မှာ အဓိက Narration အဖြစ်သုံးပါမယ်။ ရှိပြီးသား Narration Track တွေကို အစားထိုးပြီး BGM / SFX ကို ဆက်ထည့်ပါမယ်။</small>
-          <button type="button" style={{ ...button, marginTop: 8, background: "#555b6b" }} onClick={() => setIndividualVoiceAudio(null)}>Remove generated audio</button>
+          <button type="button" style={{ ...button, marginTop: 8, background: "#555b6b" }} onClick={() => { setIndividualVoiceJobId(""); setIndividualVoiceAudioUrl(""); setIndividualVoiceMessage(""); }}>Remove generated audio</button>
         </div>}
         <label className="cv-field-label">MP4 Export Voice / Dual Auto Speaker<select style={field} value={voice} onChange={e => setVoice(e.target.value)}><option value="my-MM-ThihaNeural">Thiha · Myanmar</option><option value="my-MM-NilarNeural">Nilar · Myanmar</option><option value="auto:thiha-nilar">Thiha + Nilar · Myanmar (Auto Speaker Dual Voice)</option><option value="it-IT-GiuseppeMultilingualNeural">Giuseppe · Multilingual</option><option value="gemini:charon">Gemini Charon</option><option value="elevenlabs:myvoice1">ElevenLabs · My Voice 1</option><option value="elevenlabs:myvoice2">ElevenLabs · My Voice 2</option><option value="elevenlabs:custom">ElevenLabs · Custom Voice ID</option></select></label>
         <div className="cv-field-label">Auto Speaker Detection · အသံအလိုအလျောက်ခွဲခြားခြင်း
