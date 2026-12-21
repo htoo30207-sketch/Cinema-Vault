@@ -34,7 +34,7 @@ function splitGroqVisionParts(parts, maxImages = 3) {
   let pendingText = "";
   for (const part of parts) {
     if (typeof part.text === "string") {
-      if (part.text !== baseText) pendingText += (pendingText ? "\\n" : "") + part.text;
+      if (part.text !== baseText) pendingText += (pendingText ? "\n" : "") + part.text;
       continue;
     }
     if (!part.inline_data?.data) continue;
@@ -53,7 +53,7 @@ function splitGroqVisionParts(parts, maxImages = 3) {
     imageCount += 1;
   }
   if (current.length) groups.push(current);
-  if (!groups.length) groups.push([{ type: "text", text: baseText || parts.map(part => part.text || "").join("\\n") }]);
+  if (!groups.length) groups.push([{ type: "text", text: baseText || parts.map(part => part.text || "").join("\n") }]);
   return groups;
 }
 
@@ -141,7 +141,7 @@ async function askGemini(parts, apiKey, primaryModel) {
 
   // Gemini quota/rate-limit and temporary service errors automatically fall
   // back to Groq Vision. Groq accepts at most three images per request.
-  if (retryableStatuses.has(Number(String(lastError?.message || "").match(/\\((\\d{3})\\)/)?.[1])) || lastError?.name === "TimeoutError" || lastError?.name === "TypeError") {
+  if (retryableStatuses.has(Number(String(lastError?.message || "").match(/\((\d{3})\)/)?.[1])) || lastError?.name === "TimeoutError" || lastError?.name === "TypeError") {
     console.warn("[semantic-scene-sync] Gemini unavailable; switching to Groq Vision.");
     try {
       return await askGroq(parts);
