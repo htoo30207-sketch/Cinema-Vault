@@ -1917,9 +1917,10 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
           cueAudioFilters.push("highpass=f=75", "lowpass=f=12000", "equalizer=f=2800:t=q:w=1:g=1.5", "acompressor=threshold=0.10:ratio=2:attack=15:release=180");
           cueAudioFilters.push(...selectedToneFilters);
           cueAudioFilters.push("loudnorm=I=-16:TP=-1.5:LRA=11", "alimiter=limit=0.95");
-          // Remove only leading/trailing low-energy padding; preserve pauses inside speech.
-          cueAudioFilters.push(...buildWaveformSyncFilters());
         }
+        // Apply waveform-based speech-boundary detection to every generated voice provider.
+        // Only leading/trailing low-energy padding is removed; pauses inside speech remain.
+        cueAudioFilters.push(...buildWaveformSyncFilters());
         const cueConvertArgs = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", cueRaw];
         if (cueAudioFilters.length) cueConvertArgs.push("-filter:a", joinFilterChain(cueAudioFilters));
         cueConvertArgs.push("-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", cueWav);
