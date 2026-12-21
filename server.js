@@ -1620,6 +1620,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   const sourceAudioVolume = 0;
   const aspectRatio = ["9:16", "16:9", "1:1"].includes(req.body?.aspectRatio) ? req.body.aspectRatio : "9:16";
   const outputSize = Number(req.body?.outputSize ?? 720);
+  const frameRate = [24, 30].includes(Number(req.body?.frameRate)) ? Number(req.body.frameRate) : 30;
   const subtitleSizeLevel = req.body?.subtitleSizeLevel === "2L" ? "2L" : "1L";
   const subtitleFont = getSubtitleFontFamily(req.body?.subtitleFont);
   const subtitleEnabled = req.body?.subtitleEnabled !== false;
@@ -1648,6 +1649,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
   if (!Number.isFinite(volume) || volume < 0.5 || volume > 1.5) return res.status(400).json({ error: "Voice Volume သည် 50% မှ 150% အတွင်း ဖြစ်ရပါမယ်။" });
   if (!Number.isFinite(sourceAudioVolume) || sourceAudioVolume < 0 || sourceAudioVolume > 1) return res.status(400).json({ error: "Original movie audio volume must be between 0% and 100%." });
   if (![720, 1080].includes(outputSize)) return res.status(400).json({ error: "Output Size သည် 720p သို့မဟုတ် 1080p ဖြစ်ရပါမယ်။" });
+  if (![24, 30].includes(frameRate)) return res.status(400).json({ error: "Frame Rate သည် 24 FPS သို့မဟုတ် 30 FPS ဖြစ်ရပါမယ်။" });
   const canonicalNarrationCues = splitNarrationIntoCues(narrationText);
   const suppliedCueList = Array.isArray(suppliedCues) ? suppliedCues : [];
   const suppliedTextMatches = suppliedCueList.length === canonicalNarrationCues.length &&
@@ -2169,10 +2171,10 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     tempFiles.push(subtitleAssPath);
     const subtitleFilter = "subtitles=filename='" + escapedSubtitleAssPath + "':charenc=UTF-8";
     const baseVideoFilters = [
+      ...(perSceneVideoTimingFilter ? [perSceneVideoTimingFilter] : ["setpts=PTS*" + videoStretchFactor.toFixed(8)]),
+      "fps=" + frameRate,
       "scale=" + outputWidth + ":" + outputHeight + ":force_original_aspect_ratio=increase",
-      "crop=" + outputWidth + ":" + outputHeight,
-      "fps=30",
-      ...(perSceneVideoTimingFilter ? [perSceneVideoTimingFilter] : ["setpts=PTS*" + videoStretchFactor.toFixed(8)])
+      "crop=" + outputWidth + ":" + outputHeight
     ];
     const safeWatermark = watermark.replace(/\\/g, "\\\\").replace(/:/g, "\\:").replace(/'/g, "\\'").replace(/%/g, "\\%").replace(/,/g, "\\,");
     const watermarkYExpression = "h-text_h-h*" + (watermarkY / 100).toFixed(3);
@@ -2180,7 +2182,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     if (watermark) designVideoFilters.push("drawtext=text='" + safeWatermark + "':fontsize=" + watermarkSize + ":fontcolor=white:borderw=2:bordercolor=black@0.65:x=(w-text_w)*" + (watermarkX / 100).toFixed(3) + ":y=" + watermarkYExpression);
     const baseVideoFilter = joinFilterChain(baseVideoFilters);
     const overlayDesign = joinFilterChain(designVideoFilters);
-    console.info("[recap-export] Muxing full narration with blur masks and subtitles", jobId, "duration", narrationDuration, "masks", blurMasks.length, "subtitle mode", subtitleEnabled ? subtitleSizeLevel : "OFF");
+    console.info("[recap-export] Muxing full narration with blur masks and subtitles", jobId, "duration", narrationDuration, "output", outputWidth + "x" + outputHeight, "fps", frameRate, "masks", blurMasks.length, "subtitle mode", subtitleEnabled ? subtitleSizeLevel : "OFF");
     const finalArgs = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-filter_complex_threads", "0", "-threads", "0", "-i", joinedPath, "-i", narrationPath];
     if (logoAsset) finalArgs.push("-i", logoAsset.path);
     let nextAudioInputIndex = logoAsset ? 3 : 2;
@@ -2267,7 +2269,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       "-c:a", "aac", "-b:a", "160k", "-t", String(outputDuration),
       "-movflags", "+faststart", outputPath
     );
-    await enqueueProcessing(() => run("ffmpeg", finalArgs));
+    await enqueueProcessing(() => run("ffmpeg", finalArgs, { timeoutMs: 15 * 60 * 1000 }));
     const syncProbe = await run("ffprobe", [
       "-v", "error", "-show_entries", "stream=codec_type,start_time,duration",
       "-of", "json", outputPath
