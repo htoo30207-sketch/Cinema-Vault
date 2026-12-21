@@ -26,21 +26,83 @@ function parseModelJson(value) {
   return JSON.parse(text.slice(start, end + 1));
 }
 
+function splitGroqVisionParts(parts, maxImages = 3) {
+  const baseText = parts.find(part => typeof part.text === "string")?.text || "";
+  const groups = [];
+  let current = [];
+  let imageCount = 0;
+  let pendingText = "";
+  for (const part of parts) {
+    if (typeof part.text === "string") {
+      if (part.text !== baseText) pendingText += (pendingText ? "\\n" : "") + part.text;
+      continue;
+    }
+    if (!part.inline_data?.data) continue;
+    if (imageCount >= maxImages) {
+      groups.push(current);
+      current = [];
+      imageCount = 0;
+    }
+    if (!imageCount) current.push({ type: "text", text: baseText });
+    if (pendingText) current.push({ type: "text", text: pendingText });
+    pendingText = "";
+    current.push({
+      type: "image_url",
+      image_url: { url: "data:" + (part.inline_data.mime_type || "image/jpeg") + ";base64," + part.inline_data.data }
+    });
+    imageCount += 1;
+  }
+  if (current.length) groups.push(current);
+  if (!groups.length) groups.push([{ type: "text", text: baseText || parts.map(part => part.text || "").join("\\n") }]);
+  return groups;
+}
+
+async function askGroq(parts) {
+  const apiKey = process.env.GROQ_API_KEY;
+  if (!apiKey) throw new Error("GROQ_API_KEY မရှိပါ။");
+  const model = process.env.GROQ_SCENE_MODEL || "qwen/qwen3.8-27b";
+  const groups = splitGroqVisionParts(parts, 3);
+  const merged = {};
+  for (const content of groups) {
+    const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model,
+        messages: [{ role: "user", content }],
+        temperature: 0,
+        response_format: { type: "json_object" },
+        max_tokens: 8192
+      }),
+      signal: AbortSignal.timeout(120000)
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error("Groq Scene Analysis (" + response.status + "): " + (payload?.error?.message || "Request failed."));
+    }
+    const raw = payload?.choices?.[0]?.message?.content || "";
+    const data = parseModelJson(raw);
+    for (const [key, value] of Object.entries(data)) {
+      if (Array.isArray(value)) merged[key] = [...(merged[key] || []), ...value];
+      else merged[key] = value;
+    }
+  }
+  console.info("[semantic-scene-sync] Scene analysis succeeded with Groq model", model);
+  return { data: merged, model: "Groq/" + model };
+}
+
 async function askGemini(parts, apiKey, primaryModel) {
-  const fallbackModel = process.env.GEMINI_SCENE_FALLBACK_MODEL || "gemini-3.5-flash-lite";
-  const models = [...new Set([primaryModel, fallbackModel].filter(Boolean))];
   const retryableStatuses = new Set([429, 500, 502, 503, 504]);
-  const maxAttemptsPerModel = 2;
+  const maxAttempts = 2;
   let lastError = null;
+  const model = primaryModel;
 
-  for (let modelIndex = 0; modelIndex < models.length; modelIndex += 1) {
-    const model = models[modelIndex];
-    const url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent";
-
-    for (let attempt = 1; attempt <= maxAttemptsPerModel; attempt += 1) {
-      let response;
-      try {
-        response = await fetch(url, {
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    let response;
+    try {
+      response = await fetch(
+        "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent",
+        {
           method: "POST",
           headers: { "x-goog-api-key": apiKey, "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -48,46 +110,47 @@ async function askGemini(parts, apiKey, primaryModel) {
             generationConfig: { temperature: 0, responseMimeType: "application/json", maxOutputTokens: 8192 }
           }),
           signal: AbortSignal.timeout(120000)
-        });
-      } catch (error) {
-        lastError = error;
-        if (attempt === maxAttemptsPerModel) break;
-        const delayMs = 1200 * attempt;
-        console.warn("[semantic-scene-sync] Gemini network error on", model, "- retrying", attempt, "of", maxAttemptsPerModel);
-        await new Promise(resolve => setTimeout(resolve, delayMs));
+        }
+      );
+    } catch (error) {
+      lastError = error;
+      if (attempt < maxAttempts) {
+        await new Promise(resolve => setTimeout(resolve, 1200 * attempt));
         continue;
       }
-
-      const payload = await response.json().catch(() => ({}));
-      if (response.ok) {
-        const raw = (payload?.candidates?.[0]?.content?.parts || []).map(part => part.text || "").join("");
-        console.info("[semantic-scene-sync] Scene analysis succeeded with model", model);
-        return { data: parseModelJson(raw), model };
-      }
-
-      const detail = payload?.error?.message || "Request failed.";
-      lastError = new Error("Gemini Scene Analysis (" + response.status + "): " + detail);
-      if (!retryableStatuses.has(response.status) || attempt === maxAttemptsPerModel) break;
-
-      const retryAfter = Number(response.headers.get("retry-after"));
-      const delayMs = Number.isFinite(retryAfter) && retryAfter > 0
-        ? Math.min(10000, retryAfter * 1000)
-        : 1200 * attempt;
-      console.warn("[semantic-scene-sync] Gemini returned", response.status, "for", model, "- retrying", attempt, "of", maxAttemptsPerModel);
-      await new Promise(resolve => setTimeout(resolve, delayMs));
+      break;
     }
 
-    if (modelIndex < models.length - 1 && (lastError instanceof Error)) {
-      console.warn("[semantic-scene-sync] Primary model", model, "unavailable; switching automatically to", models[modelIndex + 1]);
+    const payload = await response.json().catch(() => ({}));
+    if (response.ok) {
+      const raw = (payload?.candidates?.[0]?.content?.parts || []).map(part => part.text || "").join("");
+      console.info("[semantic-scene-sync] Scene analysis succeeded with Gemini model", model);
+      return { data: parseModelJson(raw), model: "Gemini/" + model };
     }
+
+    const detail = payload?.error?.message || "Request failed.";
+    lastError = new Error("Gemini Scene Analysis (" + response.status + "): " + detail);
+    if (!retryableStatuses.has(response.status) || attempt === maxAttempts) break;
+    const retryAfter = Number(response.headers.get("retry-after"));
+    const delayMs = Number.isFinite(retryAfter) && retryAfter > 0
+      ? Math.min(10000, retryAfter * 1000)
+      : 1200 * attempt;
+    console.warn("[semantic-scene-sync] Gemini returned", response.status, "- retrying", attempt, "of", maxAttempts);
+    await new Promise(resolve => setTimeout(resolve, delayMs));
   }
 
-  if (lastError?.message?.includes("(503)")) {
-    throw new Error("Gemini Scene Analysis (503): Primary နှင့် အစားထိုး Model နှစ်ခုလုံး မရနိုင်သေးပါ။ ခဏနားပြီး ထပ်စမ်းပါ။");
+  // Gemini quota/rate-limit and temporary service errors automatically fall
+  // back to Groq Vision. Groq accepts at most three images per request.
+  if (retryableStatuses.has(Number(String(lastError?.message || "").match(/\\((\\d{3})\\)/)?.[1])) || lastError?.name === "TimeoutError" || lastError?.name === "TypeError") {
+    console.warn("[semantic-scene-sync] Gemini unavailable; switching to Groq Vision.");
+    try {
+      return await askGroq(parts);
+    } catch (groqError) {
+      throw new Error((lastError?.message || "Gemini request failed.") + " | Groq fallback failed: " + groqError.message);
+    }
   }
-  throw lastError || new Error("Gemini Scene Analysis failed on all configured models.");
+  throw lastError || new Error("Gemini Scene Analysis failed.");
 }
-
 
 export function selectUniqueBestAssignments(candidateRows, cueCount, sceneCount) {
   if (!Array.isArray(candidateRows) || candidateRows.length !== cueCount) {
