@@ -1456,7 +1456,7 @@ app.post("/api/videos/:videoId/split", async (req, res) => {
         "-filter_threads", "0", "-threads", "0",
         "-ss", String(start), "-i", video.path, "-t", String(duration),
         "-map", "0:v:0?", "-map", "0:a:0?", "-sn",
-        " -c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-crf", "23",
+        "-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-crf", "23",
         "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
         outputPath
       ]));
