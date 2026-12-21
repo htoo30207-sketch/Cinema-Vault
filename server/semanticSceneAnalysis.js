@@ -331,7 +331,7 @@ export async function analyzeNarrationSceneMatches(videoPath, narrationText, dur
       endSeconds: scene.endSeconds,
       visibleEvidence: scene.description
     })));
-    const requestCandidates = async (cueBatch, cueOffset) => {
+    const requestCandidates = async (cueBatch, cueOffset, provider = "gemini") => {
       const matchPrompt = [
         "You are a strict visual-grounding judge for Burmese movie-recap narration and the SAME source movie.",
         "For EVERY narration cue listed below, return one candidate object, even when no scene is a valid match. If uncertain, return matches: [].",
@@ -343,13 +343,26 @@ export async function analyzeNarrationSceneMatches(videoPath, narrationText, dur
         "Narration cues: " + JSON.stringify(cueBatch.map((cue, localIndex) => ({ cueIndex: cueOffset + localIndex, text: cue.text }))),
         "Visual moments: " + allSceneEvidence
       ].join("\n");
-      const response = await askGemini([{ text: matchPrompt }], apiKey, model);
+      const response = provider === "groq"
+        ? await askGroq([{ text: matchPrompt }])
+        : await askGemini([{ text: matchPrompt }], apiKey, model);
       modelsUsed.add(response.model);
       const rows = Array.isArray(response.data.candidates) ? response.data.candidates : [];
       for (const row of rows) {
         const cueIndex = Number(row.cueIndex);
         if (Number.isInteger(cueIndex) && cueIndex >= cueOffset && cueIndex < cueOffset + cueBatch.length) {
-          candidateRowsByCue.set(cueIndex, { cueIndex, matches: Array.isArray(row.matches) ? row.matches : [] });
+          const incoming = Array.isArray(row.matches) ? row.matches : [];
+          const previous = candidateRowsByCue.get(cueIndex)?.matches || [];
+          const byScene = new Map();
+          for (const match of [...previous, ...incoming]) {
+            const sceneIndex = Number(match.sceneIndex);
+            const confidence = Number(match.confidence);
+            if (!Number.isInteger(sceneIndex) || sceneIndex < 0 || sceneIndex >= usableScenes.length) continue;
+            if (!Number.isFinite(confidence) || confidence < 0 || confidence > 1) continue;
+            const oldMatch = byScene.get(sceneIndex);
+            if (!oldMatch || confidence > Number(oldMatch.confidence)) byScene.set(sceneIndex, match);
+          }
+          candidateRowsByCue.set(cueIndex, { cueIndex, matches: [...byScene.values()] });
         }
       }
     };
@@ -381,6 +394,25 @@ export async function analyzeNarrationSceneMatches(videoPath, narrationText, dur
       console.warn("[semantic-scene-sync] Initial unique assignment incomplete; retrying each cue with expanded alternatives:", initialAssignmentError.message);
       for (let cueIndex = 0; cueIndex < cues.length; cueIndex += 1) {
         await requestCandidates([cues[cueIndex]], cueIndex);
+      }
+      candidateRows = Array.from({ length: cues.length }, (_, cueIndex) =>
+        candidateRowsByCue.get(cueIndex) || { cueIndex, matches: [] }
+      );
+      // A successful Gemini response can still omit visually relevant alternatives.
+      // Ask Groq to independently score only cues that still lack a grounded option,
+      // then MERGE (never replace) both providers' candidates before unique assignment.
+      const weakCueIndexes = candidateRows
+        .filter(row => !row.matches.some(match => Number(match.confidence) >= 0.55))
+        .map(row => row.cueIndex);
+      if (weakCueIndexes.length && process.env.GROQ_API_KEY) {
+        console.info("[semantic-scene-sync] Cross-checking", weakCueIndexes.length, "weak narration cues with Groq Vision.");
+        for (const cueIndex of weakCueIndexes) {
+          try {
+            await requestCandidates([cues[cueIndex]], cueIndex, "groq");
+          } catch (error) {
+            console.warn("[semantic-scene-sync] Groq candidate cross-check failed for cue", cueIndex + 1, error.message);
+          }
+        }
       }
       candidateRows = Array.from({ length: cues.length }, (_, cueIndex) =>
         candidateRowsByCue.get(cueIndex) || { cueIndex, matches: [] }
