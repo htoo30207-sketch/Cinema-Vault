@@ -26,6 +26,10 @@ The repository must expose `movies.json` and `recaps.json` at that path. This va
 
 Movie entries require `id`, `slug`, `title`, `synopsis`, `posterUrl`, `releaseYear`, `genres`, and `recapIds`. Recap entries are grouped by `movieId` and contain an `episodes` array. Each episode can provide a public `videoUrl`.
 
+## Video export controls
+- Choose 24 FPS for a faster export or 30 FPS for smoother motion in AI Recap Production Studio.
+- FFmpeg final rendering has a 15-minute processing limit; the frame-rate filter runs before output scaling to reduce unnecessary work.
+
 ## Local development
 ```bash
 npm install
