@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { extractClearSubtitleText } from "./server/videoOcr.js";
 import { transcribeClearSpeech } from "./server/audioAsr.js";
 import { alignCuesToWordTimestamps } from "./server/audioAlignment.js";
+import { buildWaveformSyncFilters } from "./server/audioWaveformSync.js";
 import { detectSpeakerGenders } from "./server/speakerDetection.js";
 import { joinFilterChain, joinFilterGraph } from "./server/ffmpegFilters.js";
 import { buildAudioTrackTimeline } from "./server/audioTimeline.js";
@@ -1798,6 +1799,8 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
         const effectiveVolume = volume * settings.volume;
         if (Math.abs(effectiveVolume - 1) > 0.001) trackFilters.push("volume=" + effectiveVolume.toFixed(2));
         trackFilters.push(...selectedToneFilters);
+        // Align uploaded narration tracks to audible speech using their PCM waveform.
+        trackFilters.push(...buildWaveformSyncFilters());
         await enqueueProcessing(() => run("ffmpeg", [
           "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", asset.path,
           "-vn", "-af", joinFilterChain(trackFilters), "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", preparedPath
@@ -1914,6 +1917,8 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
           cueAudioFilters.push("highpass=f=75", "lowpass=f=12000", "equalizer=f=2800:t=q:w=1:g=1.5", "acompressor=threshold=0.10:ratio=2:attack=15:release=180");
           cueAudioFilters.push(...selectedToneFilters);
           cueAudioFilters.push("loudnorm=I=-16:TP=-1.5:LRA=11", "alimiter=limit=0.95");
+          // Remove only leading/trailing low-energy padding; preserve pauses inside speech.
+          cueAudioFilters.push(...buildWaveformSyncFilters());
         }
         const cueConvertArgs = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", cueRaw];
         if (cueAudioFilters.length) cueConvertArgs.push("-filter:a", joinFilterChain(cueAudioFilters));
