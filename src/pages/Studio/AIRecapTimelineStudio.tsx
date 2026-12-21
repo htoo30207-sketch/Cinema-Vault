@@ -91,7 +91,6 @@ export default function AIRecapTimelineStudio() {
   const [speed, setSpeed] = useState(1);
   const [volume, setVolume] = useState(1);
   const [sourceAudioVolume, setSourceAudioVolume] = useState(0.18);
-  const [sceneBySceneSync, setSceneBySceneSync] = useState(true);
   const [precisionAudioSync, setPrecisionAudioSync] = useState(false);
   const [aspect, setAspect] = useState("9:16");
   const [resolution, setResolution] = useState("720");
@@ -418,21 +417,6 @@ export default function AIRecapTimelineStudio() {
     }
     setExported(null); setJobStatus("starting"); setJobMessage("");
     try {
-      let semanticSceneAssignments: any[] = [];
-      if (sceneBySceneSync) {
-        setJobMessage("AI က Narration အကြောင်းအရာနဲ့ မူရင်း Video မြင်ကွင်းတွေကို တိုက်ဆိုင်စစ်ဆေးနေပါတယ်။ Scene ထပ်မသုံးဘဲ အစဉ်လိုက်ရွေးချယ်ပါမည်။");
-        const sceneResponse = await fetch(`/api/videos/${video.id}/semantic-scene-sync`, {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ narrationText: narration.trim() })
-        });
-        const sceneResult = await sceneResponse.json();
-        if (!sceneResponse.ok) throw new Error(sceneResult.error || "AI Scene Sync မအောင်မြင်ပါ။");
-        semanticSceneAssignments = Array.isArray(sceneResult.assignments) ? sceneResult.assignments : [];
-        if (semanticSceneAssignments.length !== generatedCues.length) {
-          throw new Error("Narration စာကြောင်းအားလုံးအတွက် Video Scene ကိုက်ညီမှု မပြည့်စုံပါ။");
-        }
-        setJobMessage("AI Scene ကိုက်ညီမှု ရရှိပါပြီ။ Scene ထပ်မသုံးဘဲ MP4 Timeline ပြင်ဆင်နေပါတယ်။");
-      }
       let audioAssetIds: string[] = [];
       let logoAssetId: string | null = null;
       if (additionalAudioFiles.length || logoFile || individualVoiceAudio) {
@@ -451,12 +435,11 @@ export default function AIRecapTimelineStudio() {
         body: JSON.stringify({
           segments: [{ start: 0, end: video.duration }],
           narrationText: narration.trim(),
-          // Scene sync uses imported timestamps when present; otherwise the backend
-          // derives source intervals from narration sentence weights and measured TTS durations.
-          autoSceneSync: sceneBySceneSync,
-          semanticSceneAssignments,
+          // Semantic scene matching has been removed. Keep the original video timeline;
+          // the backend derives narration timing from the generated audio.
+          autoSceneSync: false,
           precisionAudioSync,
-          subtitles: generatedCues.map(cue => ({ ...cue, startMs: (sceneBySceneSync || exportAutoSpeakerSegments.length > 0) ? cue.startMs : 0, endMs: (sceneBySceneSync || exportAutoSpeakerSegments.length > 0) ? cue.endMs : 0 })),
+          subtitles: generatedCues.map(cue => ({ ...cue, startMs: exportAutoSpeakerSegments.length > 0 ? cue.startMs : 0, endMs: exportAutoSpeakerSegments.length > 0 ? cue.endMs : 0 })),
           voice: exportVoice, voiceId: selectedElevenLabsId, speakerVoiceMap,
           autoSpeakerSegments: exportAutoSpeakerSegments, autoSpeakerCueVoices: exportAutoSpeakerCueVoices.length ? exportAutoSpeakerCueVoices : null,
           voiceTone: individualVoiceAudio ? "neutral" : voiceTone,
@@ -516,22 +499,13 @@ export default function AIRecapTimelineStudio() {
           </div>;
         })}
       </div>}
-      <div style={{ marginTop: 12, padding: 12, border: "1px solid #ff647155", borderRadius: 10, background: "#ff64710b" }}>
+      <div style={{ marginTop: 12, padding: 12, border: "1px solid #ffffff20", borderRadius: 10, background: "#ffffff08" }}>
         <label style={{ display: "flex", alignItems: "center", gap: 9, fontWeight: 700, fontSize: 12, cursor: "pointer" }}>
-          <input type="checkbox" checked={sceneBySceneSync} onChange={e => setSceneBySceneSync(e.target.checked)} />
-          Scene တစ်ခုချင်းစီ Auto Sync
-        </label>
-        <label style={{ display: "flex", alignItems: "center", gap: 9, marginTop: 12, fontWeight: 700, fontSize: 12, cursor: "pointer" }}>
           <input type="checkbox" checked={precisionAudioSync} onChange={e => setPrecisionAudioSync(e.target.checked)} />
           AI Word-level Audio Sync (စကားလုံးအလိုက် အသံညှိခြင်း)
         </label>
         <p className="cv-tool-note" style={{ marginBottom: 0 }}>
           အသံဖိုင်တစ်ဖိုင်တည်း Upload လုပ်ထားပါက Whisper ရဲ့ စကားလုံးအချိန်မှတ်တမ်းနဲ့ Narration ကို တိုက်ဆိုင်ညှိပါမည်။ GROQ_API_KEY (Whisper) သို့မဟုတ် OPENAI_API_KEY နှင့် OPENAI_ASR_MODEL=whisper-1 လိုအပ်ပါသည်။ Gemini ASR ကို အသုံးပြုနေပါက ပုံမှန် Timing သို့ ပြန်သုံးပါမည်။ စာသားမကိုက်ညီပါက မမှန်ကန်သော Timing ကို အတင်းမသတ်မှတ်ပါ။
-        </p>
-        <p className="cv-tool-note" style={{ marginBottom: 0 }}>
-          {sceneBySceneSync
-            ? "မြန်မာဇာတ်ကြောင်းအသံကို မူလအမြန်နှုန်းအတိုင်းထားပြီး Video ကို စာကြောင်းတစ်ကြောင်းချင်းစီရဲ့ အသံကြာချိန်နဲ့ ကိုက်ညီအောင် လိုအပ်သလို အနှေး/အမြန် အလိုအလျောက် ချိန်ညှိပါမည်။ သတ်မှတ်ရာခိုင်နှုန်း ကန့်သတ်ချက်မရှိပါ။ Scene ကို ထပ်မပြပါ။  သတိပြုရန် — လက်ရှိနည်းလမ်းသည် အချိန်အလိုက်ညှိခြင်းဖြစ်ပြီး စကားအဓိပ္ပာယ်အလိုက် မြင်ကွင်းကို AI ဖြင့်ရွေးချယ်ခြင်း မပါဝင်သေးပါ။"
-            : "ပုံမှန် Export ဖြစ်သည်။ စာကြောင်းတစ်ကြောင်းချင်းစီ Auto Sync လုပ်ရန် အပေါ်က ခလုတ်ကို ဖွင့်ပါ။"}
         </p>
       </div>
       <label className="cv-field-label">မြန်မာဇာတ်ကြောင်းစာသား</label>
