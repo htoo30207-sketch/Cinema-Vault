@@ -1090,10 +1090,13 @@ async function generateEdgeTtsChunk(text, voice, outputPath) {
 }
 
 async function joinTtsChunks(files, outputPath, workDir) {
-  const listPath = path.join(workDir, "concat.txt");
-  const quote = value => value.replace(/'/g, "'\\''");
-  await writeFile(listPath, files.map(file => "file '" + quote(file) + "'").join("\n") + "\n");
-  await run("ffmpeg", ["-y", "-f", "concat", "-safe", "0", "-i", listPath, "-codec:a", "libmp3lame", "-q:a", "2", outputPath], { timeoutMs: 10 * 60 * 1000 });
+  if (!files.length) throw new Error("No narration audio chunks to join.");
+  const args = ["-y"];
+  for (const file of files) args.push("-i", file);
+  const graph = files.map((_, index) => "[" + index + ":a]aresample=24000,aformat=sample_fmts=fltp:channel_layouts=mono,asetpts=PTS-STARTPTS[a" + index + "]").join(";");
+  const inputs = files.map((_, index) => "[a" + index + "]").join("");
+  args.push("-filter_complex", graph + ";" + inputs + "concat=n=" + files.length + ":v=0:a=1[outa]", "-map", "[outa]", "-c:a", "libmp3lame", "-q:a", "2", outputPath);
+  await run("ffmpeg", args, { timeoutMs: 10 * 60 * 1000 });
   if (!(await stat(outputPath)).size) throw new Error("Joined MP3 audio is empty.");
 }
 
@@ -1148,7 +1151,7 @@ app.post("/api/tts", async (req, res) => {
         if (!cue) throw new Error("Speaker mapping ဖွင့်ထားပါက စာကြောင်းတိုင်းကို ဇာတ်ကောင်နာမည်: စာသား ပုံစံဖြင့် ရေးပါ။");
         const selectedVoice = speakerVoiceMap[cue.speaker];
         if (!selectedVoice) throw new Error("ဇာတ်ကောင် " + cue.speaker + " အတွက် Thiha သို့မဟုတ် Nilar အသံ သတ်မှတ်ပေးပါ။");
-        return splitTtsText(cue.text, 4500).map(part => ({ text: part, voice: selectedVoice, speaker: cue.speaker }));
+        return splitTtsText(cue.text, 900).map(part => ({ text: part, voice: selectedVoice, speaker: cue.speaker }));
       });
       if (!speakerUnits.length) throw new Error("Speaker အလိုက် အသံထုတ်ရန် စာကြောင်းများ ထည့်ပါ။");
     } catch (error) {
