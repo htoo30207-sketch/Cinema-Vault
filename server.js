@@ -1456,7 +1456,7 @@ app.post("/api/videos/:videoId/split", async (req, res) => {
         "-filter_threads", "0", "-threads", "0",
         "-ss", String(start), "-i", video.path, "-t", String(duration),
         "-map", "0:v:0?", "-map", "0:a:0?", "-sn",
-        "-c:v", "libx264", "-preset", "ultrafast", "-threads", "0", "-crf", "23",
+        " -c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-crf", "23",
         "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
         outputPath
       ]));
@@ -2208,7 +2208,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     const baseVideoFilter = joinFilterChain(baseVideoFilters);
     const overlayDesign = joinFilterChain(designVideoFilters);
     console.info("[recap-export] Muxing full narration with blur masks and subtitles", jobId, "duration", narrationDuration, "output", outputWidth + "x" + outputHeight, "fps", frameRate, "masks", blurMasks.length, "subtitle mode", subtitleEnabled ? subtitleSizeLevel : "OFF");
-    const finalArgs = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-filter_complex_threads", "0", "-threads", "0", "-i", joinedPath, "-i", narrationPath];
+    const finalArgs = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-filter_threads", "1", "-filter_complex_threads", "1", "-threads", "1", "-i", joinedPath, "-threads", "1", "-i", narrationPath];
     if (logoAsset) finalArgs.push("-i", logoAsset.path);
     let nextAudioInputIndex = logoAsset ? 3 : 2;
     const extraAudioTracks = audioAssets.map((asset, index) => ({ asset, settings: audioTrackSettings[index], assetIndex: index }))
