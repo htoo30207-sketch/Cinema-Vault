@@ -52,9 +52,16 @@ app.use((req, res, next) => {
   }
   next();
 });
-app.listen(PORT, "0.0.0.0", () => {
+const httpServer = app.listen(PORT, "0.0.0.0", () => {
   console.log("Cinema Vault HTTP server listening on port " + PORT);
 });
+// Keep Node HTTP connection timeouts above Render proxy keep-alive windows.
+// This reduces intermittent 502s caused by the app closing reused connections.
+httpServer.keepAliveTimeout = 65_000;
+httpServer.headersTimeout = 66_000;
+// Video uploads can be large on the Free instance; do not cut an active upload
+// off at Node's short default request timeout.
+httpServer.requestTimeout = 15 * 60 * 1000;
 
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, UPLOAD_DIR),
