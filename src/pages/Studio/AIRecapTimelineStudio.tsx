@@ -410,7 +410,7 @@ export default function AIRecapTimelineStudio() {
     try {
       let audioAssetIds: string[] = [];
       let logoAssetId: string | null = null;
-      if (additionalAudioFiles.length || logoFile || individualVoiceJobId) {
+      if (additionalAudioFiles.length || logoFile) {
         const assets = new FormData();
         
         additionalAudioFiles.forEach(item => assets.append("narrationAudio", item));
@@ -439,6 +439,7 @@ export default function AIRecapTimelineStudio() {
           voiceTone: individualVoiceJobId ? "neutral" : voiceTone,
           speed: individualVoiceJobId ? 1 : speed, volume: individualVoiceJobId ? 1 : volume,
           sourceAudioVolume, audioAssetIds,
+          ttsJobId: individualVoiceJobId || null,
           audioAssetTracks: [
             ...(individualVoiceJobId ? [{ startSeconds: null, volume: 1, kind: "narration" as const }] : []),
             ...additionalAudioTrackSettings.map(item => ({ startSeconds: item.startSeconds.trim() === "" ? null : Number(item.startSeconds), volume: item.volume, kind: item.kind }))
