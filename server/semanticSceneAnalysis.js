@@ -9,11 +9,11 @@ function run(command, args, timeoutMs = 180000) {
     const child = spawn(command, args, { stdio: ["ignore", "ignore", "pipe"] });
     let stderr = "";
     const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
-    child.stderr.on("data", chunk => { stderr = (stderr + chunk.toString()).slice(-5000); });
+    child.stderr.on("data", chunk => { stderr += chunk.toString(); });
     child.on("error", error => { clearTimeout(timer); reject(error); });
     child.on("close", code => {
       clearTimeout(timer);
-      if (code === 0) resolve();
+      if (code === 0) resolve(stderr);
       else reject(new Error(stderr || command + " exited with code " + code));
     });
   });
@@ -193,9 +193,9 @@ function selectUniqueBestAssignments(candidateRows, cueCount, sceneCount) {
 }
 
 /**
- * Samples the movie at regular intervals, describes visible action, then asks
- * Gemini to match each narration cue to its strongest distinct visual scene anywhere in the source video.
- * The function intentionally refuses uncertain matches and never repeats a scene.
+ * Detects actual shot boundaries instead of treating every one-second frame as a new scene.
+ * Each narration cue receives the strongest visually grounded unique shot; source-video
+ * chronology is deliberately ignored, and a shot can never be assigned twice.
  */
 export async function analyzeNarrationSceneMatches(videoPath, narrationText, durationSeconds) {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -203,15 +203,18 @@ export async function analyzeNarrationSceneMatches(videoPath, narrationText, dur
   const model = process.env.GEMINI_SCENE_MODEL || process.env.GEMINI_OCR_MODEL || "gemini-3.5-flash-lite";
   const cues = splitNarrationIntoCues(narrationText);
   if (!cues.length || cues.length > 200) throw new Error("Narration ကို စာကြောင်း ၁ မှ ၂၀၀ အတွင်း ခွဲနိုင်ရပါမယ်။");
-  const sampleInterval = Math.max(1, Math.ceil(Number(durationSeconds) / 180));
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "cinema-vault-scenes-"));
   try {
     const pattern = path.join(tempDir, "scene-%04d.jpg");
-    await run("ffmpeg", [
-      "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", videoPath,
-      "-vf", "fps=1/" + sampleInterval + ",scale=512:-2:flags=fast_bilinear",
-      "-frames:v", "180", "-q:v", "5", pattern
+    // Keep only actual visual cuts. Adjacent frames from one continuous shot
+    // are therefore never treated as separate scenes that can be reused.
+    const ffmpegLog = await run("ffmpeg", [
+      "-hide_banner", "-loglevel", "info", "-nostdin", "-y", "-i", videoPath,
+      "-vf", "select='eq(n,0)+gt(scene,0.30)',scale=512:-2:flags=fast_bilinear,showinfo",
+      "-fps_mode", "vfr", "-frames:v", "180", "-q:v", "5", pattern
     ]);
+    const sceneTimestamps = [...String(ffmpegLog).matchAll(/pts_time:([0-9]+(?:\.[0-9]+)?)/gu)]
+      .map(match => Number(match[1]));
     const files = (await readdir(tempDir)).filter(name => /^scene-\d{4}\.jpg$/u.test(name)).sort();
     if (files.length < cues.length) {
       throw new Error("Narration စာကြောင်း " + cues.length + " ကြောင်းအတွက် သီးခြား Video Scene " + files.length + " ခုသာ တွေ့ပါတယ်။ Scene ပြန်မပြစေရန် Export ကို ရပ်ထားပါတယ်။");
@@ -228,14 +231,14 @@ export async function analyzeNarrationSceneMatches(videoPath, narrationText, dur
           "Return JSON only: { scenes: [{ id: integer, description: string }] }.",
           "Frame timestamps in seconds: " + batch.map((name, index) => {
             const id = offset + index;
-            return (id + 1) + "=" + (id * sampleInterval).toFixed(2);
+            return (id + 1) + "=" + Number(sceneTimestamps[id] ?? id).toFixed(2);
           }).join(", ")
         ].join("\n")
       }];
       for (let index = 0; index < batch.length; index += 1) {
         const id = offset + index + 1;
         const bytes = await readFile(path.join(tempDir, batch[index]));
-        parts.push({ text: "Frame " + id + " at " + ((id - 1) * sampleInterval).toFixed(2) + " seconds:" });
+        parts.push({ text: "Frame " + id + " at " + Number(sceneTimestamps[id - 1] ?? (id - 1)).toFixed(2) + " seconds:" });
         parts.push({ inline_data: { mime_type: "image/jpeg", data: bytes.toString("base64") } });
       }
       const response = await askGemini(parts, apiKey, model);
@@ -247,8 +250,8 @@ export async function analyzeNarrationSceneMatches(videoPath, narrationText, dur
         if (!Number.isInteger(id) || id < 1 || id > files.length || !description) continue;
         scenes[id - 1] = {
           id: "scene-" + id,
-          startSeconds: (id - 1) * sampleInterval,
-          endSeconds: Math.min(Number(durationSeconds), id * sampleInterval),
+          startSeconds: Number(sceneTimestamps[id - 1] ?? (id - 1)),
+          endSeconds: Math.min(Number(durationSeconds), Number(sceneTimestamps[id] ?? durationSeconds)),
           description
         };
       }
@@ -267,7 +270,7 @@ export async function analyzeNarrationSceneMatches(videoPath, narrationText, dur
         "Match the actual visible event/action and its objects, not merely a shared character, location, mood, or genre.",
         "A scene is valid only when its visible evidence directly supports the narrated event. Never infer off-screen actions, motives, dialogue, identities, or future events.",
         "Score each candidate from 0.00 to 1.00. Use >=0.70 only when visual evidence is strong; otherwise omit it.",
-        "Return alternatives independently for every cue. The application globally chooses a unique, strictly increasing sequence, so do not force weak matches.",
+        "Return alternatives independently for every cue. The application globally chooses the best one-to-one assignment across all cues. Source-video order is irrelevant: a later narration cue may match an earlier video shot and vice versa. Never add chronology or timestamp-order constraints.",
         "Return JSON only: { candidates: [{ cueIndex: integer, matches: [{ sceneIndex: integer, confidence: number, reason: string }] }] }.",
         "Narration cues (global cueIndex values): " + JSON.stringify(cueBatch.map((cue, localIndex) => ({ cueIndex: cueOffset + localIndex, text: cue.text }))),
         "Chronological visual moments: " + JSON.stringify(usableScenes.map((scene, sceneIndex) => ({ sceneIndex, startSeconds: scene.startSeconds, endSeconds: scene.endSeconds, visibleEvidence: scene.description })))
@@ -286,7 +289,7 @@ export async function analyzeNarrationSceneMatches(videoPath, narrationText, dur
       scene: usableScenes[item.sceneIndex],
       cue: cues[index]
     }));
-    return { model: [...modelsUsed].join(", "), sampleIntervalSeconds: sampleInterval, scenesAnalyzed: usableScenes.length, assignments: normalized };
+    return { model: [...modelsUsed].join(", "), matchingMode: "best-semantic-unique-shot-no-chronology", scenesAnalyzed: usableScenes.length, assignments: normalized };
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
