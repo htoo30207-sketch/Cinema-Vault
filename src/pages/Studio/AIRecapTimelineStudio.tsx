@@ -425,7 +425,10 @@ export default function AIRecapTimelineStudio() {
         additionalAudioFiles.forEach(item => assets.append("narrationAudio", item));
         if (logoFile) assets.append("logo", logoFile);
         const uploadResponse = await fetch("/api/recap-assets", { method: "POST", body: assets });
-        const uploaded = await uploadResponse.json();
+        const uploadText = await uploadResponse.text();
+        let uploaded: any;
+        try { uploaded = JSON.parse(uploadText); }
+        catch { throw new Error(`Audio/Logo upload API returned non-JSON (HTTP ${uploadResponse.status}). ${uploadText.slice(0, 120)}`); }
         if (!uploadResponse.ok) throw new Error(uploaded.error || "Narration Audio / Logo Upload မအောင်မြင်ပါ။");
         audioAssetIds = (uploaded.audioAssets || []).map((item: { id: string }) => item.id);
         logoAssetId = uploaded.logoAsset?.id || null;
@@ -454,7 +457,10 @@ export default function AIRecapTimelineStudio() {
           watermark, watermarkSize, watermarkX, watermarkY, blurMasks: blurMasks.map(({ x, y, width, height }) => ({ x, y, width, height }))
         })
       });
-      const data = await response.json();
+      const responseText = await response.text();
+      let data: any;
+      try { data = JSON.parse(responseText); }
+      catch { throw new Error(`Export API returned non-JSON (HTTP ${response.status}). ${responseText.slice(0, 160)}`); }
       if (!response.ok) throw new Error(data.error || "Export စတင်မရပါ။");
       setJobId(data.job.id); setJobStatus("processing"); setJobProgress(0);
       setJobMessage("Video နဲ့ Narration ကို FFmpeg ဖြင့် ပေါင်းစပ်နေပါတယ်။");
