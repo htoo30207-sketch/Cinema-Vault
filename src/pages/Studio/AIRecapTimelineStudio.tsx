@@ -99,6 +99,7 @@ export default function AIRecapTimelineStudio() {
   const [sourceAudioVolume, setSourceAudioVolume] = useState(0.18);
   const [subtitleCues, setSubtitleCues] = useState<SubtitleCue[]>([]);
   const [sceneBySceneSync, setSceneBySceneSync] = useState(true);
+  const [semanticSceneMatch, setSemanticSceneMatch] = useState(true);
   const [precisionAudioSync, setPrecisionAudioSync] = useState(false);
   const [subtitlePasteText, setSubtitlePasteText] = useState("");
   const [subtitleSize, setSubtitleSize] = useState(22);
@@ -494,6 +495,7 @@ export default function AIRecapTimelineStudio() {
           // Scene sync uses imported timestamps when present; otherwise the backend
           // derives source intervals from narration sentence weights and measured TTS durations.
           autoSceneSync: sceneBySceneSync,
+          semanticSceneMatch: sceneBySceneSync && semanticSceneMatch,
           precisionAudioSync,
           subtitles: generatedCues.map(cue => ({ ...cue, startMs: (sceneBySceneSync || exportAutoSpeakerSegments.length > 0) ? cue.startMs : 0, endMs: (sceneBySceneSync || exportAutoSpeakerSegments.length > 0) ? cue.endMs : 0 })),
           voice: exportVoice, voiceId: selectedElevenLabsId, speakerVoiceMap,
@@ -571,6 +573,10 @@ export default function AIRecapTimelineStudio() {
           Scene တစ်ခုချင်းစီ Auto Sync
         </label>
         <label style={{ display: "flex", alignItems: "center", gap: 9, marginTop: 12, fontWeight: 700, fontSize: 12, cursor: "pointer" }}>
+          <input type="checkbox" checked={semanticSceneMatch} onChange={e => setSemanticSceneMatch(e.target.checked)} disabled={!sceneBySceneSync} />
+          AI Scene Matching · Narration အဓိပ္ပာယ်နဲ့ ကိုက်ညီတဲ့ မြင်ကွင်းရွေးရန်
+        </label>
+        <label style={{ display: "flex", alignItems: "center", gap: 9, marginTop: 12, fontWeight: 700, fontSize: 12, cursor: "pointer" }}>
           <input type="checkbox" checked={precisionAudioSync} onChange={e => setPrecisionAudioSync(e.target.checked)} />
           AI Word-level Audio Sync (စကားလုံးအလိုက် အသံညှိခြင်း)
         </label>
@@ -579,7 +585,9 @@ export default function AIRecapTimelineStudio() {
         </p>
         <p className="cv-tool-note" style={{ marginBottom: 0 }}>
           {sceneBySceneSync
-            ? "မြန်မာဇာတ်ကြောင်းအသံကို မူလအမြန်နှုန်းအတိုင်းထားပြီး Video ကို စာကြောင်းတစ်ကြောင်းချင်းစီရဲ့ အသံကြာချိန်နဲ့ ကိုက်ညီအောင် လိုအပ်သလို အနှေး/အမြန် အလိုအလျောက် ချိန်ညှိပါမည်။ သတ်မှတ်ရာခိုင်နှုန်း ကန့်သတ်ချက်မရှိပါ။ Scene ကို ထပ်မပြပါ။ SRT/VTT မလိုပါ။ သတိပြုရန် — လက်ရှိနည်းလမ်းသည် အချိန်အလိုက်ညှိခြင်းဖြစ်ပြီး စကားအဓိပ္ပာယ်အလိုက် မြင်ကွင်းကို AI ဖြင့်ရွေးချယ်ခြင်း မပါဝင်သေးပါ။"
+            ? (semanticSceneMatch
+              ? "Gemini Vision က မူရင်း Video ထဲက မြင်ကွင်းပုံများကို စစ်ပြီး Narration တစ်ကြောင်းချင်းစီနဲ့ အဓိပ္ပာယ်အကိုက်ဆုံး Scene ကို ထပ်မသုံးအောင် ရွေးပေးမည်။ မသေချာသောစာကြောင်းများကို မူရင်းအစဉ်အတိုင်းထားပြီး အသံကြာချိန်နဲ့ Video ကို ညှိပေးမည်။"
+              : "မြန်မာဇာတ်ကြောင်းအသံကို မူလအမြန်နှုန်းအတိုင်းထားပြီး Video ကို စာကြောင်းတစ်ကြောင်းချင်းစီရဲ့ အသံကြာချိန်နဲ့ ကိုက်ညီအောင် အချိန်အလိုက်ညှိပေးမည်။")
             : "ပုံမှန် Export ဖြစ်သည်။ စာကြောင်းတစ်ကြောင်းချင်းစီ Auto Sync လုပ်ရန် အပေါ်က ခလုတ်ကို ဖွင့်ပါ။"}
         </p>
       </div>

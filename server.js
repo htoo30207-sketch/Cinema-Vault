@@ -17,6 +17,7 @@ import { buildSubtitleTimingsFromAudioTracks } from "./server/subtitleTiming.js"
 import { getVideoStretchPolicy, isAcceptablePerSceneVideoTiming, assertAudioFitsVideo } from "./server/videoSyncPolicy.js";
 import { normalizeBurmeseSubtitleText, getSubtitleFontSize, getSubtitleFontFamily } from "./server/burmeseSubtitle.js";
 import { splitNarrationIntoCues } from "./server/narrationCues.js";
+import { matchNarrationScenes, buildSemanticSceneSegments } from "./server/semanticSceneMatcher.js";
 
 const app = express();
 const PORT = Number(process.env.PORT || 10000);
@@ -1568,6 +1569,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     : [{ start: 0, end: video.duration }];
   const suppliedCues = req.body?.subtitles;
   const autoSceneSync = req.body?.autoSceneSync === true;
+  const semanticSceneMatch = req.body?.semanticSceneMatch === true;
   const precisionAudioSync = req.body?.precisionAudioSync === true;
   const voiceTone = typeof req.body?.voiceTone === "string" ? req.body.voiceTone : "neutral";
   let speakerVoiceMap = {};
@@ -1976,10 +1978,31 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     // Uploaded narration can use the same per-scene retiming when there is
     // exactly one measured audio track per subtitle cue. Retain the legacy path
     // for multi-cue audio tracks and when source audio is intentionally retained.
+    let semanticSceneSegments = null;
+    if (semanticSceneMatch) {
+      if (!process.env.GEMINI_API_KEY) throw new Error("AI Scene Matching အတွက် GEMINI_API_KEY မရှိပါ။");
+      const sceneMatchResult = await matchNarrationScenes({
+        videoPath: video.path,
+        duration: totalDuration,
+        cues: subtitles.map(cue => ({ text: cue.speechText || cue.text })),
+        workDir: path.join(OUTPUT_DIR, jobId + "-semantic-scenes"),
+        run
+      });
+      semanticSceneSegments = buildSemanticSceneSegments({
+        frames: sceneMatchResult.frames,
+        matches: sceneMatchResult.matches,
+        cues: subtitles,
+        alignedSubtitles,
+        duration: totalDuration
+      });
+      const matchedCount = semanticSceneSegments.filter(segment => segment.matched).length;
+      if (!matchedCount) throw new Error("AI က Narration နဲ့ ကိုက်ညီတဲ့ Video Scene ကို ယုံကြည်စိတ်ချရတဲ့အဆင့်နဲ့ မရွေးနိုင်ပါ။ ပုံမှန် Auto Sync နဲ့ ပြန် Export လုပ်ပါ။");
+      console.info("[recap-export] AI semantic scene matching completed", jobId, "matched", matchedCount, "of", semanticSceneSegments.length);
+    }
     let perSceneVideoTimingFilter = null;
     let perSceneVideoOutputDuration = null;
     let perSceneSlowdownLimited = false;
-    if ((hasTimedSubtitleCues || autoSceneSync) && (!narrationAudioAssets.length || perCueAudioTracks) && sourceAudioVolume <= 0 &&
+    if (!semanticSceneSegments && (hasTimedSubtitleCues || autoSceneSync) && (!narrationAudioAssets.length || perCueAudioTracks) && sourceAudioVolume <= 0 &&
         alignedSubtitles.length === subtitles.length) {
       const timingPoints = [{ source: 0, target: 0 }];
       if (hasTimedSubtitleCues) {
@@ -2045,7 +2068,9 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     }
     // Match the mux duration to the actual mapped video endpoint. Reject invalid
     // timing before encoding instead of leaving an audio-only tail in the MP4.
-    outputDuration = perSceneVideoOutputDuration ?? (totalDuration * videoStretchFactor);
+    outputDuration = semanticSceneSegments?.length
+      ? Math.max(0.1, Number(alignedSubtitles[alignedSubtitles.length - 1]?.endMs || narrationDuration * 1000) / 1000)
+      : (perSceneVideoOutputDuration ?? (totalDuration * videoStretchFactor));
     assertAudioFitsVideo(outputDuration, narrationDuration);
     if (soundEffectEndSeconds > outputDuration + 0.12) {
       console.info("[recap-export] Sound effects will be trimmed at the video endpoint", jobId,
@@ -2171,7 +2196,7 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     tempFiles.push(subtitleAssPath);
     const subtitleFilter = "subtitles=filename='" + escapedSubtitleAssPath + "':charenc=UTF-8";
     const baseVideoFilters = [
-      ...(perSceneVideoTimingFilter ? [perSceneVideoTimingFilter] : ["setpts=PTS*" + videoStretchFactor.toFixed(8)]),
+      ...(semanticSceneSegments ? [] : perSceneVideoTimingFilter ? [perSceneVideoTimingFilter] : ["setpts=PTS*" + videoStretchFactor.toFixed(8)]),
       "fps=" + frameRate,
       "scale=" + outputWidth + ":" + outputHeight + ":force_original_aspect_ratio=increase",
       "crop=" + outputWidth + ":" + outputHeight
@@ -2195,9 +2220,25 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
       });
     const filterParts = [];
     let currentLabel = "0:v";
+    if (semanticSceneSegments?.length) {
+      const sceneLabels = [];
+      semanticSceneSegments.forEach((segment, index) => {
+        const sourceDuration = Math.max(0.2, segment.sourceEnd - segment.sourceStart);
+        const targetDuration = Math.max(0.2, segment.targetEnd - segment.targetStart);
+        const stretch = targetDuration / sourceDuration;
+        const label = "semanticScene" + index;
+        filterParts.push("[0:v]trim=start=" + segment.sourceStart.toFixed(3) + ":end=" + segment.sourceEnd.toFixed(3) +
+          ",setpts=PTS-STARTPTS," + baseVideoFilter + ",setpts=PTS*" + stretch.toFixed(8) + "[" + label + "]");
+        sceneLabels.push("[" + label + "]");
+      });
+      filterParts.push(sceneLabels.join("") + "concat=n=" + sceneLabels.length + ":v=1:a=0[semanticSceneJoined]");
+      currentLabel = "semanticSceneJoined";
+    }
     if (blurMasks.length) {
-      filterParts.push("[0:v]" + baseVideoFilter + "[maskbase0]");
-      currentLabel = "maskbase0";
+      if (!semanticSceneSegments) {
+        filterParts.push("[0:v]" + baseVideoFilter + "[maskbase0]");
+        currentLabel = "maskbase0";
+      }
       blurMasks.forEach((mask, index) => {
         // Keep crop geometry even so FFmpeg's yuv420p chroma planes can crop every mask safely.
         const x = Math.min(outputWidth - 2, Math.max(0, Math.round(outputWidth * mask.x / 100 / 2) * 2));
@@ -2211,7 +2252,11 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
         currentLabel = nextLabel;
       });
       filterParts.push("[" + currentLabel + "]" + (overlayDesign || "null") + "[subbed]");
-    } else filterParts.push("[0:v]" + joinFilterChain([baseVideoFilter, overlayDesign || "null"]) + "[subbed]");
+    } else {
+      const visualInput = semanticSceneSegments ? "[" + currentLabel + "]" : "[0:v]";
+      const visualFilters = semanticSceneSegments ? (overlayDesign || "null") : joinFilterChain([baseVideoFilter, overlayDesign || "null"]);
+      filterParts.push(visualInput + visualFilters + "[subbed]");
+    }
     // Keep subtitles as the final visual layer so blur masks and logos can never
     // obscure Burmese captions, even when their preview rectangles overlap.
     if (logoAsset) {
