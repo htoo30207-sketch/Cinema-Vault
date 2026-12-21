@@ -26,7 +26,7 @@ function parseModelJson(value) {
   return JSON.parse(text.slice(start, end + 1));
 }
 
-function splitGroqVisionParts(parts, maxImages = 3) {
+export function splitGroqVisionParts(parts, maxImages = 3) {
   const baseText = parts.find(part => typeof part.text === "string")?.text || "";
   const groups = [];
   let current = [];
