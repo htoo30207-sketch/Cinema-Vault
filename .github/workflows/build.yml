@@ -69,7 +69,7 @@ jobs:
           node -e "const h=require('/tmp/cinema-vault-health.json'); if(h.status!=='ready') process.exit(1)"
           curl -fsS http://127.0.0.1:18080/ > /dev/null
           curl -fsS http://127.0.0.1:18080/api/catalog/movies > /tmp/cinema-vault-catalog.json
-          node -e "const c=require('/tmp/cinema-vault-catalog.json'); if(!Array.isArray(c.movies)) process.exit(1)"
+          node -e "const c=require('/tmp/cinema-vault-catalog.json'); if(!Array.isArray(c)) process.exit(1)"
           echo "PASS: production server, health check, SPA, and movie catalog API."
 
 
