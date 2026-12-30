@@ -102,7 +102,7 @@ jobs:
           AUDIO_ID: ${{ steps.upload.outputs.audio_id }}
         run: |
           set -euo pipefail
-          cat > payload.json <<'JSON'
+          cat > payload.json <<JSON
           {
             "segments": [{"start": 0, "end": 8}],
             "narrationText": "ပထမဇာတ်ကြောင်းစာကြောင်း ဖြစ်ပါတယ်။ ဒုတိယဇာတ်ကြောင်းစာကြောင်း ဖြစ်ပါတယ်။ နောက်ဆုံးဇာတ်ကြောင်းစာကြောင်း ဖြစ်ပါတယ်။",
