@@ -6,9 +6,9 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
     host: '0.0.0.0',
-    port: 8080,
+    port: 3000,
     strictPort: true,
-    allowedHosts: ['.up.railway.app'],
+    allowedHosts: true,
     proxy: {
       '/api': { target: 'http://127.0.0.1:10000', changeOrigin: true },
       '/media': { target: 'http://127.0.0.1:10000', changeOrigin: true },
