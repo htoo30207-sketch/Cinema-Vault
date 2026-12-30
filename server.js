@@ -2308,13 +2308,28 @@ app.post("/api/videos/:videoId/recap-export", async (req, res) => {
     filterParts.push(finalAudioMix);
     const finalFilterGraph = joinFilterGraph(filterParts);
     console.info("[recap-export] Validated FFmpeg filter graph", jobId, "filters", filterParts.length, "hasEmptyComponent", false);
-    finalArgs.push("-filter_complex", finalFilterGraph, "-map", "[vout]", "-map", "[aout]");
+    finalArgs.push("-progress", "pipe:1", "-nostats", "-filter_complex", finalFilterGraph, "-map", "[vout]", "-map", "[aout]");
     finalArgs.push(
       "-c:v", "libx264", "-preset", "ultrafast", "-threads", "0", "-crf", "23", "-pix_fmt", "yuv420p",
       "-c:a", "aac", "-b:a", "160k", "-t", String(outputDuration),
       "-movflags", "+faststart", outputPath
     );
-    await enqueueProcessing(() => run("ffmpeg", finalArgs, { timeoutMs: 15 * 60 * 1000 }));
+    const exportTimeoutMs = Math.max(15 * 60 * 1000, Number(process.env.RECAP_EXPORT_TIMEOUT_MS) || 45 * 60 * 1000);
+    let lastProgressUpdateAt = 0;
+    await enqueueProcessing(() => run("ffmpeg", finalArgs, {
+      timeoutMs: exportTimeoutMs,
+      onProgress: progress => {
+        const outputSeconds = Number(progress.out_time_ms) / 1000000;
+        if (Number.isFinite(outputSeconds) && outputDuration > 0) {
+          job.progress = Math.max(90, Math.min(99, 90 + Math.floor(outputSeconds / outputDuration * 9)));
+          const now = Date.now();
+          if (now - lastProgressUpdateAt > 5000) {
+            lastProgressUpdateAt = now;
+            console.info("[recap-export] FFmpeg mux progress", jobId, job.progress + "%");
+          }
+        }
+      }
+    }));
     const syncProbe = await run("ffprobe", [
       "-v", "error", "-show_entries", "stream=codec_type,start_time,duration",
       "-of", "json", outputPath
