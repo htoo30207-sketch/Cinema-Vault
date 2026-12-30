@@ -39,6 +39,40 @@ jobs:
       - name: Build application
         run: npm run build
 
+      - name: Start production server and verify HTTP endpoints
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PORT=18080
+          export DATA_DIR="$(mktemp -d)"
+          export NODE_ENV=production
+          node server.js > /tmp/cinema-vault-server.log 2>&1 &
+          server_pid=$!
+          cleanup() {
+            kill "$server_pid" 2>/dev/null || true
+            wait "$server_pid" 2>/dev/null || true
+            cat /tmp/cinema-vault-server.log
+          }
+          trap cleanup EXIT
+          ready=0
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18080/healthz > /tmp/cinema-vault-health.json; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo "Production server did not become healthy."
+            exit 1
+          fi
+          node -e "const h=require('/tmp/cinema-vault-health.json'); if(h.status!=='ready') process.exit(1)"
+          curl -fsS http://127.0.0.1:18080/ > /dev/null
+          curl -fsS http://127.0.0.1:18080/api/catalog/movies > /tmp/cinema-vault-catalog.json
+          node -e "const c=require('/tmp/cinema-vault-catalog.json'); if(!Array.isArray(c.movies)) process.exit(1)"
+          echo "PASS: production server, health check, SPA, and movie catalog API."
+
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
